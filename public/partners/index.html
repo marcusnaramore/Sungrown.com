@@ -46,6 +46,12 @@ input,textarea{font:inherit}
 .pp-table td.pp-pref,.pp-table thead th.pp-pref{background:#F3F1EA}
 .pp-table td{width:22%}
 .pp-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.pp-band{background:#F1EFE7;margin-top:160px;padding:96px 0 104px}
+.pp-tl{list-style:none;margin:48px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:32px 36px;position:relative}
+.pp-tl-step{position:relative;padding-top:32px;border-top:2px solid #2B3438}
+.pp-tl-dot{position:absolute;top:-8px;left:0;width:14px;height:14px;border-radius:50%;background:#2B3438;box-shadow:0 0 0 4px #F1EFE7}
+.pp-tl-step b{display:block;font-size:18px;font-weight:600;margin-bottom:6px;color:#17201B}
+.pp-tl-step p{margin:0;font-size:15px;line-height:1.55;color:#4A554E}
 </style>
 </head>
 <body>
@@ -145,18 +151,24 @@ input,textarea{font:inherit}
       </div>
     </section>
 
-    <section class="pp-intro" style="padding-top: 160px">
-      <h2 class="pp-h2">Your first 90 days</h2>
-      <p class="pp-lede">From your consultation to your first QBR.</p>
-      <div class="pp-steps">
-        <div class="pp-item"><span class="pp-label">Week 1</span><b>Kickoff &amp; shelf plan</b><p>We look at your sales data together and agree your plan.</p></div>
-        <div class="pp-item"><span class="pp-label">Weeks 2–4</span><b>VMI setup &amp; training</b><p>Parameters, approvals and contacts set. Budtender training in store.</p></div>
-        <div class="pp-item"><span class="pp-label">Day 60</span><b>Sell-through check</b><p>We review what's moving and adjust the shelf.</p></div>
-        <div class="pp-item"><span class="pp-label">Day 90</span><b>Your first QBR</b><p>Your partner scorecard and next quarter's plan.</p></div>
-      </div>
-    </section>
+  </div>
 
-    <section id="compare" class="pp-mod" style="padding-top: 160px">
+  <section id="first-90" class="pp-band">
+    <div class="pp-wrap">
+      <h2 class="pp-h2">Your first 90 days as a Preferred Partner</h2>
+      <p class="pp-lede">From your consultation to your first QBR.</p>
+      <ol class="pp-tl">
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Week 1</span><b>Kickoff &amp; shelf plan</b><p>We look at your sales data together and agree your plan.</p></li>
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Weeks 2–4</span><b>VMI setup &amp; training</b><p>Parameters, approvals and contacts set. Budtender training in store.</p></li>
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Day 60</span><b>Your first vendor day</b><p>A pop-up with our Brand Ambassador team, plus displays and promos installed in store.</p></li>
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Day 90</span><b>Your first QBR</b><p>Sell-through review, your partner scorecard and next quarter's plan.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="pp-wrap">
+
+    <section id="compare" class="pp-mod" style="padding-top: 120px">
       <div class="pp-left">
         <h2 class="pp-h2">Partner or Preferred Partner?</h2>
         <p class="pp-body">Every retailer can carry Sungrown. Preferred status is earned by how we work together, and reviewed at every QBR.</p>

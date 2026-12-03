@@ -33,6 +33,7 @@ Squarespace look (Oswald + Poppins, teal and green). See **Open decisions**.
 | Rust | `#9A5410` | Orange used as small text on light backgrounds. |
 | Paper | `#FBFAF6` | Page background. |
 | Highlight | `#F3F1EA` | The recommended column of a comparison table. Nothing else. |
+| Band | `#F1EFE7` | Full-width background for a section that steps outside a sequence (the first-90-days timeline). One per page. |
 | Ink | `#17201B` | Headlines and item titles. |
 | Body gray | `#4A554E` | Paragraphs. |
 | Meta gray | `#5B665F` | Labels, captions, fine print. |
@@ -93,6 +94,10 @@ caption as its description. Always cite the source in fine print.
 Partner). Placed near the end of a page, after the story, not at the top. Rows
 are hairline-separated; checkmarks and dashes, each with screen-reader text; the
 recommended column gets the Highlight tint. No cards.
+
+**Timeline** — for steps over time (first 90 days). A 2px charcoal line on top
+of each step with a 14px charcoal dot at its start, then Label, 18px title,
+description. Sits on a Band. Stacks vertically on phones.
 
 **FAQ** — question in 17px/600, answer in body gray, hairlines between.
 
