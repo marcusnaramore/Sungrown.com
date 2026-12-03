@@ -90,6 +90,11 @@ caption as its description. Always cite the source in fine print.
   Used inside modules, directly under the paragraph.
 - *On dark* — 1px `#6E7C82` outline, paper text.
 
+**Icon item** — an Item with a 22px stroke icon (1.7px, charcoal) in a 44px
+rounded Band-colored tile, in place of the hairline. Use for lists of
+concepts (what something is, settings, controls). Not for steps, stats or
+FAQs. One icon style per page; no emoji.
+
 **Comparison table** — for options side by side (Partner vs Preferred
 Partner). Placed near the end of a page, after the story, not at the top. Rows
 are hairline-separated; checkmarks and dashes, each with screen-reader text; the
@@ -109,7 +114,7 @@ labels above fields.
 - Talk to the buyer ("your shelf", "your store"), short sentences.
 - Lead with the benefit, then the mechanism.
 - Use Sungrown's own terms: **QBR** (spell out "quarterly business review (QBR)"
-  on first use), **Parameters** (capital P), **VMI**, **Preferred Partner**.
+  on first use), **parameters** (lowercase on the site; capitalized looks like a typo to buyers), **VMI**, **Preferred Partner**.
 - Don't advertise discounts or margin planning.
 - Numbers on the page must come from real data with a stated source and date.
 - Spell the company **Sungrown** (lowercase g).
