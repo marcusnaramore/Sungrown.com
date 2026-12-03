@@ -14,26 +14,12 @@ a{color:#2B3438}a:hover{color:#1C2326}
 input,textarea{font:inherit}
 </style>
 <style>
-.pp-ben{max-width:1200px;margin:0 auto;padding:0 24px;display:flex;gap:56px;align-items:flex-start}
-.pp-rail{flex:0 0 190px;position:sticky;top:32px;margin-top:104px;display:flex;flex-direction:column;border-left:2px solid #DDE1E2}
-.pp-rail a{display:block;padding:12px 0 12px 18px;margin-left:-2px;border-left:2px solid transparent;text-decoration:none;color:#6B7479;transition:color .2s,border-color .2s}
-.pp-rail a b{display:block;font-family:'Space Grotesk',sans-serif;font-size:24px;font-weight:700;line-height:1.1}
-.pp-rail a span{display:block;font-size:13px;margin-top:2px}
-.pp-rail a:hover{color:#2B3438}
-.pp-rail a.on{color:#9A5410;border-left-color:#F0962E}
-.pp-main{flex:1 1 auto;min-width:0}
+.pp-ben{max-width:1200px;margin:0 auto;padding:0 24px}
 .pp-main>section{max-width:none!important;padding-left:0!important;padding-right:0!important}
-.pp-verb{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(64px,9vw,128px);line-height:.9;letter-spacing:-.035em;color:#C96A12;margin:0 0 6px}
+.pp-verb{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(64px,9vw,128px);line-height:.9;letter-spacing:-.035em;color:#C96A12;margin:0 0 6px;display:flex;align-items:flex-start}
 .pp-verb.dark{color:#F0962E}
-@media (max-width:900px){
-.pp-ben{flex-direction:column;gap:0}
-.pp-main>section{scroll-margin-top:64px}
-.pp-rail{flex:0 0 auto;position:sticky;top:0;z-index:5;flex-direction:row;gap:24px;margin:0 -24px;padding:0 24px;width:calc(100% + 48px);box-sizing:border-box;background:#FBFAF6;border-left:0;border-bottom:1px solid #DDE1E2}
-.pp-rail a{padding:14px 0;margin:0 0 -1px;border-left:0;border-bottom:2px solid transparent}
-.pp-rail a.on{border-bottom-color:#F0962E}
-.pp-rail a b{font-size:18px}
-.pp-rail a span{display:none}
-}
+.pp-num{font-size:.32em;line-height:1;letter-spacing:0;margin:.12em .18em 0 0}
+.pp-hnum{font-size:.6em;margin-right:6px;opacity:.85}
 </style>
 </head>
 <body>
@@ -64,9 +50,9 @@ input,textarea{font:inherit}
         </div>
       </div>
       <div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
-        <a href="#shelf" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px">Plan</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Shelf planning</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">A plan built from your own sales data</span></span></a>
-        <a href="#marketing" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px">Promote</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Vendor days &amp; marketing</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">Pop-ups with our Brand Ambassador team, and more</span></span></a>
-        <a href="#vmi" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px">Stock</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">VMI ordering</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">We prepare the order. You approve it.</span></span></a>
+        <a href="#shelf" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">1</span>Plan</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Shelf planning</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">A plan built from your own sales data</span></span></a>
+        <a href="#marketing" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">2</span>Promote</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Vendor days &amp; marketing</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">Pop-ups with our Brand Ambassador team, and more</span></span></a>
+        <a href="#vmi" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">3</span>Stock</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">VMI ordering</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">We prepare the order. You approve it.</span></span></a>
       </div>
     </div>
   </section>
@@ -87,15 +73,10 @@ input,textarea{font:inherit}
   </section>
 
   <div id="benefits" class="pp-ben">
-    <nav class="pp-rail" aria-label="Preferred Partner benefits">
-      <a href="#shelf" class="on"><b>Plan</b><span>Shelf planning</span></a>
-      <a href="#marketing"><b>Promote</b><span>Vendor days &amp; marketing</span></a>
-      <a href="#vmi"><b>Stock</b><span>VMI ordering</span></a>
-    </nav>
     <div class="pp-main">
   <section id="shelf" style="max-width: 1200px; margin: 0 auto; padding: 96px 24px 0; display: flex; flex-wrap: wrap; gap: 48px">
     <div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-      <div class="pp-verb" aria-hidden="true">Plan.</div>
+      <div class="pp-verb" aria-hidden="true"><span class="pp-num">1</span>Plan.</div>
       <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; line-height: 1.1; font-weight: 700; text-wrap: balance">A shelf built around what sells.</h2>
       <p style="margin: 0; font-size: 17px; line-height: 1.6; color: #4A554E">Plan your shelf and your budget with us. We sit down with your sales data and plan each category together: which product lines, how many SKUs, and what leads. You know what each cycle will cost, and you can trust that every product we allocate is there to make you money.</p>
     </div>
@@ -111,7 +92,7 @@ input,textarea{font:inherit}
     <div style="background: #2B3438; color: #FBFAF6; border-radius: 18px; padding: 48px; display: flex; flex-direction: column; gap: 32px">
       <div style="display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-end">
         <div style="flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-          <div class="pp-verb dark" aria-hidden="true">Promote.</div>
+          <div class="pp-verb dark" aria-hidden="true"><span class="pp-num">2</span>Promote.</div>
           <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; line-height: 1.1; font-weight: 700; text-wrap: balance">Pop-ups and vendor days, on your calendar.</h2>
           <p style="margin: 0; font-size: 17px; line-height: 1.6; color: #D6DCDE; max-width: 620px">Our Brand Ambassador team runs regular pop-ups and promo days in Preferred Partner stores. It's the most-requested thing we do, and it comes with a full marketing team behind it.</p>
         </div>
@@ -132,7 +113,7 @@ input,textarea{font:inherit}
   <section id="vmi" style="max-width: 1200px; margin: 0 auto; padding: 96px 24px 0">
     <div style="display: flex; flex-wrap: wrap; gap: 48px; margin-bottom: 36px">
       <div style="flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-        <div class="pp-verb" aria-hidden="true">Stock.</div>
+        <div class="pp-verb" aria-hidden="true"><span class="pp-num">3</span>Stock.</div>
         <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; line-height: 1.1; font-weight: 700; text-wrap: balance">We prepare the order. You approve it.</h2>
         <p style="margin: 0; font-size: 17px; line-height: 1.6; color: #4A554E; max-width: 620px">VMI is how Preferred Partners order. Your VMI specialist builds each order from your sales and inventory, on the cadence you choose, so the shelf plan actually stays on the shelf.</p>
       </div>
@@ -221,19 +202,6 @@ document.getElementById('consult-form').addEventListener('submit', function (e) 
   var lines = ['Store: ' + v('store'), 'License: ' + v('license'), 'Buyer: ' + v('buyer'), 'Email: ' + v('email'), 'Phone: ' + v('phone'), 'Current rep: ' + v('rep'), '', 'What I would most like to fix on my shelf:', v('fix')];
   window.location.href = 'mailto:marcus@sungrown.com?subject=' + encodeURIComponent('Shelf plan consultation request: ' + (v('store') || 'new store')) + '&body=' + encodeURIComponent(lines.join('\n'));
 });
-</script>
-<script>
-(function () {
-  var links = document.querySelectorAll('.pp-rail a');
-  if (!('IntersectionObserver' in window)) return;
-  var io = new IntersectionObserver(function (entries) {
-    entries.forEach(function (e) {
-      if (!e.isIntersecting) return;
-      links.forEach(function (l) { l.classList.toggle('on', l.getAttribute('href') === '#' + e.target.id); });
-    });
-  }, { rootMargin: '-45% 0px -50% 0px' });
-  ['shelf', 'marketing', 'vmi'].forEach(function (id) { var el = document.getElementById(id); if (el) io.observe(el); });
-})();
 </script>
 </body>
 </html>
