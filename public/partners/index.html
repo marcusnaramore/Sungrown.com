@@ -38,6 +38,14 @@ input,textarea{font:inherit}
 .pp-sub{flex-basis:100%;display:flex;flex-wrap:wrap;gap:40px 72px;margin-top:24px;padding-top:48px}
 .pp-note{grid-column:1/-1;font-size:13px;color:#5B665F;margin-top:-12px}
 .pp-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:32px 36px;margin-top:32px}
+.pp-table{width:100%;border-collapse:collapse;font-size:15px}
+.pp-table th,.pp-table td{border-top:1px solid #DDE1E2;padding:14px 8px;text-align:center;vertical-align:middle}
+.pp-table thead th{border-top:0;font-size:14px;font-weight:600;color:#5B665F;padding-top:0}
+.pp-table thead th.pp-pref{color:#17201B;border-top:0}
+.pp-table tbody th{text-align:left;font-weight:500;color:#17201B;padding-left:0}
+.pp-table td.pp-pref,.pp-table thead th.pp-pref{background:#F3F1EA}
+.pp-table td{width:22%}
+.pp-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -71,21 +79,6 @@ input,textarea{font:inherit}
         <a href="#shelf" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">1</span>Plan</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Shelf planning</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">A plan built from your own sales data</span></span></a>
         <a href="#marketing" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">2</span>Promote</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Vendor days &amp; marketing</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">Pop-ups with our Brand Ambassador team, and more</span></span></a>
         <a href="#vmi" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">3</span>Stock</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">VMI ordering</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">We prepare the order. You approve it.</span></span></a>
-      </div>
-    </div>
-  </section>
-
-  <section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px 0">
-    <h2 style="margin: 0 0 10px; font-family: 'Space Grotesk', sans-serif; font-size: 40px; font-weight: 700">Two ways to partner with us</h2>
-    <p style="margin: 0 0 32px; font-size: 17px; line-height: 1.55; color: #4A554E; max-width: 680px">Every retailer can carry Sungrown. Preferred status is earned by how we work together, and reviewed every quarter.</p>
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px">
-      <div style="background: #ffffff; border: 1px solid #DDE1E2; border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 12px">
-        <div style="font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700">Partner</div>
-        <p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">Order on your own schedule with an assigned rep, the full Sungrown menu, brand books, signage and promos, and our standard returns policy.</p>
-      </div>
-      <div style="background: #2B3438; color: #FBFAF6; border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 12px">
-        <div style="font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700">Preferred Partner</div>
-        <p style="margin: 0; font-size: 15px; line-height: 1.55; color: #D6DCDE">Everything Partners get, plus a shelf plan built together, vendor days and full marketing support, and VMI ordering. Reviewed together each quarter in a quarterly business review (QBR).</p>
       </div>
     </div>
   </section>
@@ -174,6 +167,29 @@ input,textarea{font:inherit}
         <div class="pp-item"><span class="pp-label">Weeks 2–4</span><b>VMI setup &amp; training</b><p>Parameters, approvals and contacts set. Budtender training in store.</p></div>
         <div class="pp-item"><span class="pp-label">Day 60</span><b>Sell-through check</b><p>We review what's moving and adjust the shelf.</p></div>
         <div class="pp-item"><span class="pp-label">Day 90</span><b>Your first QBR</b><p>Your partner scorecard and next quarter's plan.</p></div>
+      </div>
+    </section>
+
+    <section id="compare" class="pp-mod" style="padding-top: 160px">
+      <div class="pp-left">
+        <h2 class="pp-h2">Partner or Preferred Partner?</h2>
+        <p class="pp-body">Every retailer can carry Sungrown. Preferred status is earned by how we work together, and reviewed at every QBR.</p>
+        <a href="#apply" class="pp-btn">Book a consultation</a>
+      </div>
+      <div class="pp-right" style="display: block">
+        <table class="pp-table">
+          <thead><tr><th scope="col"><span class="pp-sr">Benefit</span></th><th scope="col">Partner</th><th scope="col" class="pp-pref">Preferred Partner</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">Assigned Sungrown rep</th><td><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Full Sungrown menu</th><td><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Brand books, signage &amp; promos</th><td><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Standard returns policy</th><td><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Shelf plan built together</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Vendor days &amp; full marketing support</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">VMI ordering</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">A QBR every quarter</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
   </div>
