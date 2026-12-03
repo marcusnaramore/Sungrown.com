@@ -14,12 +14,29 @@ a{color:#2B3438}a:hover{color:#1C2326}
 input,textarea{font:inherit}
 </style>
 <style>
-.pp-ben{max-width:1200px;margin:0 auto;padding:0 24px}
-.pp-main>section{max-width:none!important;padding-left:0!important;padding-right:0!important}
-.pp-verb{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(64px,9vw,128px);line-height:.9;letter-spacing:-.035em;color:#C96A12;margin:0 0 6px;display:flex;align-items:flex-start}
-.pp-verb.dark{color:#F0962E}
+.pp-wrap{max-width:1200px;margin:0 auto;padding:0 24px}
+.pp-intro{padding-top:120px}
+.pp-h2{margin:0 0 12px;font-family:'Space Grotesk',sans-serif;font-size:40px;line-height:1.1;font-weight:700}
+.pp-lede{margin:0;font-size:18px;line-height:1.55;color:#4A554E;max-width:640px}
+.pp-mod{display:flex;flex-wrap:wrap;gap:40px 72px;padding-top:120px;scroll-margin-top:24px}
+.pp-mod+.pp-mod{margin-top:40px;border-top:1px solid #DDE1E2}
+.pp-left{flex:1 1 360px;min-width:0}
+.pp-right{flex:1.4 1 460px;min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:32px 36px;align-content:start}
+.pp-verb{font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:clamp(64px,9vw,120px);line-height:.9;letter-spacing:-.035em;color:#C96A12;margin:0 0 20px;display:flex;align-items:flex-start}
 .pp-num{font-size:.32em;line-height:1;letter-spacing:0;margin:.12em .18em 0 0}
 .pp-hnum{font-size:.6em;margin-right:6px;opacity:.85}
+.pp-h3{margin:0 0 14px;font-family:'Space Grotesk',sans-serif;font-size:32px;line-height:1.12;font-weight:700;text-wrap:balance}
+.pp-body{margin:0 0 28px;font-size:17px;line-height:1.6;color:#4A554E}
+.pp-btn{display:inline-block;text-decoration:none;border:1.5px solid #2B3438;color:#2B3438;padding:13px 20px;border-radius:8px;font-weight:600}
+.pp-btn:hover{background:#2B3438;color:#FBFAF6}
+.pp-item{border-top:1px solid #DDE1E2;padding-top:16px}
+.pp-item b{display:block;font-size:17px;font-weight:600;margin-bottom:6px;color:#17201B}
+.pp-item p{margin:0;font-size:15px;line-height:1.55;color:#4A554E}
+.pp-label{display:block;font-size:13px;font-weight:600;color:#5B665F;margin-bottom:6px}
+.pp-stat{font-family:'Space Grotesk',sans-serif;font-size:48px;font-weight:700;line-height:1;color:#17201B;margin-bottom:8px}
+.pp-sub{flex-basis:100%;display:flex;flex-wrap:wrap;gap:40px 72px;margin-top:24px;padding-top:48px}
+.pp-note{grid-column:1/-1;font-size:13px;color:#5B665F;margin-top:-12px}
+.pp-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:32px 36px;margin-top:32px}
 </style>
 </head>
 <body>
@@ -58,7 +75,7 @@ input,textarea{font:inherit}
   </section>
 
   <section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px 0">
-    <h2 style="margin: 0 0 10px; font-family: 'Space Grotesk', sans-serif; font-size: 38px; font-weight: 700">Two ways to partner with us</h2>
+    <h2 style="margin: 0 0 10px; font-family: 'Space Grotesk', sans-serif; font-size: 40px; font-weight: 700">Two ways to partner with us</h2>
     <p style="margin: 0 0 32px; font-size: 17px; line-height: 1.55; color: #4A554E; max-width: 680px">Every retailer can carry Sungrown. Preferred status is earned by how we work together, and reviewed every quarter.</p>
     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px">
       <div style="background: #ffffff; border: 1px solid #DDE1E2; border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 12px">
@@ -72,95 +89,92 @@ input,textarea{font:inherit}
     </div>
   </section>
 
-  <div id="benefits" class="pp-ben">
-    <div class="pp-main">
-  <section id="shelf" style="max-width: 1200px; margin: 0 auto; padding: 96px 24px 0; display: flex; flex-wrap: wrap; gap: 48px">
-    <div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-      <div class="pp-verb" aria-hidden="true"><span class="pp-num">1</span>Plan.</div>
-      <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; line-height: 1.1; font-weight: 700; text-wrap: balance">A shelf built around what sells.</h2>
-      <p style="margin: 0; font-size: 17px; line-height: 1.6; color: #4A554E">Plan your shelf and your budget with us. We sit down with your sales data and plan each category together: which product lines, how many SKUs, and what leads. You know what each cycle will cost, and you can trust that every product we allocate is there to make you money.</p>
+  <div class="pp-wrap">
+    <div id="benefits" class="pp-intro">
+      <h2 class="pp-h2">Preferred, in three parts</h2>
+      <p class="pp-lede">Every Preferred Partner gets the same three things. Here's what each one means for your store.</p>
     </div>
-    <div style="flex: 1 1 440px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px">
-      <div style="background: #EFF1F1; border-radius: 12px; padding: 22px"><div style="font-weight: 600; margin-bottom: 6px">Your budget, planned</div><div style="font-size: 14px; line-height: 1.55; color: #4A554E">Know what you'll spend each cycle before it ships, with no surprises.</div></div>
-      <div style="background: #EFF1F1; border-radius: 12px; padding: 22px"><div style="font-weight: 600; margin-bottom: 6px">Every slot earns its place</div><div style="font-size: 14px; line-height: 1.55; color: #4A554E">Your own sell-through decides the mix. Slow products make way for ones that move.</div></div>
-      <div style="background: #EFF1F1; border-radius: 12px; padding: 22px"><div style="font-weight: 600; margin-bottom: 6px">QBRs</div><div style="font-size: 14px; line-height: 1.55; color: #4A554E">A partner scorecard and next quarter's plan, together.</div></div>
-      <div style="background: #EFF1F1; border-radius: 12px; padding: 22px"><div style="font-weight: 600; margin-bottom: 6px">First access</div><div style="font-size: 14px; line-height: 1.55; color: #4A554E">New Sungrown lines land on your shelf first.</div></div>
-    </div>
-  </section>
 
-  <section id="marketing" style="max-width: 1200px; margin: 0 auto; padding: 96px 24px 0">
-    <div style="background: #2B3438; color: #FBFAF6; border-radius: 18px; padding: 48px; display: flex; flex-direction: column; gap: 32px">
-      <div style="display: flex; flex-wrap: wrap; gap: 40px; align-items: flex-end">
-        <div style="flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
-          <div class="pp-verb dark" aria-hidden="true"><span class="pp-num">2</span>Promote.</div>
-          <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; line-height: 1.1; font-weight: 700; text-wrap: balance">Pop-ups and vendor days, on your calendar.</h2>
-          <p style="margin: 0; font-size: 17px; line-height: 1.6; color: #D6DCDE; max-width: 620px">Our Brand Ambassador team runs regular pop-ups and promo days in Preferred Partner stores. It's the most-requested thing we do, and it comes with a full marketing team behind it.</p>
-        </div>
-        <a href="#apply" style="flex: 0 0 auto; text-decoration: none; background: #F0962E; color: #17201B; padding: 15px 22px; border-radius: 8px; font-weight: 600">Get vendor days</a>
+    <section id="shelf" class="pp-mod">
+      <div class="pp-left">
+        <div class="pp-verb" aria-hidden="true"><span class="pp-num">1</span>Plan.</div>
+        <h3 class="pp-h3">A shelf built around what sells.</h3>
+        <p class="pp-body">Plan your shelf and your budget with us. We sit down with your sales data and plan each category together: which product lines, how many SKUs, and what leads. You know what each cycle will cost, and you can trust that every product we allocate is there to make you money.</p>
+        <a href="#apply" class="pp-btn">Book a consultation</a>
       </div>
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px 32px; font-size: 15px; line-height: 1.5; color: #D6DCDE; border-top: 1px solid #4A585E; padding-top: 28px">
-        <div><b style="color: #FBFAF6">In-person budtender trainings</b> with samples, in your store.</div>
-        <div><b style="color: #FBFAF6">Budtender incentives</b> for staff who go above and beyond for our brands.</div>
-        <div><b style="color: #FBFAF6">Custom displays</b> and vinyl wraps.</div>
-        <div><b style="color: #FBFAF6">SMS + email campaigns</b> on new drops and promos, built with your team.</div>
-        <div><b style="color: #FBFAF6">Digital advertising</b> through Jane, Surfside, Dutchie, Weedmaps and others.</div>
-        <div><b style="color: #FBFAF6">Drop-shop status</b> for seasonal merch, swag and raffles.</div>
-        <div><b style="color: #FBFAF6">Store takeovers.</b> A full brand activation where cannabis and culture collide.</div>
+      <div class="pp-right">
+        <div class="pp-item"><b>Your budget, planned</b><p>Know what you'll spend each cycle before it ships, with no surprises.</p></div>
+        <div class="pp-item"><b>Every slot earns its place</b><p>Your own sell-through decides the mix. Slow products make way for ones that move.</p></div>
+        <div class="pp-item"><b>QBRs</b><p>A partner scorecard and next quarter's plan, together.</p></div>
+        <div class="pp-item"><b>First access</b><p>New Sungrown lines land on your shelf first.</p></div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section id="vmi" style="max-width: 1200px; margin: 0 auto; padding: 96px 24px 0">
-    <div style="display: flex; flex-wrap: wrap; gap: 48px; margin-bottom: 36px">
-      <div style="flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+    <section id="marketing" class="pp-mod">
+      <div class="pp-left">
+        <div class="pp-verb" aria-hidden="true"><span class="pp-num">2</span>Promote.</div>
+        <h3 class="pp-h3">Pop-ups and vendor days, on your calendar.</h3>
+        <p class="pp-body">Our Brand Ambassador team runs regular pop-ups and promo days in Preferred Partner stores. It's the most-requested thing we do, and it comes with a full marketing team behind it.</p>
+        <a href="#apply" class="pp-btn">Get vendor days</a>
+      </div>
+      <div class="pp-right">
+        <div class="pp-item"><b>In-person budtender trainings</b><p>With samples, in your store.</p></div>
+        <div class="pp-item"><b>Budtender incentives</b><p>For staff who go above and beyond for our brands.</p></div>
+        <div class="pp-item"><b>Custom displays</b><p>Displays and vinyl wraps built for your space.</p></div>
+        <div class="pp-item"><b>SMS + email campaigns</b><p>On new drops and promos, built with your team.</p></div>
+        <div class="pp-item"><b>Digital advertising</b><p>Through Jane, Surfside, Dutchie, Weedmaps and others.</p></div>
+        <div class="pp-item"><b>Drop-shop status</b><p>For seasonal merch, swag and raffles.</p></div>
+        <div class="pp-item"><b>Store takeovers</b><p>A full brand activation where cannabis and culture collide.</p></div>
+      </div>
+    </section>
+
+    <section id="vmi" class="pp-mod">
+      <div class="pp-left">
         <div class="pp-verb" aria-hidden="true"><span class="pp-num">3</span>Stock.</div>
-        <h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; line-height: 1.1; font-weight: 700; text-wrap: balance">We prepare the order. You approve it.</h2>
-        <p style="margin: 0; font-size: 17px; line-height: 1.6; color: #4A554E; max-width: 620px">VMI is how Preferred Partners order. Your VMI specialist builds each order from your sales and inventory, on the cadence you choose, so the shelf plan actually stays on the shelf.</p>
+        <h3 class="pp-h3">We prepare the order. You approve it.</h3>
+        <p class="pp-body">VMI is how Preferred Partners order. Your VMI specialist builds each order from your sales and inventory, on the cadence you choose, so the shelf plan actually stays on the shelf.</p>
+        <a href="#apply" class="pp-btn">Set up VMI</a>
       </div>
-      <div style="flex: 1 1 320px; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
-        <div style="background: #ffffff; border: 1px solid #DDE1E2; border-radius: 12px; padding: 18px"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 36px; font-weight: 700; color: #2B3438; line-height: 1">98%</div><div style="font-size: 13px; line-height: 1.45; margin-top: 6px">of 4-week cycles had an order</div></div>
-        <div style="background: #ffffff; border: 1px solid #DDE1E2; border-radius: 12px; padding: 18px"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 36px; font-weight: 700; color: #2B3438; line-height: 1">0</div><div style="font-size: 13px; line-height: 1.45; margin-top: 6px">VMI stores went 8+ weeks without an order</div></div>
-        <div style="grid-column: 1 / -1; font-size: 12px; color: #5B665F">Sungrown Washington VMI partners, Jan–Nov 2026.</div>
+      <div class="pp-right">
+        <div class="pp-item"><div class="pp-stat">98%</div><p>of 4-week cycles had an order</p></div>
+        <div class="pp-item"><div class="pp-stat">0</div><p>VMI stores went 8+ weeks without an order</p></div>
+        <p class="pp-note">Sungrown Washington VMI partners, Jan–Nov 2026.</p>
+        <div class="pp-item"><span class="pp-label">Set up</span><b>Set your Parameters</b><p>The rules every order follows, agreed with you.</p></div>
+        <div class="pp-item"><span class="pp-label">Monday</span><b>Get your proposal</b><p>Your sales and inventory, run through your Parameters.</p></div>
+        <div class="pp-item"><span class="pp-label">Tuesday</span><b>Approve it</b><p>Approve, adjust, or choose auto-approval.</p></div>
+        <div class="pp-item"><span class="pp-label">On cadence</span><b>Get it delivered</b><p>Weekly, every 2 or 4 weeks. Healthy inventory? We skip and tell you.</p></div>
       </div>
-    </div>
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 28px">
-      <div style="border-top: 3px solid #F0962E; padding-top: 16px; display: flex; flex-direction: column; gap: 8px"><div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #5B665F">SET UP</div><div style="font-family: 'Space Grotesk', sans-serif; font-size: 19px; font-weight: 700">Set your Parameters</div><p style="margin: 0; font-size: 15px; line-height: 1.55">The rules every order follows, agreed with you.</p></div>
-      <div style="border-top: 3px solid #F0962E; padding-top: 16px; display: flex; flex-direction: column; gap: 8px"><div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #5B665F">MONDAY</div><div style="font-family: 'Space Grotesk', sans-serif; font-size: 19px; font-weight: 700">Get your proposal</div><p style="margin: 0; font-size: 15px; line-height: 1.55">Your sales and inventory, run through your Parameters.</p></div>
-      <div style="border-top: 3px solid #F0962E; padding-top: 16px; display: flex; flex-direction: column; gap: 8px"><div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #5B665F">TUESDAY</div><div style="font-family: 'Space Grotesk', sans-serif; font-size: 19px; font-weight: 700">Approve it</div><p style="margin: 0; font-size: 15px; line-height: 1.55">Approve, adjust, or choose auto-approval.</p></div>
-      <div style="border-top: 3px solid #F0962E; padding-top: 16px; display: flex; flex-direction: column; gap: 8px"><div style="font-size: 13px; font-weight: 600; letter-spacing: 0.08em; color: #5B665F">ON CADENCE</div><div style="font-family: 'Space Grotesk', sans-serif; font-size: 19px; font-weight: 700">Get it delivered</div><p style="margin: 0; font-size: 15px; line-height: 1.55">Weekly, every 2 or 4 weeks. Healthy inventory? We skip and tell you.</p></div>
-    </div>
-    <div style="margin-top: 40px; background: #EFF1F1; border-radius: 18px; padding: 40px; display: flex; flex-wrap: wrap; gap: 40px">
-      <div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
-        <div style="font-family: 'Space Grotesk', sans-serif; font-size: 14px; font-weight: 700; color: #9A5410; letter-spacing: 0.08em">MATH, NOT WHIMS</div>
-        <h3 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 30px; line-height: 1.15; font-weight: 700; text-wrap: balance">Our VMI runs on Parameters you approve.</h3>
-        <p style="margin: 0; font-size: 16px; line-height: 1.6; color: #4A554E">VMI should never mean a vendor dumping product on your shelf, or an order that depends on who's working that week. Every Sungrown proposal follows the Parameters we set with you, and nothing outside them.</p>
-        <p style="margin: 0; font-size: 16px; line-height: 1.6; color: #4A554E">If an order keeps needing the same fix, we change the Parameter, not just the order.</p>
+      <div class="pp-sub">
+        <div class="pp-left">
+          <h3 class="pp-h3">Math, not whims. Our VMI runs on Parameters you approve.</h3>
+          <p class="pp-body" style="margin-bottom: 14px">VMI should never mean a vendor dumping product on your shelf, or an order that depends on who's working that week. Every Sungrown proposal follows the Parameters we set with you, and nothing outside them.</p>
+          <p class="pp-body">If an order keeps needing the same fix, we change the Parameter, not just the order.</p>
+        </div>
+        <div class="pp-right">
+          <div class="pp-item"><b>Product lines &amp; SKU counts</b><p>What you carry, and how many of each.</p></div>
+          <div class="pp-item"><b>Reorder points &amp; target inventory</b><p>When to restock, and how deep to go.</p></div>
+          <div class="pp-item"><b>Budget</b><p>What each order can spend.</p></div>
+          <div class="pp-item"><b>Exclusions</b><p>Products we never send you.</p></div>
+          <div class="pp-item"><b>Cadence &amp; approval</b><p>How often, and how you sign off.</p></div>
+          <div class="pp-item"><b>Reviewed at every QBR</b><p>Adjusted with your rep anytime in between.</p></div>
+        </div>
       </div>
-      <div style="flex: 1 1 400px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px">
-        <div style="background: #ffffff; border-radius: 12px; padding: 18px"><div style="font-weight: 600; margin-bottom: 4px">Product lines &amp; SKU counts</div><div style="font-size: 14px; line-height: 1.5; color: #4A554E">What you carry, and how many of each.</div></div>
-        <div style="background: #ffffff; border-radius: 12px; padding: 18px"><div style="font-weight: 600; margin-bottom: 4px">Reorder points &amp; target inventory</div><div style="font-size: 14px; line-height: 1.5; color: #4A554E">When to restock, and how deep to go.</div></div>
-        <div style="background: #ffffff; border-radius: 12px; padding: 18px"><div style="font-weight: 600; margin-bottom: 4px">Budget</div><div style="font-size: 14px; line-height: 1.5; color: #4A554E">What each order can spend.</div></div>
-        <div style="background: #ffffff; border-radius: 12px; padding: 18px"><div style="font-weight: 600; margin-bottom: 4px">Exclusions</div><div style="font-size: 14px; line-height: 1.5; color: #4A554E">Products we never send you.</div></div>
-        <div style="background: #ffffff; border-radius: 12px; padding: 18px"><div style="font-weight: 600; margin-bottom: 4px">Cadence &amp; approval</div><div style="font-size: 14px; line-height: 1.5; color: #4A554E">How often, and how you sign off.</div></div>
-        <div style="background: #ffffff; border-radius: 12px; padding: 18px"><div style="font-weight: 600; margin-bottom: 4px">Reviewed at every QBR</div><div style="font-size: 14px; line-height: 1.5; color: #4A554E">Adjusted with your rep anytime in between.</div></div>
+    </section>
+
+    <section class="pp-intro" style="padding-top: 160px">
+      <h2 class="pp-h2">Your first 90 days</h2>
+      <p class="pp-lede">From your consultation to your first QBR.</p>
+      <div class="pp-steps">
+        <div class="pp-item"><span class="pp-label">Week 1</span><b>Kickoff &amp; shelf plan</b><p>We look at your sales data together and agree your plan.</p></div>
+        <div class="pp-item"><span class="pp-label">Weeks 2–4</span><b>VMI setup &amp; training</b><p>Parameters, approvals and contacts set. Budtender training in store.</p></div>
+        <div class="pp-item"><span class="pp-label">Day 60</span><b>Sell-through check</b><p>We review what's moving and adjust the shelf.</p></div>
+        <div class="pp-item"><span class="pp-label">Day 90</span><b>Your first QBR</b><p>Your partner scorecard and next quarter's plan.</p></div>
       </div>
-    </div>
-  </section>
-    </div>
+    </section>
   </div>
 
-  <section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px 0">
-    <h2 style="margin: 0 0 32px; font-family: 'Space Grotesk', sans-serif; font-size: 38px; font-weight: 700">Your first 90 days</h2>
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0; border: 1px solid #DDE1E2; border-radius: 14px; background: #ffffff; overflow: hidden">
-      <div style="padding: 26px; border-right: 1px solid #DDE1E2; display: flex; flex-direction: column; gap: 8px"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; color: #9A5410">WEEK 1</div><div style="font-weight: 600">Kickoff &amp; shelf plan</div><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #4A554E">We look at your sales data together and agree your plan.</p></div>
-      <div style="padding: 26px; border-right: 1px solid #DDE1E2; display: flex; flex-direction: column; gap: 8px"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; color: #9A5410">WEEKS 2–4</div><div style="font-weight: 600">VMI setup &amp; training</div><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #4A554E">Cadence, approvals and contacts set. Budtender training in store.</p></div>
-      <div style="padding: 26px; border-right: 1px solid #DDE1E2; display: flex; flex-direction: column; gap: 8px"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; color: #9A5410">DAY 60</div><div style="font-weight: 600">Sell-through check</div><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #4A554E">We review what's moving and adjust the shelf.</p></div>
-      <div style="padding: 26px; display: flex; flex-direction: column; gap: 8px"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 15px; font-weight: 700; color: #9A5410">DAY 90</div><div style="font-weight: 600">Your first QBR</div><p style="margin: 0; font-size: 14px; line-height: 1.55; color: #4A554E">Your partner scorecard and next quarter's plan.</p></div>
-    </div>
-  </section>
-
-  <section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px 0; display: flex; flex-wrap: wrap; gap: 48px">
-    <div style="flex: 1 1 320px; min-width: 0"><h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 38px; font-weight: 700">Questions</h2></div>
+  <section style="max-width: 1200px; margin: 0 auto; padding: 160px 24px 0; display: flex; flex-wrap: wrap; gap: 48px">
+    <div style="flex: 1 1 320px; min-width: 0"><h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; font-weight: 700">Questions</h2></div>
     <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
       <div style="border-top: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">Can any store get vendor days?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">Vendor days and pop-ups with our Brand Ambassador team are a Preferred Partner benefit. Book a free 30-minute shelf plan consultation to get started.</p></div>
       <div style="border-top: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">Do I have to use VMI?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">VMI is part of the Preferred program. You approve every proposal unless you choose auto-approval, and you can change your Parameters any time. If VMI doesn't fit your store, talk to your rep about an exception.</p></div>
