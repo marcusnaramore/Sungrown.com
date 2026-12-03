@@ -38,6 +38,21 @@ input,textarea{font:inherit}
 .pp-sub{flex-basis:100%;display:flex;flex-wrap:wrap;gap:40px 72px;margin-top:24px;padding-top:48px}
 .pp-note{grid-column:1/-1;font-size:13px;color:#5B665F;margin-top:-12px}
 .pp-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:32px 36px;margin-top:32px}
+.pp-table{width:100%;border-collapse:collapse;font-size:15px}
+.pp-table th,.pp-table td{border-top:1px solid #DDE1E2;padding:14px 8px;text-align:center;vertical-align:middle}
+.pp-table thead th{border-top:0;font-size:14px;font-weight:600;color:#5B665F;padding-top:0}
+.pp-table thead th.pp-pref{color:#17201B;border-top:0}
+.pp-table tbody th{text-align:left;font-weight:500;color:#17201B;padding-left:0}
+.pp-table td.pp-pref,.pp-table thead th.pp-pref{background:#F3F1EA}
+.pp-table td{width:22%}
+.pp-table td.pp-txt{font-size:14px;color:#17201B}
+.pp-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.pp-band{background:#F1EFE7;margin-top:160px;padding:96px 0 104px}
+.pp-tl{list-style:none;margin:48px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:32px 28px;position:relative}
+.pp-tl-step{position:relative;padding-top:32px;border-top:2px solid #2B3438}
+.pp-tl-dot{position:absolute;top:-8px;left:0;width:14px;height:14px;border-radius:50%;background:#2B3438;box-shadow:0 0 0 4px #F1EFE7}
+.pp-tl-step b{display:block;font-size:18px;font-weight:600;margin-bottom:6px;color:#17201B}
+.pp-tl-step p{margin:0;font-size:15px;line-height:1.55;color:#4A554E}
 </style>
 </head>
 <body>
@@ -59,7 +74,7 @@ input,textarea{font:inherit}
   <section style="background: #2B3438; color: #FBFAF6">
     <div style="max-width: 1200px; margin: 0 auto; padding: 88px 24px; display: flex; flex-wrap: wrap; gap: 56px; align-items: center">
       <div style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 22px">
-        <div style="font-size: 13px; letter-spacing: 0.14em; font-weight: 600; color: #F0962E">PREFERRED PARTNER PROGRAM · WASHINGTON</div>
+        <div style="font-size: 13px; letter-spacing: 0.14em; font-weight: 600; color: #F0962E">SUNGROWN&#39;S PREFERRED PARTNER PROGRAM</div>
         <h1 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 60px; line-height: 1.04; font-weight: 700; letter-spacing: -0.015em; text-wrap: balance">Plan it. Promote it. Keep it stocked.</h1>
         <p style="margin: 0; font-size: 19px; line-height: 1.55; color: #D6DCDE; max-width: 580px">Preferred Partners get three things from Sungrown: a shelf plan built with our team, vendor days and marketing that bring customers in, and VMI ordering that keeps the shelf full.</p>
         <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px">
@@ -68,24 +83,9 @@ input,textarea{font:inherit}
         </div>
       </div>
       <div style="flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
-        <a href="#shelf" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">1</span>Plan</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Shelf planning</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">A plan built from your own sales data</span></span></a>
-        <a href="#marketing" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">2</span>Promote</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">Vendor days &amp; marketing</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">Pop-ups with our Brand Ambassador team, and more</span></span></a>
-        <a href="#vmi" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 20px 22px; display: flex; gap: 18px; align-items: baseline"><span style="font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 700; color: #F0962E; min-width: 120px"><span class="pp-hnum">3</span>Stock</span><span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 20px; font-weight: 700">VMI ordering</span><span style="display: block; font-size: 14px; color: #D6DCDE; margin-top: 4px">We prepare the order. You approve it.</span></span></a>
-      </div>
-    </div>
-  </section>
-
-  <section style="max-width: 1200px; margin: 0 auto; padding: 88px 24px 0">
-    <h2 style="margin: 0 0 10px; font-family: 'Space Grotesk', sans-serif; font-size: 40px; font-weight: 700">Two ways to partner with us</h2>
-    <p style="margin: 0 0 32px; font-size: 17px; line-height: 1.55; color: #4A554E; max-width: 680px">Every retailer can carry Sungrown. Preferred status is earned by how we work together, and reviewed every quarter.</p>
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px">
-      <div style="background: #ffffff; border: 1px solid #DDE1E2; border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 12px">
-        <div style="font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700">Partner</div>
-        <p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">Order on your own schedule with an assigned rep, the full Sungrown menu, brand books, signage and promos, and our standard returns policy.</p>
-      </div>
-      <div style="background: #2B3438; color: #FBFAF6; border-radius: 14px; padding: 28px; display: flex; flex-direction: column; gap: 12px">
-        <div style="font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700">Preferred Partner</div>
-        <p style="margin: 0; font-size: 15px; line-height: 1.55; color: #D6DCDE">Everything Partners get, plus a shelf plan built together, vendor days and full marketing support, and VMI ordering. Reviewed together each quarter in a quarterly business review (QBR).</p>
+        <a href="#shelf" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 22px 24px; display: block; position: relative"><span style="position: absolute; top: 20px; right: 22px; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: #F0962E">1 · Plan</span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; padding-right: 96px">Shelf planning</span><span style="display: block; font-size: 14px; line-height: 1.45; color: #D6DCDE; margin-top: 6px">A plan built from your own sales data</span></a>
+        <a href="#marketing" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 22px 24px; display: block; position: relative"><span style="position: absolute; top: 20px; right: 22px; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: #F0962E">2 · Promote</span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; padding-right: 96px">Vendor days &amp; marketing</span><span style="display: block; font-size: 14px; line-height: 1.45; color: #D6DCDE; margin-top: 6px">Pop-ups with our Brand Ambassador team, and more</span></a>
+        <a href="#vmi" style="text-decoration: none; color: #FBFAF6; background: #364247; border-radius: 12px; padding: 22px 24px; display: block; position: relative"><span style="position: absolute; top: 20px; right: 22px; font-size: 13px; font-weight: 600; letter-spacing: 0.04em; color: #F0962E">3 · Stock</span><span style="display: block; font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 700; padding-right: 96px">VMI ordering</span><span style="display: block; font-size: 14px; line-height: 1.45; color: #D6DCDE; margin-top: 6px">We prepare the order. You approve it.</span></a>
       </div>
     </div>
   </section>
@@ -101,7 +101,7 @@ input,textarea{font:inherit}
         <div class="pp-verb" aria-hidden="true"><span class="pp-num">1</span>Plan.</div>
         <h3 class="pp-h3">A shelf built around what sells.</h3>
         <p class="pp-body">Plan your shelf and your budget with us. We sit down with your sales data and plan each category together: which product lines, how many SKUs, and what leads. You know what each cycle will cost, and you can trust that every product we allocate is there to make you money.</p>
-        <a href="#apply" class="pp-btn">Book a consultation</a>
+        <a href="#apply" class="pp-btn">Start a shelf plan</a>
       </div>
       <div class="pp-right">
         <div class="pp-item"><div class="pp-stat">35–80</div><p>SKUs per shelf, sized to your store: Core, Middle or Full.</p></div>
@@ -121,8 +121,9 @@ input,textarea{font:inherit}
         <a href="#apply" class="pp-btn">Get vendor days</a>
       </div>
       <div class="pp-right">
-        <div class="pp-item"><div class="pp-stat">$500–800</div><p>in sales at a typical pop-up in a Preferred Partner store.</p></div>
-        <div class="pp-item"><div class="pp-stat">100+</div><p>pop-ups and vendor days every quarter.</p></div>
+        <div class="pp-item"><div class="pp-stat">+56%</div><p>Sungrown sales on a vendor day, vs. the store&#39;s daily average.</p></div>
+        <div class="pp-item"><div class="pp-stat">190</div><p>pop-ups and vendor days in Q4, up from 104 in Q3.</p></div>
+        <p class="pp-note">Lift: Headset, Jan 2–Dec 2, 2026. Full-day Sungrown retail sales from 261 vendor days at 82 stores, vs. each store&#39;s preceding 90-day daily average.</p>
         <div class="pp-item"><b>In-person budtender trainings</b><p>With samples, in your store.</p></div>
         <div class="pp-item"><b>Budtender incentives</b><p>For staff who go above and beyond for our brands.</p></div>
         <div class="pp-item"><b>Custom displays</b><p>Displays and vinyl wraps built for your space.</p></div>
@@ -136,44 +137,61 @@ input,textarea{font:inherit}
     <section id="vmi" class="pp-mod">
       <div class="pp-left">
         <div class="pp-verb" aria-hidden="true"><span class="pp-num">3</span>Stock.</div>
-        <h3 class="pp-h3">We prepare the order. You approve it.</h3>
-        <p class="pp-body">VMI is how Preferred Partners order. Your VMI specialist builds each order from your sales and inventory, on the cadence you choose, so the shelf plan actually stays on the shelf.</p>
+        <h3 class="pp-h3">We prepare the order with VMI. You approve it.</h3>
+        <p class="pp-body">Vendor Managed Inventory (VMI) is how Preferred Partners order. Your VMI specialist builds each order from your sales and inventory, on the cadence you choose, so the shelf plan actually stays on the shelf.</p>
         <a href="#apply" class="pp-btn">Set up VMI</a>
+        <p style="margin: 20px 0 0; font-size: 15px"><a href="/vmi/" style="color: #17201B; font-weight: 600; text-underline-offset: 3px">How our VMI works, and the parameters behind every order →</a></p>
       </div>
       <div class="pp-right">
         <div class="pp-item"><div class="pp-stat">100+</div><p>stores on Sungrown VMI</p></div>
-        <div class="pp-item"><div class="pp-stat">3,000+</div><p>VMI orders planned in the program&#39;s first year</p></div>
-        <p class="pp-note">Orders: first year of Sungrown VMI.</p>
-        <div class="pp-item"><span class="pp-label">Set up</span><b>Set your Parameters</b><p>The rules every order follows, agreed with you.</p></div>
-        <div class="pp-item"><span class="pp-label">Monday</span><b>Get your proposal</b><p>Your sales and inventory, run through your Parameters.</p></div>
+        <div class="pp-item"><div class="pp-stat">3,370</div><p>units a day sold through VMI partner shelves</p></div>
+        <p class="pp-note">Units: average daily sell-through across Sungrown VMI stores, Dec 3, 2026.</p>
+        <div class="pp-item"><span class="pp-label">Set up</span><b>Set your parameters</b><p>The rules every order follows, agreed with you.</p></div>
+        <div class="pp-item"><span class="pp-label">Monday</span><b>Your proposal, every Monday</b><p>We commit to sending it Monday, built from your sales and inventory.</p></div>
         <div class="pp-item"><span class="pp-label">Tuesday</span><b>Approve it</b><p>Approve, adjust, or choose auto-approval.</p></div>
-        <div class="pp-item"><span class="pp-label">On cadence</span><b>Get it delivered</b><p>Weekly, every 2 or 4 weeks. Healthy inventory? We skip and tell you.</p></div>
-      </div>
-      <div class="pp-sub">
-        <div class="pp-left">
-          <h3 class="pp-h3">Math, not whims. Our VMI runs on Parameters you approve.</h3>
-          <p class="pp-body" style="margin-bottom: 14px">VMI should never mean a vendor dumping product on your shelf, or an order that depends on who's working that week. Every Sungrown proposal follows the Parameters we set with you, and nothing outside them.</p>
-          <p class="pp-body">If an order keeps needing the same fix, we change the Parameter, not just the order.</p>
-        </div>
-        <div class="pp-right">
-          <div class="pp-item"><b>Product lines &amp; SKU counts</b><p>What you carry, and how many of each.</p></div>
-          <div class="pp-item"><b>Reorder points &amp; target inventory</b><p>When to restock, and how deep to go.</p></div>
-          <div class="pp-item"><b>Budget</b><p>What each order can spend.</p></div>
-          <div class="pp-item"><b>Exclusions</b><p>Products we never send you.</p></div>
-          <div class="pp-item"><b>Cadence &amp; approval</b><p>How often, and how you sign off.</p></div>
-          <div class="pp-item"><b>Reviewed at every QBR</b><p>Adjusted with your rep anytime in between.</p></div>
-        </div>
+        <div class="pp-item"><span class="pp-label">Next week</span><b>Get it delivered</b><p>The earlier you approve, the earlier in the week we deliver.</p></div>
       </div>
     </section>
 
-    <section class="pp-intro" style="padding-top: 160px">
-      <h2 class="pp-h2">Your first 90 days</h2>
+  </div>
+
+  <section id="first-90" class="pp-band">
+    <div class="pp-wrap">
+      <h2 class="pp-h2">Your first 90 days as a Preferred Partner</h2>
       <p class="pp-lede">From your consultation to your first QBR.</p>
-      <div class="pp-steps">
-        <div class="pp-item"><span class="pp-label">Week 1</span><b>Kickoff &amp; shelf plan</b><p>We look at your sales data together and agree your plan.</p></div>
-        <div class="pp-item"><span class="pp-label">Weeks 2–4</span><b>VMI setup &amp; training</b><p>Parameters, approvals and contacts set. Budtender training in store.</p></div>
-        <div class="pp-item"><span class="pp-label">Day 60</span><b>Sell-through check</b><p>We review what's moving and adjust the shelf.</p></div>
-        <div class="pp-item"><span class="pp-label">Day 90</span><b>Your first QBR</b><p>Your partner scorecard and next quarter's plan.</p></div>
+      <ol class="pp-tl">
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Week 1</span><b>Kickoff &amp; shelf plan</b><p>We look at your sales data together and agree your plan.</p></li>
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Weeks 2–4</span><b>VMI setup &amp; training</b><p>Parameters, approvals and contacts set. Budtender training in store.</p></li>
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Day 30</span><b>Your first vendor day</b><p>A pop-up with our Brand Ambassador team, plus displays and promos installed in store.</p></li>
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Day 60</span><b>Your first performance report</b><p>How your Sungrown shelf is selling: what's working, and what to adjust.</p></li>
+          <li class="pp-tl-step"><span class="pp-tl-dot" aria-hidden="true"></span><span class="pp-label">Day 90</span><b>Your first QBR</b><p>Your partner scorecard and next quarter's plan.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <div class="pp-wrap">
+
+    <section id="compare" class="pp-mod" style="padding-top: 120px">
+      <div class="pp-left">
+        <h2 class="pp-h2">Partner or Preferred Partner?</h2>
+        <p class="pp-body">Every retailer can carry Sungrown. Preferred status is earned by how we work together, and reviewed at every QBR.</p>
+        <a href="#apply" class="pp-btn">Start a shelf plan</a>
+      </div>
+      <div class="pp-right" style="display: block">
+        <table class="pp-table">
+          <thead><tr><th scope="col"><span class="pp-sr">Benefit</span></th><th scope="col">Partner</th><th scope="col" class="pp-pref">Preferred Partner</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">Assigned Sungrown rep</th><td><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Full Sungrown menu</th><td><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Brand books, signage &amp; promos</th><td><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Returns policy</th><td class="pp-txt">Standard</td><td class="pp-pref pp-txt">Customized</td></tr>
+          <tr><th scope="row">Shelf plan built together</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Vendor days &amp; full marketing support</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">VMI ordering</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">Priority access to Sungrown Stash &amp; limited editions</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          <tr><th scope="row">A QBR every quarter</th><td><span aria-hidden="true" style="color:#9AA3A7">—</span><span class="pp-sr">Not included</span></td><td class="pp-pref"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3.5 9.5l3.5 3.5 7.5-8" stroke="#17201B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="pp-sr">Included</span></td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
   </div>
@@ -181,9 +199,9 @@ input,textarea{font:inherit}
   <section style="max-width: 1200px; margin: 0 auto; padding: 160px 24px 0; display: flex; flex-wrap: wrap; gap: 48px">
     <div style="flex: 1 1 320px; min-width: 0"><h2 style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 40px; font-weight: 700">Questions</h2></div>
     <div style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
-      <div style="border-top: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">Can any store get vendor days?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">Vendor days and pop-ups with our Brand Ambassador team are a Preferred Partner benefit. Book a free 30-minute shelf plan consultation to get started.</p></div>
-      <div style="border-top: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">Do I have to use VMI?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">VMI is part of the Preferred program. You approve every proposal unless you choose auto-approval, and you can change your Parameters any time. If VMI doesn't fit your store, talk to your rep about an exception.</p></div>
       <div style="border-top: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">What does it take to become Preferred?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">Five things: a QBR with your rep every quarter, a consistent ordering cadence, a full Sungrown assortment on your shelf, ordering through VMI, and growth year over year.</p><p style="margin: 10px 0 0; font-size: 13px; line-height: 1.5; color: #5B665F">Typical targets: at least 5 orders a quarter and 50–70 Sungrown SKUs carried. Exact targets, including growth, are agreed with each partner. VMI exceptions are available through your rep.</p></div>
+      <div style="border-top: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">Do I have to use VMI?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">VMI is part of the Preferred program. You approve every proposal unless you choose auto-approval, and you can change your parameters any time. If VMI doesn't fit your store, talk to your rep about an exception.</p></div>
+      <div style="border-top: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">Can any store get vendor days?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">Vendor days and pop-ups with our Brand Ambassador team are a Preferred Partner benefit. Book a free 30-minute shelf plan consultation to get started.</p></div>
       <div style="border-top: 1px solid #DDE1E2; border-bottom: 1px solid #DDE1E2; padding: 20px 0"><div style="font-weight: 600; font-size: 17px; margin-bottom: 6px">How is Preferred status reviewed?</div><p style="margin: 0; font-size: 15px; line-height: 1.55; color: #4A554E">At your QBR each quarter, against those five: QBRs, ordering cadence, assortment, VMI and growth.</p></div>
     </div>
   </section>

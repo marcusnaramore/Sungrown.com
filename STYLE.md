@@ -26,12 +26,14 @@ Squarespace look (Oswald + Poppins, teal and green). See **Open decisions**.
 
 | Token | Hex | Job |
 | --- | --- | --- |
-| Charcoal | `#2B3438` | Bookends and the choice: header, opening section, the Preferred Partner card, the closing form. Never a content card. |
+| Charcoal | `#2B3438` | Bookends only: header, opening section, the closing form. Never a content card. |
 | Charcoal 2 | `#364247` | Raised tiles *inside* charcoal areas only. |
 | Sungrown orange | `#F0962E` | Primary buttons, and accent type on charcoal. |
 | Deep orange | `#C96A12` | The big section verbs and numerals on light backgrounds (passes large-text contrast). |
 | Rust | `#9A5410` | Orange used as small text on light backgrounds. |
 | Paper | `#FBFAF6` | Page background. |
+| Highlight | `#F3F1EA` | The recommended column of a comparison table. Nothing else. |
+| Band | `#F1EFE7` | Full-width background for a section that steps outside a sequence (the first-90-days timeline). One per page. |
 | Ink | `#17201B` | Headlines and item titles. |
 | Body gray | `#4A554E` | Paragraphs. |
 | Meta gray | `#5B665F` | Labels, captions, fine print. |
@@ -88,8 +90,19 @@ caption as its description. Always cite the source in fine print.
   Used inside modules, directly under the paragraph.
 - *On dark* — 1px `#6E7C82` outline, paper text.
 
-**Comparison cards** — the only cards on the page. White with a hairline
-border for the default option, charcoal for the one we want chosen.
+**Section icon** — one 34px stroke icon (1.6px, charcoal) in a 72px rounded
+Band-colored tile, above a module's headline in the left column. One per
+section, never on list items, steps, stats or FAQs. One icon style per site;
+no emoji.
+
+**Comparison table** — for options side by side (Partner vs Preferred
+Partner). Placed near the end of a page, after the story, not at the top. Rows
+are hairline-separated; checkmarks and dashes, each with screen-reader text; the
+recommended column gets the Highlight tint. No cards.
+
+**Timeline** — for steps over time (first 90 days). A 2px charcoal line on top
+of each step with a 14px charcoal dot at its start, then Label, 18px title,
+description. Sits on a Band. Stacks vertically on phones.
 
 **FAQ** — question in 17px/600, answer in body gray, hairlines between.
 
@@ -101,7 +114,7 @@ labels above fields.
 - Talk to the buyer ("your shelf", "your store"), short sentences.
 - Lead with the benefit, then the mechanism.
 - Use Sungrown's own terms: **QBR** (spell out "quarterly business review (QBR)"
-  on first use), **Parameters** (capital P), **VMI**, **Preferred Partner**.
+  on first use), **parameters** (lowercase on the site; capitalized looks like a typo to buyers), **VMI**, **Preferred Partner**.
 - Don't advertise discounts or margin planning.
 - Numbers on the page must come from real data with a stated source and date.
 - Spell the company **Sungrown** (lowercase g).
