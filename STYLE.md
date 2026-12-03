@@ -90,10 +90,10 @@ caption as its description. Always cite the source in fine print.
   Used inside modules, directly under the paragraph.
 - *On dark* — 1px `#6E7C82` outline, paper text.
 
-**Icon item** — an Item with a 22px stroke icon (1.7px, charcoal) in a 44px
-rounded Band-colored tile, in place of the hairline. Use for lists of
-concepts (what something is, settings, controls). Not for steps, stats or
-FAQs. One icon style per page; no emoji.
+**Section icon** — one 34px stroke icon (1.6px, charcoal) in a 72px rounded
+Band-colored tile, above a module's headline in the left column. One per
+section, never on list items, steps, stats or FAQs. One icon style per site;
+no emoji.
 
 **Comparison table** — for options side by side (Partner vs Preferred
 Partner). Placed near the end of a page, after the story, not at the top. Rows
