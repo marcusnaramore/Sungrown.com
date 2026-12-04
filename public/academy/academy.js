@@ -198,7 +198,7 @@ async function item(id){
  const d=await api('/api/academy/item/'+encodeURIComponent(id));
  const it=d.item,std=cat.meta.standards.find(s=>s.n===it.standard);
  const order=seq(),i=order.indexOf(id),prev=order[i-1],next=order[i+1];
- const isLesson=/^\d-\d+$/.test(id),hasSub=cat.items[id]?.hasSubmission;
+ const isLesson=!!std&&std.lessons.includes(id),hasSub=cat.items[id]?.hasSubmission;
  const light=document.body.classList.contains('reading');
  app.innerHTML=`
  <div class="crumb mono"><a href="#/">Mission</a>${std?` / <a href="#/standard/${std.n}">Standard ${std.n}: ${esc(std.title)}</a>`:''}</div>
