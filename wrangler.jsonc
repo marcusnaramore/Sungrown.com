@@ -4,6 +4,8 @@
   "pages_build_output_dir": "./public",
   "compatibility_date": "2026-11-03",
   "vars": {
+    "ASSETS_DRIVE_FOLDER_ID": "1VDVmpGo5jw4szdIsGpSyJAtaBKCcExVB",
+    "ASSETS_SHEET_ID": "1nTRa2n9uR7Nhq3I-McACmvz9FdBr1tK_kNG3myjnPg0",
     "RETURNS_MODE": "live",
     "REAL_EMAIL_ENABLED": "true",
     "INTAKE_ENABLED": "true",
@@ -16,14 +18,18 @@
     "GOOGLE_CLIENT_ID": "498681096105-m827bm14hu6qih0oalm8pgqf6a9fahvu.apps.googleusercontent.com"
   },
   "d1_databases": [],
+  "r2_buckets": [{ "binding": "ASSETS_BUCKET", "bucket_name": "sungrown-brand-assets" }],
   "env": {
     "preview": {
       "vars": {
         "RETURNS_MODE": "preview",
+        "ASSETS_DRIVE_FOLDER_ID": "1VDVmpGo5jw4szdIsGpSyJAtaBKCcExVB",
+        "ASSETS_SHEET_ID": "1nTRa2n9uR7Nhq3I-McACmvz9FdBr1tK_kNG3myjnPg0",
         "REAL_EMAIL_ENABLED": "false",
         "INTAKE_ENABLED": "false",
         "POLICY_APPROVED": "false"
       },
+      "r2_buckets": [{ "binding": "ASSETS_BUCKET", "bucket_name": "sungrown-brand-assets" }],
       "d1_databases": [
         {
           "binding": "RETURNS_DB",
@@ -35,6 +41,8 @@
     },
     "production": {
       "vars": {
+        "ASSETS_DRIVE_FOLDER_ID": "1VDVmpGo5jw4szdIsGpSyJAtaBKCcExVB",
+        "ASSETS_SHEET_ID": "1nTRa2n9uR7Nhq3I-McACmvz9FdBr1tK_kNG3myjnPg0",
         "RETURNS_MODE": "live",
         "REAL_EMAIL_ENABLED": "true",
         "INTAKE_ENABLED": "true",
@@ -46,6 +54,7 @@
         "RETURNS_REPLY_TO": "marcus@sungrown.com",
         "GOOGLE_CLIENT_ID": "498681096105-m827bm14hu6qih0oalm8pgqf6a9fahvu.apps.googleusercontent.com"
       },
+      "r2_buckets": [{ "binding": "ASSETS_BUCKET", "bucket_name": "sungrown-brand-assets" }],
       "d1_databases": [
         {
           "binding": "RETURNS_DB",
