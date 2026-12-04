@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Brand Assets · Sungrown</title>
+<link rel="icon" href="/assets/132acc2e791a51cb.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/brand-assets/portal.css">
+</head>
+<body>
+<header class="ba-top">
+  <div class="ba-top-in">
+    <a class="ba-logo" href="/brand-assets/"><img src="/assets/8ff0d31e76409886.png" alt="Sungrown"><span>Brand assets</span></a>
+    <label class="ba-search"><span class="ba-sr">Search assets</span>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#B4BEC2" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Search by name, brand or product" autocomplete="off">
+    </label>
+    <nav class="ba-toplinks" aria-label="Portal">
+      <a href="/partners/">Preferred Partners</a>
+      <a id="admin-link" href="/brand-assets/admin/" hidden>Sync</a>
+      <button id="signout" type="button" hidden>Sign out</button>
+    </nav>
+  </div>
+</header>
+<div class="ba-banner" id="banner" hidden><div></div></div>
+
+<main class="ba-main">
+  <aside class="ba-side" id="side" aria-label="Filters">
+    <div id="filters"></div>
+  </aside>
+  <div class="ba-scrim" id="scrim"></div>
+  <section class="ba-content" aria-labelledby="h">
+    <h1 class="ba-h1" id="h">Brand assets</h1>
+    <p class="ba-sub">Photos, videos and print files for Sungrown brands. Click any asset to preview and download.</p>
+    <section class="ba-featured" id="featured" aria-labelledby="fh" hidden>
+      <h2 class="ba-fh" id="fh">Featured</h2>
+      <div class="ba-frow" id="featured-row"></div>
+    </section>
+    <div class="ba-bar">
+      <button class="ba-filterbtn" id="filterbtn" type="button" aria-controls="side" aria-expanded="false">Filters</button>
+      <span class="ba-count" id="count" aria-live="polite"></span>
+      <span id="chips" style="display:contents"></span>
+      <label><span class="ba-sr">Sort</span>
+        <select class="ba-sort" id="sort">
+          <option value="new">Newest first</option>
+          <option value="az">Name A–Z</option>
+          <option value="brand">Brand</option>
+        </select>
+      </label>
+    </div>
+    <div class="ba-grid" id="grid"></div>
+  </section>
+</main>
+
+<dialog class="ba-dialog" id="viewer" aria-label="Asset preview">
+  <div class="ba-view">
+    <div class="ba-stage" id="stage">
+      <button class="ba-close" id="close" type="button" aria-label="Close preview"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      <button class="ba-nav prev" id="prev" type="button" aria-label="Previous asset"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div id="media" style="display:contents"></div>
+      <button class="ba-nav next" id="next" type="button" aria-label="Next asset"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+    <div class="ba-info" id="info"></div>
+  </div>
+</dialog>
+
+<script src="/brand-assets/portal.js"></script>
+</body>
+</html>
