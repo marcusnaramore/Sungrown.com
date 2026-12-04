@@ -15,7 +15,7 @@
 //   ASSETS_SHEET_ID          tagging sheet id (var)
 
 export const SHEET_TAB = 'Assets';
-export const COLUMNS = ['File ID', 'File name', 'Drive folder', 'Brand', 'Product line', 'Intended use', 'Format', 'Title', 'Description', 'Show on portal', 'Last synced'];
+export const COLUMNS = ['File ID', 'File name', 'Drive folder', 'Brand', 'Product line', 'Intended use', 'Format', 'Title', 'Description', 'Show on portal', 'Last synced', 'Featured'];
 const SESSION_DAYS = 30;
 const enc = new TextEncoder();
 
@@ -63,7 +63,7 @@ export function guessTags(folders, name, mime) {
 export function rowsToRecords(rows) {
   return rows.filter(r => r && r[0]).map((r, i) => {
     const v = k => String(r[COLUMNS.indexOf(k)] ?? '').trim();
-    return { row: i + 2, id: v('File ID'), name: v('File name'), folder: v('Drive folder'), brand: v('Brand'), line: v('Product line'), use: v('Intended use'), format: v('Format'), title: v('Title'), description: v('Description'), show: !/^no$/i.test(v('Show on portal')) };
+    return { row: i + 2, id: v('File ID'), name: v('File name'), folder: v('Drive folder'), brand: v('Brand'), line: v('Product line'), use: v('Intended use'), format: v('Format'), title: v('Title'), description: v('Description'), show: !/^no$/i.test(v('Show on portal')), featured: /^yes$/i.test(v('Featured')) };
   });
 }
 
@@ -76,7 +76,7 @@ export function planSync(driveFiles, records, current) {
     const rec = byId.get(f.id);
     if (!rec || !rec.show) continue;
     const entry = {
-      id: f.id, title: rec.title || f.name, description: rec.description, brand: rec.brand, line: rec.line, use: rec.use,
+      id: f.id, featured: rec.featured, title: rec.title || f.name, description: rec.description, brand: rec.brand, line: rec.line, use: rec.use,
       format: rec.format || formatOf(f.mimeType, f.name), name: f.name, ext: (f.name.match(/\.([a-z0-9]{2,5})$/i) || [, ''])[1].toLowerCase(),
       mime: f.mimeType, size: Number(f.size || 0), md5: f.md5Checksum || '', modified: f.modifiedTime,
       width: f.imageMediaMetadata?.width || f.videoMediaMetadata?.width || null,
@@ -174,13 +174,13 @@ export async function listDrive(token, rootId) {
 }
 
 async function readSheet(token, sheetId) {
-  const data = await gget(token, `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(SHEET_TAB + '!A2:K')}`);
+  const data = await gget(token, `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(SHEET_TAB + '!A2:L')}`);
   return data.values || [];
 }
 
 async function appendRows(token, sheetId, rows) {
   if (!rows.length) return;
-  const u = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(SHEET_TAB + '!A:K')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
+  const u = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(SHEET_TAB + '!A:L')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
   const r = await fetch(u, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ values: rows }) });
   if (!r.ok) fail('Could not add new files to the tagging sheet. Share it with the service account as an editor.', 502);
 }
@@ -262,7 +262,7 @@ export async function handle(req, env) {
         const fresh = files.filter(f => !known.has(f.id));
         const newRows = fresh.map(f => {
           const g = guessTags(f.path, f.name, f.mimeType);
-          return [f.id, f.name, f.path.join(' / '), g.brand, g.line, g.use, g.format, g.title, '', 'Yes', ''];
+          return [f.id, f.name, f.path.join(' / '), g.brand, g.line, g.use, g.format, g.title, '', 'Yes', '', ''];
         });
         await appendRows(token, env.ASSETS_SHEET_ID, newRows);
         if (newRows.length) records = rowsToRecords(await readSheet(token, env.ASSETS_SHEET_ID));

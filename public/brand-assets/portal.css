@@ -148,3 +148,10 @@ button,input,select{font:inherit;color:inherit}
   .ba-item:hover::before,.ba-item:focus-within::before{opacity:1}
 }
 @media (hover:none){.ba-item::before{opacity:1}}
+
+/* featured row */
+.ba-featured{margin:8px 0 36px;padding-bottom:32px;border-bottom:1px solid #DDE1E2}
+.ba-fh{font-family:'Space Grotesk',sans-serif;font-size:20px;font-weight:700;margin:0 0 16px;display:flex;align-items:center;gap:10px}
+.ba-fh::before{content:"";width:8px;height:8px;border-radius:50%;background:#F0962E}
+.ba-frow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px}
+@media (max-width:900px){.ba-frow{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:14px;margin:0 -24px;padding:0 24px 4px;scroll-padding:0 24px}.ba-frow .ba-item{flex:0 0 72%;scroll-snap-align:start}}

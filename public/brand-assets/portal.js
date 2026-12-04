@@ -80,7 +80,7 @@
     return rows.map(([brand, line, use, format, title, d], i) => {
       const [bg, fg] = palette[brand];
       const art = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><defs><radialGradient id='g' cx='70%' cy='30%' r='90%'><stop offset='0' stop-color='${fg}' stop-opacity='.55'/><stop offset='1' stop-color='${bg}'/></radialGradient></defs><rect width='400' height='300' fill='url(#g)'/><rect x='150' y='${format === 'PDF' ? 60 : 80}' width='100' height='${format === 'PDF' ? 180 : 140}' rx='${format === 'PDF' ? 4 : 18}' fill='${fg}' opacity='.9'/><text x='24' y='276' font-family='Arial' font-size='18' font-weight='700' fill='#FBFAF6'>${line.replace(/&/g, '&amp;')}</text></svg>`;
-      return { id: 'demo' + i, brand, line, use, format, title, description: 'A sample tile showing how assets will look.', ext: format === 'Image' ? 'jpg' : format === 'PDF' ? 'pdf' : 'mp4', size: [2.4e6, 1.8e6, 4.1e6, 86e6, 1.2e6][i % 5], modified: new Date(Date.now() - i * 864e5).toISOString(), duration: d || null, width: format === 'Video' ? 1920 : 3000, height: format === 'Video' ? 1080 : 2250, demoThumb: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art) };
+      return { id: 'demo' + i, featured: [3, 5, 0, 8].includes(i), brand, line, use, format, title, description: 'A sample tile showing how assets will look.', ext: format === 'Image' ? 'jpg' : format === 'PDF' ? 'pdf' : 'mp4', size: [2.4e6, 1.8e6, 4.1e6, 86e6, 1.2e6][i % 5], modified: new Date(Date.now() - i * 864e5).toISOString(), duration: d || null, width: format === 'Video' ? 1920 : 3000, height: format === 'Video' ? 1080 : 2250, demoThumb: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art) };
     });
   }
 
@@ -140,7 +140,7 @@
 
   function render() {
     view = assets.filter(a => matches(a)).sort(sorters[state.sort] || sorters.new);
-    renderFilters(); renderChips(); renderGrid();
+    renderFilters(); renderChips(); renderFeatured(); renderGrid();
     $('count').textContent = `${view.length} ${view.length === 1 ? 'asset' : 'assets'}`;
   }
 
@@ -177,11 +177,26 @@
     if (any || state.q) box.append(el('button', { class: 'ba-clear', type: 'button', text: 'Clear all', onclick: () => { state.q = ''; $('q').value = ''; GROUPS.forEach(g => state.f[g.key].clear()); writeUrl(); render(); } }));
   }
 
+  // Featured: up to 4 assets marked Featured in the tag sheet, topped up with the newest. Shown only on the unfiltered, newest-first view.
+  function renderFeatured() {
+    const box = $('featured');
+    const untouched = !state.q && state.sort === 'new' && GROUPS.every(g => !state.f[g.key].size);
+    box.hidden = !untouched || assets.length < 5;
+    if (box.hidden) return;
+    const newest = [...assets].sort(sorters.new);
+    const picks = [...newest.filter(a => a.featured), ...newest.filter(a => !a.featured)].slice(0, 4);
+    const row = $('featured-row'); row.replaceChildren(...picks.map(a => makeItem(a, view.indexOf(a))));
+  }
+
   function renderGrid() {
     const grid = $('grid'); grid.replaceChildren();
     if (!view.length) { grid.append(el('div', { class: 'ba-empty', style: 'grid-column:1/-1' }, el('b', { text: 'No assets match.' }), 'Try removing a filter or searching for something else.')); return; }
     const frag = document.createDocumentFragment();
-    view.forEach((a, i) => {
+    view.forEach((a, i) => frag.append(makeItem(a, i)));
+    grid.append(frag);
+  }
+
+  function makeItem(a, i) {
       const t = thumbUrl(a);
       const thumb = el('div', { class: 'ba-thumb' },
         t ? el('img', { src: t, alt: '', loading: 'lazy', decoding: 'async' }) : el('div', { style: 'display:flex;align-items:center;justify-content:center;height:100%;color:#5B665F;font-weight:600', text: (a.ext || a.format).toUpperCase() }),
@@ -197,9 +212,7 @@
         el('button', { class: 'ba-act', type: 'button', title: 'Share', 'aria-label': `Share ${a.title}`, onclick: () => shareAsset(a) }, svg(ICON_SHARE, 20)));
       const item = el('div', { class: 'ba-item' }, card, actions);
       if (a.format === 'Video' && !demo && matchMedia('(hover: hover)').matches) hoverPreview(card, thumb, a);
-      frag.append(item);
-    });
-    grid.append(frag);
+      return item;
   }
 
   function hoverPreview(card, thumb, a) {

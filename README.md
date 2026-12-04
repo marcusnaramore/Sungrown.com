@@ -85,7 +85,7 @@ The public preview stays fictional: real order or store files are refused there.
 
 ## Brand asset portal (/brand-assets)
 
-Partners browse, filter (brand, product line, intended use, format), preview and download brand photos, videos and print files. The Google Drive folder **B2B Retailer Portal** is the master library. The **B2B Portal – Asset Tags** sheet holds the tags. An admin presses **Sync now** at `/brand-assets/admin/` to copy files marked "Show on portal" into R2, which serves them quickly and streams video.
+Partners browse, filter (brand, product line, intended use, format), preview and download brand photos, videos and print files. The Google Drive folder **B2B Retailer Portal** is the master library. The **B2B Portal – Asset Tags** sheet holds the tags. Set **Featured** to Yes on up to 4 rows to pin them in the Featured row (otherwise it shows the 4 newest). An admin presses **Sync now** at `/brand-assets/admin/` to copy files marked "Show on portal" into R2, which serves them quickly and streams video.
 
 Code: `brand-assets/core.mjs` (API, sync, password gate), `functions/api/brand-assets/[[path]].js`, `functions/brand-assets/_middleware.js`, `public/brand-assets/`. Tests: `tests/brand-assets.test.mjs`.
 
