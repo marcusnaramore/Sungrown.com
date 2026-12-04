@@ -152,24 +152,38 @@ async function gget(token, url) {
   return r.json();
 }
 
+// Lists the folder tree one level at a time, asking about up to 40 folders per request,
+// so a large library stays well under the Workers limit of 50 outbound requests per call.
 export async function listDrive(token, rootId) {
   const files = [];
-  const queue = [{ id: rootId, path: [] }];
-  const fields = 'nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime,thumbnailLink,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))';
-  while (queue.length) {
-    const { id, path } = queue.shift();
-    let pageToken = '';
-    do {
-      const u = new URL('https://www.googleapis.com/drive/v3/files');
-      u.search = new URLSearchParams({ q: `'${id}' in parents and trashed = false`, fields, pageSize: '1000', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', ...(pageToken ? { pageToken } : {}) });
-      const page = await gget(token, u);
-      for (const f of page.files || []) {
-        if (f.mimeType === 'application/vnd.google-apps.folder') queue.push({ id: f.id, path: [...path, f.name] });
-        else if (f.mimeType.startsWith('application/vnd.google-apps.')) continue; // Docs/Sheets/Slides can't be downloaded as-is
-        else files.push({ ...f, path });
-      }
-      pageToken = page.nextPageToken || '';
-    } while (pageToken);
+  const fields = 'nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime,thumbnailLink,parents,imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis))';
+  const paths = new Map([[rootId, []]]);
+  let level = [rootId];
+  const seen = new Set([rootId]);
+  while (level.length) {
+    const next = [];
+    for (let i = 0; i < level.length; i += 40) {
+      const chunk = level.slice(i, i + 40);
+      const q = '(' + chunk.map(id => `'${id}' in parents`).join(' or ') + ') and trashed = false';
+      let pageToken = '';
+      do {
+        const u = new URL('https://www.googleapis.com/drive/v3/files');
+        u.search = new URLSearchParams({ q, fields, pageSize: '1000', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', ...(pageToken ? { pageToken } : {}) });
+        const page = await gget(token, u);
+        for (const f of page.files || []) {
+          const parent = (f.parents || []).find(p => chunk.includes(p)) || chunk[0];
+          const path = paths.get(parent) || [];
+          if (f.mimeType === 'application/vnd.google-apps.folder') {
+            if (!seen.has(f.id)) { seen.add(f.id); paths.set(f.id, [...path, f.name]); next.push(f.id); }
+          } else if (!f.mimeType.startsWith('application/vnd.google-apps.')) { // Docs/Sheets/Slides can't be downloaded as-is
+            const { parents, ...rest } = f;
+            files.push({ ...rest, path });
+          }
+        }
+        pageToken = page.nextPageToken || '';
+      } while (pageToken);
+    }
+    level = next;
   }
   return files;
 }
@@ -280,11 +294,14 @@ export async function handle(req, env) {
         if (!item) fail('That file is not in the current sync plan. Start the sync again.', 409);
         const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`, { headers: { authorization: 'Bearer ' + token } });
         if (!r.ok || !r.body) fail(`Could not download ${item.name} from Drive (${r.status}).`, 502);
-        await env.ASSETS_BUCKET.put('files/' + id, r.body, { httpMetadata: { contentType: item.mime || 'application/octet-stream' } });
+        let body = r.body;
+        const len = Number(item.size || r.headers.get('content-length') || 0);
+        if (len && typeof FixedLengthStream === 'function') { const fl = new FixedLengthStream(len); r.body.pipeTo(fl.writable).catch(() => {}); body = fl.readable; }
+        await env.ASSETS_BUCKET.put('files/' + id, body, { httpMetadata: { contentType: item.mime || 'application/octet-stream' } });
         let thumb = false;
         if (item.thumbnailLink) {
           const t = await fetch(item.thumbnailLink.replace(/=s\d+$/, '=s1200'), { headers: { authorization: 'Bearer ' + token } });
-          if (t.ok && t.body) { await env.ASSETS_BUCKET.put('thumbs/' + id, t.body, { httpMetadata: { contentType: t.headers.get('content-type') || 'image/jpeg' } }); thumb = true; }
+          if (t.ok) { await env.ASSETS_BUCKET.put('thumbs/' + id, await t.arrayBuffer(), { httpMetadata: { contentType: t.headers.get('content-type') || 'image/jpeg' } }); thumb = true; }
         }
         return json({ id, thumb });
       }
