@@ -24,6 +24,31 @@
     s.innerHTML = paths; return s;
   };
 
+  const ICON_DL = '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>';
+  const ICON_SHARE = '<path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>';
+
+  let toastTimer;
+  function toast(msg) {
+    let t = document.querySelector('.ba-toast');
+    if (!t) { t = el('div', { class: 'ba-toast', role: 'status' }); document.body.append(t); }
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+  const assetLink = a => `${location.origin}/brand-assets/?asset=${encodeURIComponent(a.id)}`;
+  // Opens the phone's or computer's own share sheet (Messages, Mail, Slack, AirDrop…). Where a browser has none, copies the link.
+  async function shareAsset(a) {
+    const url = assetLink(a);
+    if (navigator.share) {
+      try { await navigator.share({ title: a.title, text: `${a.title} · Sungrown brand assets`, url }); } catch (e) { /* closed the sheet */ }
+      return;
+    }
+    try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link:', url); }
+  }
+  function downloadAsset(a) {
+    if (demo) { toast('This is a sample tile, so there is no file to download yet.'); return; }
+    const link = el('a', { href: fileUrl(a, true), download: '' }); document.body.append(link); link.click(); link.remove();
+  }
+
   let assets = [];
   let demo = false;
   let view = [];
@@ -55,7 +80,7 @@
     return rows.map(([brand, line, use, format, title, d], i) => {
       const [bg, fg] = palette[brand];
       const art = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 300'><defs><radialGradient id='g' cx='70%' cy='30%' r='90%'><stop offset='0' stop-color='${fg}' stop-opacity='.55'/><stop offset='1' stop-color='${bg}'/></radialGradient></defs><rect width='400' height='300' fill='url(#g)'/><rect x='150' y='${format === 'PDF' ? 60 : 80}' width='100' height='${format === 'PDF' ? 180 : 140}' rx='${format === 'PDF' ? 4 : 18}' fill='${fg}' opacity='.9'/><text x='24' y='276' font-family='Arial' font-size='18' font-weight='700' fill='#FBFAF6'>${line.replace(/&/g, '&amp;')}</text></svg>`;
-      return { id: 'demo' + i, brand, line, use, format, title, description: 'Sample asset. Real files appear here after the first sync from Drive.', ext: format === 'Image' ? 'jpg' : format === 'PDF' ? 'pdf' : 'mp4', size: [2.4e6, 1.8e6, 4.1e6, 86e6, 1.2e6][i % 5], modified: new Date(Date.now() - i * 864e5).toISOString(), duration: d || null, width: format === 'Video' ? 1920 : 3000, height: format === 'Video' ? 1080 : 2250, demoThumb: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art) };
+      return { id: 'demo' + i, brand, line, use, format, title, description: 'A sample tile showing how assets will look.', ext: format === 'Image' ? 'jpg' : format === 'PDF' ? 'pdf' : 'mp4', size: [2.4e6, 1.8e6, 4.1e6, 86e6, 1.2e6][i % 5], modified: new Date(Date.now() - i * 864e5).toISOString(), duration: d || null, width: format === 'Video' ? 1920 : 3000, height: format === 'Video' ? 1080 : 2250, demoThumb: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(art) };
     });
   }
 
@@ -74,8 +99,8 @@
       assets = demoAssets();
       $('banner').hidden = false;
       $('banner').firstElementChild.textContent = r.ok
-        ? 'No assets are published yet. Run "Sync from Drive" to publish files from the B2B Retailer Portal folder. Showing sample assets.'
-        : 'Preview with sample assets. Real files appear once storage and Drive sync are set up.';
+        ? 'No assets are published yet. Showing sample tiles.'
+        : 'Showing sample tiles while the real library is being connected.';
     }
     readUrl();
     render();
@@ -167,8 +192,12 @@
       }
       const card = el('button', { class: 'ba-card', type: 'button', 'aria-label': `Preview ${a.title}`, onclick: () => openViewer(i) },
         thumb, el('span', { class: 'ba-title', text: a.title }), el('span', { class: 'ba-meta', text: [a.brand, a.line && a.line !== a.brand ? a.line : ''].filter(Boolean).join(' · ') || ' ' }));
+      const actions = el('div', { class: 'ba-actions' },
+        el('button', { class: 'ba-act', type: 'button', title: 'Download', 'aria-label': `Download ${a.title}`, onclick: () => downloadAsset(a) }, svg(ICON_DL, 18)),
+        el('button', { class: 'ba-act', type: 'button', title: 'Share', 'aria-label': `Share ${a.title}`, onclick: () => shareAsset(a) }, svg(ICON_SHARE, 18)));
+      const item = el('div', { class: 'ba-item' }, card, actions);
       if (a.format === 'Video' && !demo && matchMedia('(hover: hover)').matches) hoverPreview(card, thumb, a);
-      frag.append(card);
+      frag.append(item);
     });
     grid.append(frag);
   }
@@ -206,7 +235,7 @@
     if (demo) {
       node = el('div', { style: 'display:flex;flex-direction:column;align-items:center;gap:16px;max-width:100%;max-height:100%' },
         el('img', { src: a.demoThumb, alt: a.title, style: 'max-height:70vh;cursor:default' }),
-        el('p', { class: 'ba-nopreview', text: a.format === 'Video' ? 'Sample asset. Videos play here, full screen, once assets are synced.' : a.format === 'PDF' ? 'Sample asset. PDFs open here page by page once assets are synced.' : 'Sample asset. Full-resolution photos appear here once assets are synced.' }));
+        el('p', { class: 'ba-nopreview', text: a.format === 'Video' ? 'Sample tile. Real videos play right here.' : a.format === 'PDF' ? 'Sample tile. Real PDFs open right here.' : 'Sample tile. Real photos open here at full size.' }));
     } else if (a.format === 'Image') {
       node = el('img', { src: fileUrl(a), alt: a.title });
       node.addEventListener('click', e => {
@@ -229,8 +258,8 @@
       a.description ? el('p', { text: a.description }) : null,
       el('div', { class: 'ba-tags' }, [a.brand, a.line, a.use].filter((v, i, arr) => v && arr.indexOf(v) === i).map(v => el('span', { text: v }))),
       el('dl', { class: 'ba-facts' }, facts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
-      demo ? el('span', { class: 'ba-dl', style: 'opacity:.6', text: 'Download (available after sync)' }) : el('a', { class: 'ba-dl', href: fileUrl(a, true) }, svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>', 18), 'Download'),
-      el('button', { class: 'ba-copy', type: 'button', text: 'Copy link', onclick: e => { navigator.clipboard?.writeText(location.href).then(() => { e.target.textContent = 'Link copied'; setTimeout(() => e.target.textContent = 'Copy link', 1600); }); } }),
+      el('button', { class: 'ba-dl', type: 'button', onclick: () => downloadAsset(a) }, svg(ICON_DL, 18), 'Download'),
+      el('button', { class: 'ba-copy', type: 'button', onclick: () => shareAsset(a) }, svg(ICON_SHARE, 18), 'Share'),
       el('span', { class: 'ba-pos', text: `${current + 1} of ${view.length} · Use ← → to browse` }));
     $('prev').hidden = $('next').hidden = view.length < 2;
   }
