@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Sign in · Sungrown Brand Assets</title>
+<link rel="icon" href="/assets/132acc2e791a51cb.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/brand-assets/portal.css">
+</head>
+<body>
+<header class="ba-top">
+  <div class="ba-top-in">
+    <a class="ba-logo" href="/"><img src="/assets/8ff0d31e76409886.png" alt="Sungrown"><span>Brand assets</span></a>
+  </div>
+</header>
+<main class="ba-center">
+  <form class="ba-card-form" id="f">
+    <h1 id="title">Partner sign in</h1>
+    <p id="lede">Enter the portal password from your Sungrown rep to browse and download brand photos, videos and print files.</p>
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password" required autofocus>
+    <button class="ba-primary" id="go" type="submit">Sign in</button>
+    <div class="ba-err" id="err" role="alert"></div>
+  </form>
+</main>
+<script>
+(() => {
+  const p = new URLSearchParams(location.search);
+  const raw = p.get('next') || '/brand-assets/';
+  const next = raw.startsWith('/brand-assets') ? raw : '/brand-assets/';
+  if (p.has('admin')) {
+    document.getElementById('title').textContent = 'Admin sign in';
+    document.getElementById('lede').textContent = 'Syncing needs the admin password. Sign in with it to continue.';
+  }
+  const f = document.getElementById('f'), go = document.getElementById('go'), err = document.getElementById('err');
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    go.disabled = true; go.textContent = 'Signing in…'; err.textContent = '';
+    try {
+      const r = await fetch('/api/brand-assets/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: document.getElementById('pw').value }) });
+      const b = await r.json().catch(() => ({}));
+      if (r.ok) { location.href = next; return; }
+      err.textContent = b.error || 'Could not sign in. Try again.';
+    } catch { err.textContent = 'Could not reach the portal. Check your connection.'; }
+    go.disabled = false; go.textContent = 'Sign in';
+  });
+})();
+</script>
+</body>
+</html>

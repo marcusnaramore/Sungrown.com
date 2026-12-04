@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Sync · Sungrown Brand Assets</title>
+<link rel="icon" href="/assets/132acc2e791a51cb.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;700&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/brand-assets/portal.css">
+<style>
+  .ba-admin h1{font-family:'Space Grotesk',sans-serif;font-size:34px;margin:0 0 10px}
+  .ba-admin > p{color:#4A554E;line-height:1.6;margin:0 0 20px}
+  .ba-steps{margin:0 0 28px;padding-left:20px;color:#4A554E;line-height:1.7}
+  .ba-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+  .ba-row .ba-primary{width:auto;padding:13px 26px}
+  .ba-ghost{display:inline-block;border:1px solid #C9CFD1;border-radius:8px;padding:12px 18px;color:#17201B;text-decoration:none;font-weight:600;background:#fff}
+  .ba-ghost:hover{border-color:#2B3438}
+  .ba-status{margin-top:24px;padding:16px 18px;border:1px solid #DDE1E2;border-radius:12px;background:#fff;color:#4A554E;line-height:1.6}
+  .ba-status b{color:#17201B}
+</style>
+</head>
+<body>
+<header class="ba-top">
+  <div class="ba-top-in">
+    <a class="ba-logo" href="/brand-assets/"><img src="/assets/8ff0d31e76409886.png" alt="Sungrown"><span>Brand assets</span></a>
+    <nav class="ba-toplinks" aria-label="Portal"><a href="/brand-assets/">Back to assets</a></nav>
+  </div>
+</header>
+<main class="ba-admin">
+  <h1>Sync from Drive</h1>
+  <p>The B2B Retailer Portal folder in Google Drive is the master library. Syncing copies what's marked for the portal into fast web storage so partners can preview and download it.</p>
+  <ol class="ba-steps">
+    <li>Add or replace files in the Drive folder.</li>
+    <li>Open the tagging sheet. New files are added automatically with suggested tags the first time you sync. Fix any tags, or set <b>Show on portal</b> to No to hide a file.</li>
+    <li>Press <b>Sync now</b>. Only new or changed files are copied.</li>
+  </ol>
+  <div class="ba-row">
+    <button class="ba-primary" id="sync" type="button">Sync now</button>
+    <a class="ba-ghost" id="sheet" href="https://docs.google.com/spreadsheets/d/1nTRa2n9uR7Nhq3I-McACmvz9FdBr1tK_kNG3myjnPg0/edit" target="_blank" rel="noopener">Open tagging sheet</a>
+  </div>
+  <div class="ba-status" id="status">Checking setup…</div>
+  <div class="ba-progress" id="bar" hidden><div></div></div>
+  <div class="ba-log" id="log" hidden></div>
+</main>
+<script>
+(() => {
+  const API = '/api/brand-assets/';
+  const $ = id => document.getElementById(id);
+  const log = msg => { const l = $('log'); l.hidden = false; l.textContent += msg + '\n'; l.scrollTop = l.scrollHeight; };
+  const post = async (path, body) => {
+    const r = await fetch(API + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(b.error || `Request failed (${r.status})`);
+    return b;
+  };
+  const mb = b => b ? ` (${(b / 1e6).toFixed(1)} MB)` : '';
+
+  async function status() {
+    const s = await fetch(API + 'session').then(r => r.json()).catch(() => ({}));
+    if (s.sheet) $('sheet').href = s.sheet;
+    const missing = [];
+    if (!s.storage) missing.push('web storage (R2 bucket)');
+    if (!s.sync) missing.push('the Google service account key');
+    if (!s.gate) missing.push('the portal passwords');
+    let last = '';
+    if (s.storage) {
+      const m = await fetch(API + 'manifest').then(r => r.ok ? r.json() : null).catch(() => null);
+      if (m?.syncedAt) last = `Last synced <b>${new Date(m.syncedAt).toLocaleString()}</b> · ${m.assets.length} assets published.`;
+      else last = 'Not synced yet.';
+    }
+    if (missing.length) {
+      $('status').innerHTML = `<b>Setup isn't finished.</b> Still needed: ${missing.join(', ')}. ${last}`;
+      $('sync').disabled = !s.storage || !s.sync;
+    } else $('status').innerHTML = last;
+    if (s.gate && s.role !== 'admin') { $('status').innerHTML = '<b>Admins only.</b> Sign in with the admin password to sync.'; $('sync').disabled = true; }
+  }
+
+  $('sync').addEventListener('click', async () => {
+    const btn = $('sync'); btn.disabled = true; btn.textContent = 'Syncing…';
+    $('log').textContent = ''; const bar = $('bar'); bar.hidden = false; bar.firstElementChild.style.width = '4%';
+    try {
+      log('Reading the Drive folder and tagging sheet…');
+      const plan = await post('sync/plan');
+      if (plan.newInSheet) log(`Added ${plan.newInSheet} new file${plan.newInSheet === 1 ? '' : 's'} to the tagging sheet with suggested tags.`);
+      log(`${plan.total} file${plan.total === 1 ? '' : 's'} marked for the portal · ${plan.copy.length} to copy · ${plan.remove} to remove · ${plan.hidden} hidden.`);
+      const thumbs = {};
+      let done = 0, failed = 0;
+      for (const f of plan.copy) {
+        try { const r = await post('sync/copy', { id: f.id }); thumbs[f.id] = r.thumb; log(`✓ ${f.name}${mb(f.size)}`); }
+        catch (e) { failed++; log(`✗ ${f.name}: ${e.message}`); }
+        done++; bar.firstElementChild.style.width = (4 + 92 * done / plan.copy.length) + '%';
+      }
+      const fin = await post('sync/finish', { thumbs });
+      bar.firstElementChild.style.width = '100%';
+      log(`Done. ${fin.published} assets live${fin.removed ? `, ${fin.removed} removed` : ''}${failed ? `, ${failed} failed (run Sync again to retry)` : ''}.`);
+    } catch (e) { log('Sync stopped: ' + e.message); }
+    btn.disabled = false; btn.textContent = 'Sync now';
+    status();
+  });
+  status();
+})();
+</script>
+</body>
+</html>
