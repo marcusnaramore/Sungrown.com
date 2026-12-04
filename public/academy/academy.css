@@ -269,10 +269,6 @@ details.mgr ul{padding-left:18px;font-size:14px}
 @media print{.top,.foot,.side,.quiz,.pager,#notice{display:none}.layout{display:block}body{--bg:#fff}}
 
 /* rocket + launch tour */
-.fp-rocket{fill:#0E1316;stroke:#E8EEF0;stroke-width:1.5;stroke-linejoin:round}
-.fp-port{fill:none;stroke:#E8EEF0;stroke-width:1.2}
-.fp-flame{fill:var(--orange);transform-box:fill-box;transform-origin:right center;animation:flame .12s ease-in-out infinite alternate}
-@keyframes flame{from{transform:scaleX(.7)}to{transform:scaleX(1.15)}}
 .fp-node.lit{fill:var(--orange);stroke:var(--orange);transition:fill .2s}
 .fp-node.boom{animation:boom .9s ease-out 1}
 @keyframes boom{0%{stroke-width:1.5}40%{stroke-width:10;stroke:var(--orange)}100%{stroke-width:1.5}}
@@ -304,3 +300,21 @@ details.mgr ul{padding-left:18px;font-size:14px}
 .tour-dots i{width:28px;height:3px;background:var(--line2);border-radius:2px}
 .tour-dots i.on{background:var(--orange)}
 .tour-fig svg text{font-size:12px}
+
+/* private jet + runway */
+.jet-body{fill:var(--panel);stroke:var(--text);stroke-width:1.2;stroke-linejoin:round}
+.jet-line{fill:none;stroke:var(--text);stroke-width:1;stroke-linecap:round}
+.jet-trail{fill:none;stroke:var(--orange);stroke-width:1.4;stroke-linecap:round;stroke-dasharray:3 3;opacity:.8;animation:trail .4s linear infinite}
+@keyframes trail{to{stroke-dashoffset:-6}}
+.fp-runway{fill:none;stroke:var(--line2);stroke-width:1}
+.fp-runway-mark{fill:none;stroke:var(--text3);stroke-width:2;opacity:.6}
+.tour-count{font-size:clamp(22px,4vw,40px)!important}
+.fp-short{display:none}
+@media(max-width:640px){
+ .flight{padding:12px 10px 4px}
+ .fp-long,.fp-sub{display:none}
+ .fp-short{display:inline;font-size:26px;letter-spacing:.04em}
+ .flight .jet{transform:scale(2)}
+ .fp-node{stroke-width:2.5}
+ .flight .fp-head .mono:last-child{display:none}
+}
