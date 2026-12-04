@@ -193,8 +193,8 @@
       const card = el('button', { class: 'ba-card', type: 'button', 'aria-label': `Preview ${a.title}`, onclick: () => openViewer(i) },
         thumb, el('span', { class: 'ba-title', text: a.title }), el('span', { class: 'ba-meta', text: [a.brand, a.line && a.line !== a.brand ? a.line : ''].filter(Boolean).join(' · ') || ' ' }));
       const actions = el('div', { class: 'ba-actions' },
-        el('button', { class: 'ba-act', type: 'button', title: 'Download', 'aria-label': `Download ${a.title}`, onclick: () => downloadAsset(a) }, svg(ICON_DL, 18)),
-        el('button', { class: 'ba-act', type: 'button', title: 'Share', 'aria-label': `Share ${a.title}`, onclick: () => shareAsset(a) }, svg(ICON_SHARE, 18)));
+        el('button', { class: 'ba-act', type: 'button', title: 'Download', 'aria-label': `Download ${a.title}`, onclick: () => downloadAsset(a) }, svg(ICON_DL, 20)),
+        el('button', { class: 'ba-act', type: 'button', title: 'Share', 'aria-label': `Share ${a.title}`, onclick: () => shareAsset(a) }, svg(ICON_SHARE, 20)));
       const item = el('div', { class: 'ba-item' }, card, actions);
       if (a.format === 'Video' && !demo && matchMedia('(hover: hover)').matches) hoverPreview(card, thumb, a);
       frag.append(item);
