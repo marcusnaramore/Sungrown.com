@@ -36,7 +36,8 @@ export function formatOf(mime = '', name = '') {
 export function guessTags(folders, name, mime) {
   const all = [...folders, name].join(' / ');
   let brand = '';
-  if (/thrills|flavou?r ?tank|go-?cart/i.test(all)) brand = 'Thrills';
+  if (/thrills|flavou?r ?tank|go-?cart|erase?r/i.test(all)) brand = 'Thrills';
+  else if (/cookies|c bite/i.test(all)) brand = 'Cookies';
   else if (/drops/i.test(all)) brand = 'Drops';
   else if (/solr/i.test(all)) brand = 'Solr Bear';
   else if (/full ?spec|equilibrium|cadet|elite|quantum|multiverse|afterburner|warp ?drive/i.test(all)) brand = 'Full Spec';

@@ -1,6 +1,8 @@
 // Sungrown brand asset portal: grid, faceted filters, search and a photo / video / PDF previewer.
 (() => {
   const API = '/api/brand-assets/';
+  // Optional overrides for offline previews (a static copy of the portal). Not used on sungrown.com.
+  const CFG = window.BA_CONFIG || {};
   const GROUPS = [
     { key: 'brand', label: 'Brand' },
     { key: 'line', label: 'Product line' },
@@ -46,7 +48,7 @@
   }
   function downloadAsset(a) {
     if (demo) { toast('This is a sample tile, so there is no file to download yet.'); return; }
-    const link = el('a', { href: fileUrl(a, true), download: '' }); document.body.append(link); link.click(); link.remove();
+    const link = el('a', { href: fileUrl(a, true), download: a.name || '' }); document.body.append(link); link.click(); link.remove();
   }
 
   let assets = [];
@@ -56,8 +58,8 @@
   const state = { q: '', sort: 'new', f: Object.fromEntries(GROUPS.map(g => [g.key, new Set()])) };
 
   // ---------- data ----------
-  const fileUrl = (a, download) => demo ? null : `${API}file/${a.id}${download ? `?download&name=${encodeURIComponent(a.name || a.title)}` : ''}`;
-  const thumbUrl = a => demo ? a.demoThumb : a.hasThumb ? `${API}thumb/${a.id}` : (a.format === 'Image' ? fileUrl(a) : null);
+  const fileUrl = (a, download) => CFG.fileUrl ? CFG.fileUrl(a, download) : demo ? null : `${API}file/${a.id}${download ? `?download&name=${encodeURIComponent(a.name || a.title)}` : ''}`;
+  const thumbUrl = a => CFG.thumbUrl ? CFG.thumbUrl(a) : demo ? a.demoThumb : a.hasThumb ? `${API}thumb/${a.id}` : (a.format === 'Image' ? fileUrl(a) : null);
   const size = b => !b ? '' : b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
   const dur = s => s == null ? '' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 
@@ -85,10 +87,10 @@
   }
 
   async function load() {
-    const s = await fetch(API + 'session').then(r => r.json()).catch(() => ({}));
+    const s = CFG.session || await fetch(API + 'session').then(r => r.json()).catch(() => ({}));
     if (s.gate) $('signout').hidden = false;
     if (s.role === 'admin') $('admin-link').hidden = false;
-    const r = await fetch(API + 'manifest');
+    const r = await fetch(CFG.manifestUrl || API + 'manifest');
     if (r.status === 401) { location.href = '/brand-assets/login/?next=' + encodeURIComponent(location.pathname + location.search); return; }
     const body = await r.json().catch(() => ({}));
     if (r.ok && body.assets?.length) {
@@ -122,7 +124,7 @@
     if (state.sort !== 'new') p.set('sort', state.sort);
     for (const g of GROUPS) for (const v of state.f[g.key]) p.append(g.key, v);
     for (const [k, v] of Object.entries(extra)) if (v) p.set(k, v);
-    history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : ''));
+    try { history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p : '')); } catch { /* sandboxed previews */ }
   }
 
   // ---------- filtering ----------
@@ -178,13 +180,16 @@
   }
 
   // Featured: up to 4 assets marked Featured in the tag sheet, topped up with the newest. Shown only on the unfiltered, newest-first view.
+  let featuredIds = new Set();
   function renderFeatured() {
     const box = $('featured');
     const untouched = !state.q && state.sort === 'new' && GROUPS.every(g => !state.f[g.key].size);
     box.hidden = !untouched || assets.length < 5;
+    featuredIds = new Set();
     if (box.hidden) return;
     const newest = [...assets].sort(sorters.new);
     const picks = [...newest.filter(a => a.featured), ...newest.filter(a => !a.featured)].slice(0, 4);
+    featuredIds = new Set(picks.map(a => a.id));
     const row = $('featured-row'); row.replaceChildren(...picks.map(a => makeItem(a, view.indexOf(a))));
   }
 
@@ -192,13 +197,14 @@
     const grid = $('grid'); grid.replaceChildren();
     if (!view.length) { grid.append(el('div', { class: 'ba-empty', style: 'grid-column:1/-1' }, el('b', { text: 'No assets match.' }), 'Try removing a filter or searching for something else.')); return; }
     const frag = document.createDocumentFragment();
-    view.forEach((a, i) => frag.append(makeItem(a, i)));
+    view.forEach((a, i) => { if (!featuredIds.has(a.id)) frag.append(makeItem(a, i)); });
     grid.append(frag);
   }
 
   function makeItem(a, i) {
       const t = thumbUrl(a);
-      const thumb = el('div', { class: 'ba-thumb' },
+      const ratio = a.width && a.height ? a.width / a.height : (a.format === 'PDF' ? 0.77 : 1.33);
+      const thumb = el('div', { class: 'ba-thumb' + (ratio < 1.2 || ratio > 2.1 ? ' fit' : '') },
         t ? el('img', { src: t, alt: '', loading: 'lazy', decoding: 'async' }) : el('div', { style: 'display:flex;align-items:center;justify-content:center;height:100%;color:#5B665F;font-weight:600', text: (a.ext || a.format).toUpperCase() }),
         el('span', { class: 'ba-badge', text: a.format === 'Image' && a.ext ? a.ext.toUpperCase() : a.format }));
       if (a.format === 'Video') {
@@ -266,14 +272,14 @@
     media.append(node);
 
     const facts = [['Format', a.format + (a.ext ? ` (.${a.ext})` : '')], ['Size', size(a.size)], ['Dimensions', a.width && a.height ? `${a.width} × ${a.height}` : ''], ['Length', a.duration ? dur(a.duration) : ''], ['Updated', a.modified ? new Date(a.modified).toLocaleDateString() : '']].filter(f => f[1]);
-    const info = $('info'); info.replaceChildren(
+    const info = $('info'); info.replaceChildren(...[
       el('h2', { text: a.title }),
       a.description ? el('p', { text: a.description }) : null,
       el('div', { class: 'ba-tags' }, [a.brand, a.line, a.use].filter((v, i, arr) => v && arr.indexOf(v) === i).map(v => el('span', { text: v }))),
       el('dl', { class: 'ba-facts' }, facts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
       el('button', { class: 'ba-dl', type: 'button', onclick: () => downloadAsset(a) }, svg(ICON_DL, 18), 'Download'),
       el('button', { class: 'ba-copy', type: 'button', onclick: () => shareAsset(a) }, svg(ICON_SHARE, 18), 'Share'),
-      el('span', { class: 'ba-pos', text: `${current + 1} of ${view.length} · Use ← → to browse` }));
+      el('span', { class: 'ba-pos', text: `${current + 1} of ${view.length} · Use ← → to browse` })].filter(Boolean));
     $('prev').hidden = $('next').hidden = view.length < 2;
   }
 
