@@ -43,3 +43,9 @@ test('sign-in can return to the Academy, and only to known staff pages',async()=
  const go=async next=>{const r=await returns(new Request('https://preview.example/api/returns/auth/google?next='+encodeURIComponent(next)),t.env);assert.equal(r.status,302);return t.db.prepare('SELECT nonce FROM oauth_states ORDER BY rowid DESC').get().nonce;};
  assert.equal(JSON.parse(await go('/academy/')).next,'/academy/');
  assert.ok(!(await go('https://evil.example/')).startsWith('{'));});
+
+test('the first-visit tour is remembered per person',async()=>{const t=setup();const lead=await t.login('lead'),rep=await t.login('rep');await load(t,lead);
+ assert.equal((await t.academy('catalog',undefined,rep)).body.progress._tour,undefined);
+ assert.equal((await t.academy('tour',{},rep)).status,200);
+ assert.ok((await t.academy('catalog',undefined,rep)).body.progress._tour.seen);
+ assert.equal((await t.academy('catalog',undefined,lead)).body.progress._tour,undefined);});

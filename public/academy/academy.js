@@ -57,7 +57,7 @@ function missionDay(progress){const t=Object.values(progress||{}).map(p=>Date.pa
 
 // ---------- flight path ----------
 // nodes: [{label, sub, href, state:'done'|'cleared'|''}], pos: 0..nodes.length-1, from: animate start
-function flightSvg({nodes,pos,rise=110,h=190,id='fp'}){
+function flightSvg({nodes,pos,rise=110,h=190,id='fp',rocket=false}){
  const W=1000,n=nodes.length,x0=46,x1=954,base=h-62;
  const pts=nodes.map((_,i)=>{const t=n>1?i/(n-1):0;return [x0+(x1-x0)*t,base-rise*Math.pow(t,1.35)+(i%2?6:-6)*Math.sin(t*Math.PI)];});
  const segs=pts.slice(1).map((p,i)=>{const [ax,ay]=pts[i],[bx,by]=p,dx=(bx-ax)/2;return `M${ax.toFixed(1)} ${ay.toFixed(1)} C${(ax+dx).toFixed(1)} ${ay.toFixed(1)} ${(bx-dx).toFixed(1)} ${by.toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`;});
@@ -65,24 +65,26 @@ function flightSvg({nodes,pos,rise=110,h=190,id='fp'}){
  let s=`<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="Flight path: ${Math.round(pos*10)/10} of ${n-1} legs flown" data-fp="${id}">`;
  s+=segs.map((d,i)=>`<path class="fp-route" d="${d}"/><path class="fp-done" d="${d}" data-seg="${i}" style="stroke-dasharray:0 9999"/>`).join('');
  nodes.forEach((nd,i)=>{const [x,y]=pts[i],last=i===n-1;const cls=['fp-node',i<=pos&&i>0||i===0?'done':'',nd.state==='cleared'&&i>pos?'next':'',i===nextIdx&&i>pos?'next':'',last?'final':''].join(' ');
-  const shape=last?`<rect class="${cls}" x="${x-7}" y="${y-7}" width="14" height="14" transform="rotate(45 ${x} ${y})"/>`:`<circle class="${cls}" cx="${x}" cy="${y}" r="${i===0?4:6}"/>`;
+  const shape=last?`<rect class="${cls}" data-node="${i}" x="${x-7}" y="${y-7}" width="14" height="14" transform="rotate(45 ${x} ${y})"/>`:`<circle class="${cls}" data-node="${i}" cx="${x}" cy="${y}" r="${i===0?4:6}"/>`;
   const lbl=`<text class="fp-label ${i<=Math.ceil(pos)?'on':''}" x="${x}" y="${y+26}" text-anchor="middle">${esc(nd.label)}</text>${nd.sub?`<text class="fp-sub" x="${x}" y="${y+40}" text-anchor="middle">${esc(nd.sub)}</text>`:''}`;
   s+=nd.href?`<a class="fp-hit" href="${nd.href}">${shape}${lbl}</a>`:shape+lbl;});
- s+=`<g data-ship><circle class="fp-halo" r="9"/><path class="fp-ship" d="M9 0 L-6 -6 L-3 0 L-6 6 Z"/></g></svg>`;
+ s+=rocket?`<g data-ship><path class="fp-flame" d="M-11 0 L-19 -3.5 L-27 0 L-19 3.5 Z"/><path class="fp-rocket" d="M15 0 C 9 -6.5, -2 -7, -11 -6 L-11 6 C -2 7, 9 6.5, 15 0 Z"/><path class="fp-rocket" d="M-6 -6 L-13 -12 L-11 -6 M-6 6 L-13 12 L-11 6"/><circle class="fp-port" cx="4" cy="0" r="2.2"/></g></svg>`
+  :`<g data-ship><circle class="fp-halo" r="9"/><path class="fp-ship" d="M9 0 L-6 -6 L-3 0 L-6 6 Z"/></g></svg>`;
  return s;
 }
-function flyFlight(root,pos,from=0){
- const svg=root.querySelector('svg[data-fp]');if(!svg)return;
+function flyFlight(root,pos,from=0,{light=false,dur:fixed}={}){
+ const svg=root.querySelector('svg[data-fp]');if(!svg)return Promise.resolve();const nodesEl=[...svg.querySelectorAll('[data-node]')];
  const segs=[...svg.querySelectorAll('[data-seg]')],ship=svg.querySelector('[data-ship]'),lens=segs.map(p=>p.getTotalLength());
  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const draw=v=>{segs.forEach((p,i)=>{const f=Math.max(0,Math.min(1,v-i));p.style.strokeDasharray=`${f*lens[i]} 9999`;});
   const i=Math.min(segs.length-1,Math.max(0,Math.floor(v))),f=Math.min(1,v-i),L=lens[i]||0;
   if(!segs.length){return;}const a=segs[i].getPointAtLength(f*L),b=segs[i].getPointAtLength(Math.min(L,f*L+1)),c=segs[i].getPointAtLength(Math.max(0,f*L-1));
-  const ang=Math.atan2(b.y-c.y,b.x-c.x)*180/Math.PI;ship.setAttribute('transform',`translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) rotate(${ang.toFixed(1)})`);};
- if(reduce||from===pos){draw(pos);return;}
- const t0=performance.now(),dur=900+600*Math.min(3,Math.abs(pos-from));
+  const ang=Math.atan2(b.y-c.y,b.x-c.x)*180/Math.PI;ship.setAttribute('transform',`translate(${a.x.toFixed(1)} ${a.y.toFixed(1)}) rotate(${ang.toFixed(1)})`);
+  if(light)nodesEl.forEach(n=>n.classList.toggle('lit',Number(n.dataset.node)<=v+0.02));};
+ if(reduce||from===pos){draw(pos);return Promise.resolve();}
+ const t0=performance.now(),dur=fixed||900+600*Math.min(3,Math.abs(pos-from));
  const ease=t=>t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
- (function step(now){const t=Math.min(1,(now-t0)/dur);draw(from+(pos-from)*ease(t));if(t<1)requestAnimationFrame(step);})(t0);
+ return new Promise(done=>{(function step(now){const t=Math.min(1,(now-t0)/dur);draw(from+(pos-from)*ease(t));if(t<1)requestAnimationFrame(step);else done();})(t0);});
 }
 function missionNodes(progress){
  const m=cat.meta,nodes=[{label:'Launch',sub:'Day 1'}];let pos=0;
@@ -149,12 +151,13 @@ function home(){
   </div>
  </section>
  ${m.briefings?.home?`<section class="section">${briefing(m.briefings.home)}</section>`:''}
- <section class="section"><div class="section-head"><h2>Pre-flight</h2><span class="mono">Read first</span></div>
+ <section class="section"><div class="section-head"><h2>Pre-flight</h2><button type="button" class="tour-skip" id="replay">Replay the tour</button></div>
   <div class="rows">${m.start.map((id,i)=>`<a class="rowlink" href="#/item/${id}"><span class="n">0${i+1}</span><span><span class="t">${esc(titleOf(id))}</span><br><span class="s">${id==='flight-school'?'Days 1–60 and Earn Your Wings':'Orientation'}</span></span><span class="mono">Open →</span></a>`).join('')}</div></section>
  <section class="section"><div class="section-head"><h2>Six standards</h2><span class="mono">Each ends with a readiness call</span></div>
   <div class="grid3">${m.standards.map(s=>{const x=stdProgress(s,cat.progress),r=P(s.cg).review?.status;
    return `<a class="card" href="#/standard/${s.n}"><div class="row"><span class="mono">S${s.n} &nbsp;/&nbsp; <b>${x.done}/${x.total}</b></span>${r?`<span class="chip ${r==='ready'?'ok':'warn'}">${esc(READY[r])}</span>`:''}</div><h3>${esc(s.title)}</h3><p>${esc(s.short)}</p><div class="ticks">${s.lessons.map(id=>`<i class="${isDone(id,cat.progress)?'on':cleared(id,cat.progress)||P(id).submission?'wait':''}"></i>`).join('')}</div></a>`;}).join('')}</div></section>`;
  flyFlight(document.getElementById('mission'),pos,0);
+ document.getElementById('replay').onclick=()=>showTour();
 }
 
 function standard(n){
@@ -311,6 +314,50 @@ function upload(){
   }catch(e){up.textContent=e.message;go.disabled=false;}};
 }
 
+
+// ---------- first-visit launch tour ----------
+const TOUR_STEPS=[
+ {k:'Flight path',h:'This is your flight path.',p:'Six standards take you from launch to your wings. Each standard is one leg of the route, and the marker shows where you are. Your home screen always opens here.',art:()=>`<div class="flight">${flightSvg({nodes:[{label:'Launch'},{label:'S1'},{label:'S2'},{label:'S3'},{label:'Wings'}],pos:1.6,rise:50,h:140,id:'t1'})}</div>`},
+ {k:'Waypoints',h:'Clear each waypoint.',p:'Every lesson is a waypoint. Read it, then take the four-question check at the bottom. Get three right to clear it. It\'s open book, and you can retake it as often as you like.',art:()=>`<div class="fig tour-fig"><div class="fig-body"><svg viewBox="0 0 520 120"><path class="s1" d="M30 60 H200"/><path class="hotS" d="M200 60 H330"/><path class="s2 dash" d="M330 60 H490"/><circle class="hotF" cx="70" cy="60" r="7"/><circle class="hotF" cx="200" cy="60" r="7"/><circle class="fillbg" cx="330" cy="60" r="10"/><circle class="hotS" cx="330" cy="60" r="10"/><circle class="hotF" cx="330" cy="60" r="4"/><circle class="fillbg" cx="460" cy="60" r="7"/><circle class="s2" cx="460" cy="60" r="7"/><text x="70" y="92" text-anchor="middle">2-1</text><text x="200" y="92" text-anchor="middle">2-2</text><text class="hotT" x="330" y="96" text-anchor="middle">2-3 CLEARED</text><text class="t2" x="460" y="92" text-anchor="middle">2-4</text><text class="t2" x="330" y="30" text-anchor="middle">Q1 Q2 Q3 Q4 · 3 TO CLEAR</text></svg></div></div>`},
+ {k:'The work',h:'Then do it for real.',p:'Each lesson has an exercise on your live accounts. Turn in a note or a link, and your manager passes it or sends it back with feedback. At the end of each standard, your manager makes a readiness call.',art:()=>`<div class="fig tour-fig"><div class="fig-body"><svg viewBox="0 0 560 110">${[['READ',20],['CLEAR QUIZ',150],['TURN IN WORK',280],['MANAGER PASS',410]].map(([t,x],i)=>`<rect class="fillbg" x="${x}" y="34" width="${i?118:100}" height="40" rx="3"/><rect class="${i===3?'hotS':'s1'}" x="${x}" y="34" width="${i?118:100}" height="40" rx="3"/><text class="${i===3?'hotT':''}" x="${x+12}" y="58">${t}</text>`).join('')}<path class="s1" d="M120 54 H150 M268 54 H280 M398 54 H410"/><text class="t2" x="280" y="100" text-anchor="middle">LESSON COMPLETE WHEN ALL FOUR ARE DONE</text></svg></div></div>`},
+ {k:'Reading',h:'Read your way.',p:'Lessons open in a light reading mode. Switch to dark at the top of any lesson. Along the way you\'ll find schematics, field photos, and short briefings from the leadership team.',art:()=>`<div class="fig tour-fig"><div class="fig-body"><svg viewBox="0 0 520 130"><rect x="60" y="14" width="160" height="104" rx="6" class="s1"/><rect x="300" y="14" width="160" height="104" rx="6" class="s2"/><path class="s2" d="M80 40 H180 M80 56 H200 M80 72 H170 M80 88 H190 M320 40 H420 M320 56 H440 M320 72 H410"/><rect class="hotS" x="320" y="82" width="120" height="26" rx="3"/><text x="140" y="128" text-anchor="middle" class="t2">DARK</text><text x="380" y="128" text-anchor="middle" class="t2">LIGHT</text><text class="hotT" x="380" y="99" text-anchor="middle">FIG 3-1</text></svg></div></div>`},
+];
+function closeTour(el,goto){api('/api/academy/tour',{body:{}}).catch(()=>{});cat.progress._tour={seen:new Date().toISOString()};el.remove();document.body.style.overflow='';removeEventListener('keydown',closeTour.key);if(goto)location.hash=goto;else route();}
+async function showTour(){
+ const el=document.createElement('div');el.className='tour';el.setAttribute('role','dialog');el.setAttribute('aria-modal','true');el.setAttribute('aria-label','Academy tour');
+ document.body.append(el);document.body.style.overflow='hidden';
+ const first=(me.name||'').split(/[ ·]/)[0];
+ const nodes=[{label:'Launch'},...cat.meta.standards.map(s=>({label:`S${s.n} ${SHORT[s.n]||''}`})),{label:'Wings'}];
+ el.innerHTML=`<div class="tour-in"><div class="tour-top"><span class="mono">Launch sequence &nbsp;/&nbsp; Account Representative Academy</span><button type="button" class="tour-skip" data-skip>Skip tour</button></div>
+  <div class="tour-stage"><div class="tour-count mono" aria-live="polite"></div>
+  <div class="flight tour-flight" id="tour-fp">${flightSvg({nodes,pos:0,rise:150,h:250,id:'tour',rocket:true})}</div>
+  <div class="tour-title"><h1>${first?`Welcome aboard, ${esc(first)}.`:'Welcome aboard.'}</h1><p class="lede">Your next 60 days, mapped from launch to your wings.</p><div class="btns"><button class="btn primary" type="button" data-next>Show me how it works</button><button class="btn" type="button" data-skip>Skip</button></div></div></div></div>`;
+ el.querySelectorAll('[data-skip]').forEach(b=>b.onclick=()=>closeTour(el));
+ closeTour.key=e=>{if(e.key==='Escape')closeTour(el);};addEventListener('keydown',closeTour.key);
+ el.querySelector('[data-next]').onclick=()=>tourStep(el,0);
+ const stage=el.querySelector('.tour-stage'),count=el.querySelector('.tour-count'),fp=el.querySelector('#tour-fp');
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches,wait=ms=>new Promise(r=>setTimeout(r,ms));
+ await flyFlight(fp,0,0);
+ if(!reduce){for(const t of ['T-3','T-2','T-1']){count.textContent=t;count.classList.remove('tick');void count.offsetWidth;count.classList.add('tick');await wait(520);}count.textContent='Liftoff';}
+ stage.classList.add('flying');
+ await flyFlight(fp,nodes.length-1,0,{light:true,dur:reduce?1:2800});
+ if(!reduce){const ship=fp.querySelector('[data-ship]'),m=(ship.getAttribute('transform')||'').match(/translate\(([-\d.]+) ([-\d.]+)\) rotate\(([-\d.]+)\)/);
+  if(m){const [x,y,a]=m.slice(1).map(Number),rad=a*Math.PI/180,t0=performance.now();fp.querySelector('[data-node="'+(nodes.length-1)+'"]')?.classList.add('boom');
+   await new Promise(done=>{(function step(now){const t=Math.min(1,(now-t0)/750),d=420*t*t,s=1+t*.6;ship.setAttribute('transform',`translate(${(x+Math.cos(rad-0.35)*d).toFixed(1)} ${(y+Math.sin(rad-0.35)*d).toFixed(1)}) rotate(${(a-20*t).toFixed(1)}) scale(${s.toFixed(2)})`);ship.style.opacity=String(1-t*t);if(t<1)requestAnimationFrame(step);else done();})(t0);});}}
+ count.textContent='';stage.classList.add('landed');el.querySelector('[data-next]').focus();
+}
+function tourStep(el,i){
+ const st=TOUR_STEPS[i],last=i===TOUR_STEPS.length-1;
+ el.querySelector('.tour-in').innerHTML=`<div class="tour-top"><span class="mono">Briefing ${i+1} of ${TOUR_STEPS.length} &nbsp;/&nbsp; ${esc(st.k)}</span><button type="button" class="tour-skip" data-skip>Skip tour</button></div>
+ <div class="tour-step"><div class="tour-art">${st.art()}</div><div><h2>${esc(st.h)}</h2><p class="lede">${esc(st.p)}</p>
+ <div class="tour-dots">${TOUR_STEPS.map((_,j)=>`<i class="${j<=i?'on':''}"></i>`).join('')}</div>
+ <div class="btns">${i?'<button class="btn" type="button" data-back>Back</button>':''}<button class="btn primary" type="button" data-go>${last?'Start pre-flight →':'Next'}</button></div></div></div>`;
+ el.querySelectorAll('[data-skip]').forEach(b=>b.onclick=()=>closeTour(el));
+ el.querySelector('[data-back]')?.addEventListener('click',()=>tourStep(el,i-1));
+ const go=el.querySelector('[data-go]');go.onclick=()=>last?closeTour(el,'#/item/0-1'):tourStep(el,i+1);go.focus();
+ const f=el.querySelector('#t1');if(f)flyFlight(f.closest('.flight'),1.6,0);
+}
+
 function notFound(){setReading(false);app.innerHTML='<section class="hero"><span class="mono">Off course</span><h1>Not found</h1><p><a href="#/">Back to mission</a></p></section>';}
 
 async function signin(){
@@ -346,6 +393,7 @@ async function start(){
  try{await load();}catch(e){if(e.status===401||e.status===403)return signin();app.innerHTML=`<section class="hero"><h1>The Academy is unavailable</h1><p>${esc(e.message)}</p></section>`;return;}
  if(location.hash==='#/upload'&&!me.lead)location.hash='#/';
  route();
+ if(cat.meta&&!cat.progress?._tour)showTour();
 }
 addEventListener('hashchange',route);
 start().then(()=>{if(me&&!cat.meta&&me.lead&&!location.hash)location.hash='#/upload';});

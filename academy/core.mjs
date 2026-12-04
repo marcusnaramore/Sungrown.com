@@ -81,6 +81,8 @@ export async function handle(req,env){
    return json({progress:data});
   }
 
+  if(path==='tour'&&req.method==='POST'){await saveProgress(env,s.email,'_tour',{seen:now()});return json({ok:true});}
+
   if(path==='team'&&req.method==='GET'){
    if(!isManager(s))fail('Manager access required.',403);
    const list=[];
