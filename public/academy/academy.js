@@ -324,7 +324,7 @@ function upload(){
   const batches=[];let cur=[],size=0;for(const e of entries){const n=JSON.stringify(e).length;if(cur.length&&size+n>500000){batches.push(cur);cur=[];size=0;}cur.push(e);size+=n;}if(cur.length)batches.push(cur);
   try{await api('/api/academy/admin/content',{body:{replace:true,entries:[{key:'meta',data:bundle.meta}]}});
    for(let i=0;i<batches.length;i++){up.textContent=`Uploading ${i+1} of ${batches.length}…`;await api('/api/academy/admin/content',{body:{entries:batches[i]}});}
-   up.textContent='Done.';flash('Academy content published.');await load();location.hash='#/';
+   up.textContent='Done.';flash('Academy content published.');await load();location.hash='#/';if(!cat.progress?._tour)showTour();
   }catch(e){up.textContent=e.message;go.disabled=false;}};
 }
 
@@ -391,13 +391,13 @@ async function route(){
  renderNav();
  const h=decodeURIComponent((location.hash||'#/').slice(1));let m;
  try{
-  if(h==='/'||h===''||!cat.meta)home();
+  if(h==='/upload')upload();
+  else if(h==='/'||h===''||!cat.meta)home();
   else if((m=h.match(/^\/standard\/(\d)$/)))standard(m[1]);
   else if((m=h.match(/^\/item\/([a-z0-9-]+)$/)))await item(m[1]);
   else if(h==='/team')await team();
   else if((m=h.match(/^\/team\/(.+)$/)))await person(m[1]);
   else if(h==='/open-items')openItems();
-  else if(h==='/upload')upload();
   else notFound();
  }catch(e){if(e.status===401){me=null;return signin();}app.innerHTML=`<section class="hero"><span class="mono">Signal lost</span><h1>Something went wrong</h1><p>${esc(e.message)}</p></section>`;}
  scrollTo(0,0);
