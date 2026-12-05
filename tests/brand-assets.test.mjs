@@ -29,7 +29,11 @@ const get = (path, cookie, headers = {}) => new Request(ORIGIN + '/api/brand-ass
 
 test('guesses tags from real folder and file names', () => {
   assert.deepEqual(guessTags(['Flavor Tank Assets', 'Print Collateral'], 'Thrills-Banner_33x81-FlavorTank [3]-flattened.pdf', 'application/pdf'),
-    { brand: 'Thrills', line: 'Flavor Tank', use: 'Print', format: 'PDF', title: 'Thrills-Banner 33x81-FlavorTank' });
+    { brand: 'Thrills', line: 'Flavor Tank', use: 'Print', format: 'PDF', title: 'Thrills-Banner 33x81-FlavorTank', show: true });
+  const g = guessTags(['Thrills', 'Thrills - Menu Photos', 'Archive'], 'Thrills - FlavorStrains Go-Cart - All-In-One - Kiwi.png', 'image/png');
+  assert.equal(g.line, 'Go-Cart'); assert.equal(g.use, 'Product photography'); assert.equal(g.show, false);
+  assert.equal(guessTags(['Leafwerx', 'Leafwerx - Logos'], 'Leafwerx Logo Black.png', 'image/png').use, 'Logos & brand');
+  assert.equal(guessTags(['Cookies', 'Cookies - Brand Kit (Logos, graphics)', 'Cookies - TV Screen Assets'], 'TV Screen (Cookies Bar 2 Packs).jpg', 'image/jpeg').use, 'Digital & social');
   const edu = guessTags(['Equilibrium Edibles'], 'Full Spec Equilibrium EDU Booklet - Digital.pdf', 'application/pdf');
   assert.equal(edu.brand, 'Full Spec');
   assert.equal(edu.line, 'Equilibrium Edibles');
