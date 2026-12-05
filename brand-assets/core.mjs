@@ -33,32 +33,71 @@ export function formatOf(mime = '', name = '') {
   return 'Other';
 }
 
+const BRANDS = ['Full Spec', 'Drops', 'Thrills', 'Cookies', 'Leafwerx', 'Solr Bear', 'Sungrown'];
+
+function lineFor(brand, n, f) {
+  const has = (re, t = n) => re.test(t);
+  if (brand === 'Full Spec') {
+    if (has(/galaxy/) || has(/galaxy/, f)) return 'Galaxy Series';
+    if (has(/elite|duality/)) return 'Elite';
+    if (has(/cadet/)) return 'Cadet';
+    if (has(/equil/) || has(/equilibrium/, f)) return 'Equilibrium Edibles';
+    if (has(/multiverse/)) return 'Multiverse';
+    if (has(/afterburner/)) return 'Afterburner Pre-Rolls';
+    if (has(/badder/)) return 'Concentrates';
+    if (has(/warp drive/)) return 'Warp Drive Battery';
+    return 'All Full Spec';
+  }
+  if (brand === 'Drops') return has(/logo|animated/, f) ? 'All Drops' : (has(/\/ cbd/, f) || has(/cbd/)) ? 'CBD Gummies' : 'Rosin Gummies';
+  if (brand === 'Cookies') return has(/cannabis terps/) ? 'Cannabis Terps Cartridge' : has(/bar/) ? 'Cookies Bar' : 'All Cookies';
+  if (brand === 'Thrills') {
+    if (has(/erasr|eraser|straincard/) || has(/erasr/, f)) return 'ERASR';
+    if (has(/go-?cart/)) return 'Go-Cart';
+    if (has(/threesome/)) return 'Threesome 3-Pack';
+    if (has(/daydream/)) return 'Daydreams';
+    if (has(/flavortank/, n.replace(/\s/g, '')) || has(/flavor tank/, f)) return 'Flavor Tank';
+    if (has(/flavorstrain/) || has(/flavorstrain/, f)) return 'FlavorStrains Cartridge';
+    return 'All Thrills';
+  }
+  if (brand === 'Leafwerx') return has(/big blazer/) ? 'Big Blazer' : has(/badder/) ? 'Badder' : has(/hash/) ? 'Dry Sift Hash' : 'All Leafwerx';
+  if (brand === 'Solr Bear') return has(/badder/) ? 'Live Rosin Badder' : has(/\bxl\b/) ? 'Live Rosin XL Cartridge' : has(/solr rolls/) ? 'Solr Rolls' : 'All Solr Bear';
+  return brand ? 'All ' + brand : '';
+}
+
+function useFor(n, f, last, ext) {
+  if (/^(mp4|mov|gif|m4v|webm)$/.test(ext) || /\/ video|retail video/.test(f)) return 'Video';
+  if (/logo/.test(last) || /logo/.test(n)) return 'Logos & brand';
+  if (/menu photos?|menu graphics|product renders|product library|vertical/.test(f)) return 'Product photography';
+  if (/print collateral|post cards|posters|merchandising|trade marketing/.test(f)) return 'Print';
+  if (/tv screen|instagram|social|banner|thrillsfest/.test(f) || /lifestyle|banner|tv screen|screen asset|skate deck/.test(n)) return 'Digital & social';
+  if (/print collateral|post cards|posters|merchandising|trade marketing/.test(f) || /postcard|table tent|poster|stand|banner_|flyer|11x17|5x7/.test(n)) return 'Print';
+  if (/educational|product guide|strain|training|sales|onboarding/.test(f) || /edu|guide|training|toolkit|kit|straincard|menu\.pdf/.test(n)) return 'Education & training';
+  if (/2 for \$80|promo/.test(f)) return 'Digital & social';
+  return /^(png|jpe?g|tiff?|webp)$/.test(ext) ? 'Product photography' : 'Education & training';
+}
+
+// First-pass tags for a new Drive file. The top folder names the brand; product names in the file name set the line.
 export function guessTags(folders, name, mime) {
+  const n = name.toLowerCase();
+  const f = folders.join(' / ').toLowerCase();
   const all = [...folders, name].join(' / ');
-  let brand = '';
-  if (/thrills|flavou?r ?tank|go-?cart|erase?r/i.test(all)) brand = 'Thrills';
-  else if (/cookies|c bite/i.test(all)) brand = 'Cookies';
-  else if (/drops/i.test(all)) brand = 'Drops';
-  else if (/solr/i.test(all)) brand = 'Solr Bear';
-  else if (/full ?spec|equilibrium|cadet|elite|quantum|multiverse|afterburner|warp ?drive/i.test(all)) brand = 'Full Spec';
-  else if (/sungrown/i.test(all)) brand = 'Sungrown';
-  const useRules = [
-    [/video|reel|\.mp4|\.mov/i, 'Video'],
-    [/print|stand|banner_?\d|table ?tent|flyer|poster|shelf ?talker|\d+x\d+/i, 'Print'],
-    [/render|photo|product shot|lifestyle/i, 'Product photography'],
-    [/digital|social|web|email|banner|story|post/i, 'Digital & social'],
-    [/edu|training|booklet|guide|menu/i, 'Education & training'],
-    [/logo|brand ?book|guideline/i, 'Logos & brand'],
-  ];
+  let brand = BRANDS.find(b => (folders[0] || '').trim().toLowerCase() === b.toLowerCase()) || '';
+  if (!brand) {
+    if (/thrills|flavou?r ?tank|go-?cart|erase?r/i.test(all)) brand = 'Thrills';
+    else if (/cookies|c bite/i.test(all)) brand = 'Cookies';
+    else if (/drops/i.test(all)) brand = 'Drops';
+    else if (/leafwerx/i.test(all)) brand = 'Leafwerx';
+    else if (/solr/i.test(all)) brand = 'Solr Bear';
+    else if (/full ?spec|equilibrium|cadet|elite|quantum|multiverse|afterburner|warp ?drive/i.test(all)) brand = 'Full Spec';
+    else brand = 'Sungrown';
+  }
+  const ext = (n.match(/\.([a-z0-9]{2,5})$/) || [])[1] || '';
   const format = formatOf(mime, name);
-  let use = '';
-  for (const [re, label] of useRules) if (re.test(all)) { use = label; break; }
-  if (!use && format === 'Video') use = 'Video';
-  const useWords = /^(print( collateral)?|product renders?|renders?|photos?|photography|digital( banners)?|social|videos?|education|training|logos?)$/i;
-  const lineFolder = [...folders].reverse().find(f => !useWords.test(f.trim()));
-  const line = lineFolder ? lineFolder.replace(/\s+assets?$/i, '').trim() : '';
+  const line = lineFor(brand, n, f);
+  const use = useFor(n, f, (folders[folders.length - 1] || '').toLowerCase(), ext);
+  const show = !(/(^|\/ )archive( |$)/.test(f) || name.startsWith('.'));
   const title = name.replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[-_]?flattened$/i, '').replace(/[_]+/g, ' ').replace(/\s*\[[^\]]*\]\s*/g, ' ').replace(/\s+-\s*$/, '').replace(/\s{2,}/g, ' ').trim();
-  return { brand, line, use, format, title };
+  return { brand, line, use, format, title, show };
 }
 
 export function rowsToRecords(rows) {
@@ -277,7 +316,7 @@ export async function handle(req, env) {
         const fresh = files.filter(f => !known.has(f.id));
         const newRows = fresh.map(f => {
           const g = guessTags(f.path, f.name, f.mimeType);
-          return [f.id, f.name, f.path.join(' / '), g.brand, g.line, g.use, g.format, g.title, '', 'Yes', '', ''];
+          return [f.id, f.name, f.path.join(' / '), g.brand, g.line, g.use, g.format, g.title, '', g.show ? 'Yes' : 'No', '', ''];
         });
         await appendRows(token, env.ASSETS_SHEET_ID, newRows);
         if (newRows.length) records = rowsToRecords(await readSheet(token, env.ASSETS_SHEET_ID));
