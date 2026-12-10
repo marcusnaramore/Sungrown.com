@@ -1,1 +1,1 @@
-{"version":1,"include":["/api/returns/*","/api/academy/*","/api/brand-assets/*","/brand-assets/*"],"exclude":[]}
+{"version":1,"include":["/api/returns/*","/api/academy/*","/api/brand-assets/*","/api/vmi/*","/api/users/*","/brand-assets/*"],"exclude":[]}
