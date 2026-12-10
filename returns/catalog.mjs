@@ -150,6 +150,31 @@ export async function lookup(h, env, store, tsidInput) {
     unitCents: shipment.unit_cents, shippedUnits: shipment.units, daysSinceDelivery: age, windowDays: days, withinWindow: days == null || age <= days };
 }
 
+// Find a store's own deliveries by product name ("elite candy apple"), newest first.
+// Each word must appear in the product name; if nothing matches every word, allow one miss (typos).
+export async function productSearch(h, env, store, qInput) {
+  if (!store) h.fail('Choose your store from the list first.');
+  const words = [...new Set(String(qInput ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2))].slice(0, 6);
+  if (!words.length) h.fail('Type a few letters of the product name.');
+  const statuses = ACCEPTED.map(() => '?').join(',');
+  const { results = [] } = store.license
+    ? await h.q(env, `SELECT tsid, product, order_number, delivered, units, unit_cents FROM shipments WHERE license=? AND status IN (${statuses}) ORDER BY delivered DESC LIMIT 5000`, store.license, ...ACCEPTED).all()
+    : await h.q(env, `SELECT tsid, product, order_number, delivered, units, unit_cents FROM shipments WHERE lower(client)=lower(?) AND status IN (${statuses}) ORDER BY delivered DESC LIMIT 5000`, store.name, ...ACCEPTED).all();
+  const scored = results.map(r => ({ r, score: words.filter(w => String(r.product || '').toLowerCase().includes(w)).length }));
+  const best = Math.max(0, ...scored.map(s => s.score));
+  const need = best === words.length ? words.length : Math.max(1, words.length - 1);
+  if (best < need) return { matches: [] };
+  const days = windowDays(store.return_window), today = Date.parse(h.washingtonDate(h.now())), seen = new Set(), matches = [];
+  for (const { r, score } of scored.filter(s => s.score >= need).sort((a, b) => b.score - a.score || String(b.r.delivered).localeCompare(String(a.r.delivered)))) {
+    if (seen.has(r.tsid)) continue;
+    seen.add(r.tsid);
+    const age = Math.floor((today - Date.parse(r.delivered)) / DAY);
+    matches.push({ tsid: r.tsid, product: r.product, orderNumber: r.order_number, delivered: r.delivered, shippedUnits: r.units, unitCents: r.unit_cents, daysSinceDelivery: age, withinWindow: days == null || age <= days });
+    if (matches.length >= 15) break;
+  }
+  return { matches, windowDays: days };
+}
+
 export const ISSUES = ['Won’t fire', 'Leaking or clogged', 'Freshness or quality', 'Other'];
 export const MIXED_ISSUE = 'Multiple reasons (see items)';
 

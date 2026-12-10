@@ -280,3 +280,19 @@ test('each item carries its own reason and note; mixed reasons roll up for the r
   r = await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 1, issue: 'Made up' }], { issue: undefined }));
   assert.equal(r.status, 400);
 });
+
+test('buyers can find their own deliveries by product name', async () => {
+  const t = setup(); await t.login(); await t.request('stores');
+  let r = await t.request('product-search', { storeKey: CEDAR, q: 'demo cart sunrise' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(r.body.matches.length >= 1);
+  assert.match(r.body.matches[0].product, /Sunrise/);
+  assert.equal(r.body.matches[0].tsid, '9000000000000101');
+  r = await t.request('product-search', { storeKey: CEDAR, q: 'demo cart sunrse' });
+  assert.ok(r.body.matches.some(m => /Sunrise/.test(m.product)), 'one misspelled word still finds it');
+  r = await t.request('product-search', { storeKey: CEDAR, q: 'zzzz qqqq' });
+  assert.equal(r.body.matches.length, 0);
+  r = await t.request('product-search', { storeKey: JUNIPER, q: 'sunrise' });
+  assert.ok(!r.body.matches.some(m => m.tsid === '9000000000000101'), 'never shows another store’s deliveries');
+  assert.equal((await t.request('product-search', { storeKey: CEDAR, q: 'a' })).status, 400);
+});
