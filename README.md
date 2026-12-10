@@ -83,11 +83,11 @@ to `REP_FALLBACK_EMAIL` (default marcus@sungrown.com).
 migration `0005_catalog_trust_credits.sql` is optional bookkeeping. It can be applied: `npx wrangler d1 migrations apply sungrown-returns-production --env production --remote`.
 The public preview stays fictional: real order or store files are refused there.
 
-## Brand asset portal (/brand-assets)
+## Brand asset portal (/brandassets)
 
 Partners browse, filter (brand, product line, intended use, format), preview and download brand photos, videos and print files. The Google Drive folder **B2B Retailer Portal** is the master library. The **B2B Portal – Asset Tags** sheet holds the tags. Set **Featured** to Yes on up to 4 rows to pin them in the Featured row (otherwise it shows the 4 newest). An admin presses **Sync now** at `/brand-assets/admin/` to copy files marked "Show on portal" into R2, which serves them quickly and streams video.
 
-Code: `brand-assets/core.mjs` (API, sync, password gate), `functions/api/brand-assets/[[path]].js`, `functions/brand-assets/_middleware.js`, `public/brand-assets/`. Tests: `tests/brand-assets.test.mjs`.
+Code: `brand-assets/core.mjs` (API, sync, password gate), `functions/api/brand-assets/[[path]].js`, `functions/brandassets/_middleware.js`, `public/brandassets/` (old `/brand-assets/` links redirect via `functions/brand-assets/[[path]].js`). Tests: `tests/brand-assets.test.mjs`.
 
 Until storage is configured the page shows sample tiles. Never commit real assets to this public repo.
 
@@ -96,7 +96,7 @@ Setup (Cloudflare Pages → Settings):
 2. Google Cloud: create a service account and a JSON key; add the full JSON as secret `GOOGLE_SA_KEY`. Share the Drive folder (Viewer) and the tag sheet (Editor) with the service account's email. Enable the Drive and Sheets APIs.
 3. Secrets: `ASSETS_PASSWORD` (partners), `ASSETS_ADMIN_PASSWORD` (sync), `ASSETS_SESSION_KEY` (any long random string).
 4. Variables: `ASSETS_DRIVE_FOLDER_ID=1VDVmpGo5jw4szdIsGpSyJAtaBKCcExVB`, `ASSETS_SHEET_ID=1nTRa2n9uR7Nhq3I-McACmvz9FdBr1tK_kNG3myjnPg0`.
-5. Redeploy, sign in at `/brand-assets/login/` with the admin password and run Sync.
+5. Redeploy, sign in at `/brandassets/login/` with the admin password and run Sync.
 
 ## VMI workflow (/vmi/team/, /vmi/order/)
 

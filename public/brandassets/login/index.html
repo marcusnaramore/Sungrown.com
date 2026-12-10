@@ -8,7 +8,7 @@
 <link rel="icon" href="/assets/132acc2e791a51cb.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;700&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/brand-assets/portal.css">
+<link rel="stylesheet" href="/brandassets/portal.css">
 </head>
 <body>
 <header class="ba-top">
@@ -29,8 +29,8 @@
 <script>
 (() => {
   const p = new URLSearchParams(location.search);
-  const raw = p.get('next') || '/brand-assets/';
-  const next = raw.startsWith('/brand-assets') ? raw : '/brand-assets/';
+  const raw = p.get('next') || '/brandassets/';
+  const next = raw.startsWith('/brandassets') ? raw : '/brandassets/';
   if (p.has('admin')) {
     document.getElementById('title').textContent = 'Admin sign in';
     document.getElementById('lede').textContent = 'Syncing needs the admin password. Sign in with it to continue.';

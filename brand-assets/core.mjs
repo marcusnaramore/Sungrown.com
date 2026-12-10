@@ -364,14 +364,14 @@ export async function handle(req, env) {
   }
 }
 
-// Gate for the /brand-assets/ pages.
+// Gate for the /brandassets/ pages.
 export async function gate(req, env, next) {
   const url = new URL(req.url);
-  if (!gateEnabled(env) || url.pathname.startsWith('/brand-assets/login') || url.pathname === '/brand-assets/portal.css') return next();
+  if (!gateEnabled(env) || url.pathname.startsWith('/brandassets/login') || url.pathname === '/brandassets/portal.css') return next();
   const s = await readSession(env, req);
-  const isAdminPage = url.pathname.startsWith('/brand-assets/admin');
+  const isAdminPage = url.pathname.startsWith('/brandassets/admin');
   if (s && (!isAdminPage || s.role === 'admin')) return next();
-  const to = new URL('/brand-assets/login/', url);
+  const to = new URL('/brandassets/login/', url);
   to.searchParams.set('next', url.pathname + url.search);
   if (isAdminPage && s) to.searchParams.set('admin', '1');
   return Response.redirect(to.toString(), 302);

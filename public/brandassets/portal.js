@@ -36,7 +36,7 @@
     t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
   }
-  const assetLink = a => `${location.origin}/brand-assets/?asset=${encodeURIComponent(a.id)}`;
+  const assetLink = a => `${location.origin}/brandassets/?asset=${encodeURIComponent(a.id)}`;
   // Opens the phone's or computer's own share sheet (Messages, Mail, Slack, AirDrop…). Where a browser has none, copies the link.
   async function shareAsset(a) {
     const url = assetLink(a);
@@ -91,7 +91,7 @@
     if (s.gate) $('signout').hidden = false;
     if (s.role === 'admin') $('admin-link').hidden = false;
     const r = await fetch(CFG.manifestUrl || API + 'manifest');
-    if (r.status === 401) { location.href = '/brand-assets/login/?next=' + encodeURIComponent(location.pathname + location.search); return; }
+    if (r.status === 401) { location.href = '/brandassets/login/?next=' + encodeURIComponent(location.pathname + location.search); return; }
     const body = await r.json().catch(() => ({}));
     if (r.ok && body.assets?.length) {
       assets = body.assets;
@@ -306,7 +306,7 @@
   const _toggle = open => { side.classList.toggle('open', open); scrim.classList.toggle('open', open); $('filterbtn').setAttribute('aria-expanded', String(open)); };
   $('filterbtn').addEventListener('click', () => toggleSide(!side.classList.contains('open')));
   scrim.addEventListener('click', () => toggleSide(false));
-  $('signout').addEventListener('click', async () => { await fetch(API + 'logout', { method: 'POST' }); location.href = '/brand-assets/login/'; });
+  $('signout').addEventListener('click', async () => { await fetch(API + 'logout', { method: 'POST' }); location.href = '/brandassets/login/'; });
 
   load();
 })();

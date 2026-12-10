@@ -89,14 +89,14 @@ test('rejects cross-origin posts and tampered cookies', async () => {
 test('page gate redirects to login, admin page needs admin, preview passes through', async () => {
   const env = { ASSETS_PASSWORD: 'retail', ASSETS_SESSION_KEY: 'k' };
   const next = () => new Response('page');
-  const r = await gate(new Request(ORIGIN + '/brand-assets/?brand=Drops'), env, next);
+  const r = await gate(new Request(ORIGIN + '/brandassets/?brand=Drops'), env, next);
   assert.equal(r.status, 302);
-  assert.match(r.headers.get('location'), /\/brand-assets\/login\/\?next=%2Fbrand-assets%2F%3Fbrand%3DDrops/);
-  assert.equal(await (await gate(new Request(ORIGIN + '/brand-assets/login/'), env, next)).text(), 'page');
+  assert.match(r.headers.get('location'), /\/brandassets\/login\/\?next=%2Fbrandassets%2F%3Fbrand%3DDrops/);
+  assert.equal(await (await gate(new Request(ORIGIN + '/brandassets/login/'), env, next)).text(), 'page');
   const retail = 'sg_assets=' + await signSession(env, 'retailer');
-  assert.equal(await (await gate(new Request(ORIGIN + '/brand-assets/', { headers: { cookie: retail } }), env, next)).text(), 'page');
-  assert.equal((await gate(new Request(ORIGIN + '/brand-assets/admin/', { headers: { cookie: retail } }), env, next)).status, 302);
-  assert.equal(await (await gate(new Request(ORIGIN + '/brand-assets/'), {}, next)).text(), 'page');
+  assert.equal(await (await gate(new Request(ORIGIN + '/brandassets/', { headers: { cookie: retail } }), env, next)).text(), 'page');
+  assert.equal((await gate(new Request(ORIGIN + '/brandassets/admin/', { headers: { cookie: retail } }), env, next)).status, 302);
+  assert.equal(await (await gate(new Request(ORIGIN + '/brandassets/'), {}, next)).text(), 'page');
 });
 
 test('admin sync: lists Drive, adds new files to the sheet, copies and publishes', async () => {

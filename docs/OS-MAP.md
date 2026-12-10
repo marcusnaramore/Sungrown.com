@@ -24,7 +24,7 @@ There are two halves on one site and in one codebase:
 | Support hub | `/support/` | Retail partners. Returns is built in. | `public/support/` | (none yet) |
 | Returns (partner side) | `/returns/` | Retail partners filing returns | `public/returns/`, `returns/` | `README.md`, `returns/LAUNCH.md` |
 | Returns (staff side) | `/admin/returns/` | Sales, Returns Team, Fulfillment, Finance, Admins | `public/admin/returns/`, `returns/core.mjs` | `README.md` |
-| Brand asset portal | `/brand-assets/` | Retail partners (shared password) | `brand-assets/`, `public/brand-assets/` | `README.md` |
+| Brand asset portal | `/brandassets/` (old `/brand-assets/` redirects) | Retail partners (shared password) | `brand-assets/`, `public/brandassets/` | `README.md` |
 | Academy | `/academy/` | Sales reps (learners), managers | `academy/`, `public/academy/` | `academy/README.md` |
 | VMI team | `/vmi/team/` | VMI Specialists, everyone can view | `vmi/`, `public/vmi/team/` | `vmi/README.md` |
 | VMI buyer page | `/vmi/order/` (private link per order) | Store buyers approving VMI orders | `public/vmi/order/` | `vmi/README.md` |
@@ -95,6 +95,7 @@ Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 10, 2026:** Brand asset portal moved to `/brandassets/`; old `/brand-assets/` links redirect.
 - **Dec 10, 2026:** VMI plan import from the lead engine.
 - **Dec 9, 2026:** Users page with teams and levels, Sungrown domain sign-in, `_routes.json` fix for the VMI and Users APIs.
 - **Dec 9, 2026:** Support hub (`/support/`); VMI team tool and buyer page go live, with Tuesday approval target, Wednesday late notice and Thursday 2 PM last call.
