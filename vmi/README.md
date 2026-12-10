@@ -34,12 +34,15 @@ recommendations are entered in the app and stored only in D1. Never commit them.
    order total). The buyer sees the PO, not the recommendation.
 4. **Step 3–4:** check buyer emails and Cc, add an optional note, **Preview email**,
    **Send proposal**. The email carries the summary, the Thursday 2 PM PT
-   deadline, the PO PDF and a private link.
+   Tuesday end-of-day approval target (Wednesday is late; last-minute changes
+   close Thursday 2 PM PT, matching `/vmi/`), the PO PDF and a private link.
 5. **Buyer** opens the link: **Approve all** in one click, or Approve / Adjust /
    Remove single lines (the original PO units are kept), add notes and comments,
    or skip the cycle with a reason.
 6. **Reminders** tab, Wednesday and Thursday at 8:30 AM PT: **Send now** reaches
-   only stores still open; nobody gets the same reminder twice.
+   only stores still open; nobody gets the same reminder twice. Wednesday's
+   message tells the buyer the order is late (due Tuesday); Thursday is last call.
+   The board marks open orders "Late" after Tuesday.
 7. **To key in:** orders the buyer changed show the exact change list. Key it
    into Cultivera and click **Keyed into Cultivera**. Orders approved as proposed,
    and auto-approve stores, close on their own.

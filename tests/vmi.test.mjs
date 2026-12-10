@@ -47,7 +47,7 @@ test('matches recommendation lines to PO lines by product words', () => {
 test('proposal email states the deadline, link and summary; MIME carries Cc, Reply-To and the PO', () => {
   const o = {store: 'Fictional Store', week: '2026-12-14', buyerName: 'Pat Buyer', po: {orderNo: '90001', lines: [], units: 35, total: 295, discount: 10}};
   const m = proposalEmail(o, 'https://www.sungrown.com/vmi/order/#abc', 'Jordan');
-  assert.match(m.subject, /Fictional Store · #90001 · Week of Dec 14/); assert.match(m.text, /Thursday, December 17 at 2:00 PM PT/); assert.match(m.html, /vmi\/order\/#abc/); assert.match(m.text, /35 units/);
+  assert.match(m.subject, /Fictional Store · #90001 · Week of Dec 14/); assert.match(m.text, /end of day Tuesday, December 15/); assert.match(m.text, /close Thursday, December 17 at 2:00 PM PT/); assert.match(m.html, /vmi\/order\/#abc/); assert.match(m.text, /35 units/);
   const raw = buildMessage({}, {to: ['pat@demo.example'], cc: 'rep@demo.example', subject: m.subject, text: m.text, html: m.html, attachments: [{name: 'po.pdf', base64: 'JVBERg=='}], messageId: 'x'.repeat(32)});
   assert.match(raw, /^Cc: rep@demo\.example$/m); assert.match(raw, /^Reply-To: vmi@sungrown\.com$/m); assert.match(raw, /filename="po\.pdf"/);
 });
@@ -75,7 +75,7 @@ test('full cycle: assign, account, recommendation, PO, send, buyer adjusts and a
   assert.equal((await t.vmi(`order/${id}/send`, {}, staff)).status, 409);
   const B = (p, b) => t.vmi(p, b, null, {'x-vmi-link': link});
   assert.equal((await t.vmi('buyer', undefined, null, {'x-vmi-link': 'f'.repeat(48)})).status, 404);
-  let bo = await B('buyer'); assert.equal(bo.status, 200); assert.equal(bo.body.order.rows.length, 3); assert.equal(bo.body.order.rows[0].rec, 20); assert.match(bo.body.order.deadline, /Thursday, December 17/);
+  let bo = await B('buyer'); assert.equal(bo.status, 200); assert.equal(bo.body.order.rows.length, 3); assert.equal(bo.body.order.rows[0].rec, 20); assert.match(bo.body.order.deadline, /Tuesday, December 15/); assert.equal(bo.body.order.lateAfter, '2026-12-15');
   assert.equal((await t.vmi('week?w=' + week, undefined, staff)).body.orders[0].status, 'viewed');
   const pdf = await B('buyer/po'); assert.equal(pdf.status, 200); assert.equal(pdf.headers.get('content-type'), 'application/pdf');
   bo = await B('buyer/decide', {decisions: {0: {dec: 'ok'}, 1: {dec: 'adj', adj: 5, note: 'Plan is 5'}, 2: {dec: 'rm', note: 'Overstocked'}}});
@@ -104,7 +104,7 @@ test('approve all closes automatically; reminders reach only open orders; skip n
   const wk = (await t.vmi('week?w=' + week, undefined, staff)).body.orders;
   assert.ok(wk.find(o => o.store === 'Alpha Fictional').keyed, 'as-is approval needs no keying');
   const pre = await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff);
-  assert.equal(pre.status, 200); assert.deepEqual(pre.body.stores.map(s => s.store), ['Gamma Fictional']); assert.match(pre.body.sample.subject, /Reminder/);
+  assert.equal(pre.status, 200); assert.deepEqual(pre.body.stores.map(s => s.store), ['Gamma Fictional']); assert.match(pre.body.sample.subject, /^Late:/);
   r = await t.vmi('reminders', {kind: 'wed', week}, staff); assert.deepEqual(r.body.sent, ['Gamma Fictional']);
   assert.equal((await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff)).body.count, 0, 'no double Wednesday reminder');
   assert.equal((await A('Gamma Fictional', 'buyer', undefined)).status, 404, 'old link replaced by the reminder link');

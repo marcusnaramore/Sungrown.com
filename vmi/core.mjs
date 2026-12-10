@@ -38,7 +38,10 @@ export function weekOf(value) { const d = new Date((value && /^\d{4}-\d{2}-\d{2}
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const longDate = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC'});
 const shortDate = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
-export const deadline = week => longDate(addDays(week, 3)) + ' at 2:00 PM PT';
+// Approve by end of day Tuesday (the target we train buyers on); Wednesday is late; Thursday 2 PM PT is last call.
+export const deadline = week => 'end of day ' + longDate(addDays(week, 1));
+export const lastCall = week => longDate(addDays(week, 3)) + ' at 2:00 PM PT';
+export const lateAfter = week => addDays(week, 1);
 
 /* ---------- records ---------- */
 const load = async (env, id) => { const r = await q(env, 'SELECT * FROM vmi_orders WHERE id=?', id).first(); if (!r) fail('Order not found.', 404); return {id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated}; };
@@ -93,15 +96,15 @@ export function proposalEmail(o, link, specialist) {
   const total = o.po ? money(o.po.total) : '';
   const subject = `Sungrown VMI Proposal · ${o.store}${o.po?.orderNo ? ' · #' + o.po.orderNo : ''} · Week of ${shortDate(o.week)}`;
   const bullets = summary(o);
-  const text = [`Hi ${first},`, '', `This is ${specialist} from the Sungrown VMI team. Your proposal for the week of ${shortDate(o.week)} is ready${total ? ': ' + total : ''}.`, '', ...bullets.map(b => '• ' + b), '', `Review and approve: ${link}`, '', `Please approve by ${deadline(o.week)}. Inventory isn't held until you approve, so earlier approvals avoid product cuts. One click approves everything; if you want changes, adjust or remove any line on the page.`, '', `Thanks,`, `${specialist}, Sungrown VMI Team`].join('\n');
-  const html = shell(`<p>Hi ${esc(first)},</p><p>This is ${esc(specialist)} from the Sungrown VMI team. Your proposal for the week of ${esc(shortDate(o.week))} is ready${total ? ': <b>' + esc(total) + '</b>' : ''}.</p><ul>${bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>${button(link, 'Review and approve your order')}<p>Please approve by <b>${esc(deadline(o.week))}</b>. Inventory isn't held until you approve, so earlier approvals avoid product cuts. One click approves everything; if you want changes, adjust or remove any line on the page.</p><p>Thanks,<br>${esc(specialist)}, Sungrown VMI Team</p>`);
+  const text = [`Hi ${first},`, '', `This is ${specialist} from the Sungrown VMI team. Your proposal for the week of ${shortDate(o.week)} is ready${total ? ': ' + total : ''}.`, '', ...bullets.map(b => '• ' + b), '', `Review and approve: ${link}`, '', `Please approve by ${deadline(o.week)}. Inventory isn't held until you approve, so approvals after Tuesday are late and may lose items that sell out. Last-minute changes close ${lastCall(o.week)}. One click approves everything; if you want changes, adjust or remove any line on the page.`, '', `Thanks,`, `${specialist}, Sungrown VMI Team`].join('\n');
+  const html = shell(`<p>Hi ${esc(first)},</p><p>This is ${esc(specialist)} from the Sungrown VMI team. Your proposal for the week of ${esc(shortDate(o.week))} is ready${total ? ': <b>' + esc(total) + '</b>' : ''}.</p><ul>${bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>${button(link, 'Review and approve your order')}<p>Please approve by <b>${esc(deadline(o.week))}</b>. Inventory isn't held until you approve, so approvals after Tuesday are late and may lose items that sell out. Last-minute changes close ${esc(lastCall(o.week))}. One click approves everything; if you want changes, adjust or remove any line on the page.</p><p>Thanks,<br>${esc(specialist)}, Sungrown VMI Team</p>`);
   return {subject, text, html};
 }
 export function reminderEmail(o, link, kind) {
   const first = (o.buyerName || '').split(' ')[0] || 'there'; const total = o.po ? ' (' + money(o.po.total) + ')' : '';
   const wed = kind === 'wed';
-  const subject = wed ? `Reminder: your Sungrown VMI order for ${o.store} is waiting` : `Last call: approve your Sungrown VMI order by 2 PM today`;
-  const line = wed ? `Your Sungrown VMI proposal for ${o.store}${total} is still open. Approving today gets it into this week's production with no product cuts.` : `Today at 2:00 PM PT is the cutoff for ${o.store}${total}. After that, popular items may be cut and the order moves to the next cycle.`;
+  const subject = wed ? `Late: your Sungrown VMI order for ${o.store} needs approval today` : `Last call: approve your Sungrown VMI order by 2 PM today`;
+  const line = wed ? `Your Sungrown VMI proposal for ${o.store}${total} was due for approval Tuesday and is now late. Approve today to keep it in this week's production; items that sell out before you approve may be cut. Last-minute changes close Thursday at 2:00 PM PT.` : `Today at 2:00 PM PT is last call for ${o.store}${total}. After that, the order moves to the next cycle.`;
   return {subject, text: `Hi ${first},\n\n${line}\n\nReview and approve: ${link}\n\nThanks,\nSungrown VMI Team`, html: shell(`<p>Hi ${esc(first)},</p><p>${esc(line)}</p>${button(link, wed ? 'Review and approve' : 'Approve before 2 PM')}`)};
 }
 
@@ -116,7 +119,7 @@ function staffView(o) {
 }
 function buyerView(o, evs) {
   const a = applyDecisions(o);
-  return {store: o.store, week: o.week, deadline: deadline(o.week), status: o.status, orderNo: o.po?.orderNo || '', specialist: o.specialist?.name || 'Sungrown VMI', rep: o.rep || '', hasPO: !!o.po, hasRec: !!o.rec,
+  return {store: o.store, week: o.week, deadline: deadline(o.week), lastCall: lastCall(o.week), lateAfter: lateAfter(o.week), status: o.status, orderNo: o.po?.orderNo || '', specialist: o.specialist?.name || 'Sungrown VMI', rep: o.rep || '', hasPO: !!o.po, hasRec: !!o.rec,
     summary: summary(o), rows: a.rows.map(({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note}) => ({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note})),
     discount: o.po?.discount || 0, poTotal: o.po?.total ?? null, approval: o.approval || null, skip: o.skip || null, rules: (o.rules || '').split('\n').filter(Boolean),
     comments: evs.filter(e => e.kind === 'comment').map(e => ({at: e.at, who: e.who, side: e.side, text: e.text}))};
@@ -214,7 +217,7 @@ export async function handle(req, env) {
     if (path === 'week' && req.method === 'GET') {
       const week = weekOf(url.searchParams.get('w'));
       const {results} = await q(env, 'SELECT * FROM vmi_orders WHERE week=? ORDER BY store', week).all();
-      return json({week, deadline: deadline(week), orders: results.map(r => staffView({id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated}))});
+      return json({week, deadline: deadline(week), lastCall: lastCall(week), lateAfter: lateAfter(week), orders: results.map(r => staffView({id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated}))});
     }
 
     if (path === 'assign' && req.method === 'POST') {
@@ -337,7 +340,7 @@ async function reminders(env, url, s, b) {
       if (emailEnabled(env)) result = await sendMail(env, {to: o.buyers, cc: [], subject: mail.subject, text: mail.text, html: mail.html, messageId: (await sha(o.id + '|' + kind + '|' + week)).slice(0, 32)});
       await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
       o = await load(env, o.id); o.reminders = [...(o.reminders || []), {kind, at: now(), by: who, email: result.sent ? 'sent' : 'saved (email off)'}]; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
-      await save(env, o); await event(env, o.id, who, 'staff', 'history', `${kind === 'wed' ? 'Wednesday reminder' : 'Thursday last call'} ${result.sent ? 'emailed' : 'recorded (email off)'}`);
+      await save(env, o); await event(env, o.id, who, 'staff', 'history', `${kind === 'wed' ? 'Wednesday late notice' : 'Thursday last call'} ${result.sent ? 'emailed' : 'recorded (email off)'}`);
       done.push(o.store);
     } catch (e) { failed.push({store: o.store, error: e.message}); }
   }

@@ -5,6 +5,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const money = n => n === null || n === undefined ? '' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const when = iso => new Date(iso).toLocaleString('en-US', {timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 const link = location.hash.slice(1);
+const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles'}).format(new Date());
 let o = null, dec = {}, saveT = null, myName = '';
 try { myName = localStorage.getItem('vmi-name') || ''; } catch {}
 
@@ -42,7 +43,7 @@ function render() {
   app.innerHTML = `<section class="bhead"><div class="wrap bhead-in"><div>
     <p style="margin:0">Sungrown VMI · Week of ${esc(new Date(o.week + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'}))}${o.orderNo ? ' · Order #' + esc(o.orderNo) : ''}</p>
     <h1>${esc(o.store)}</h1>
-    ${o.approval ? `<span class="done">Approved ${o.approval.as === 'As-is' ? 'as proposed' : 'with ' + ch + ' change' + (ch === 1 ? '' : 's')} · ${esc(when(o.approval.at))}</span>` : o.skip ? `<span class="done">Skipped this cycle: ${esc(o.skip.reason)}</span>` : `<p>Approve by ${esc(o.deadline)}. Inventory is held once you approve.</p><p><button class="btn pri" id="all" ${o.rows.length ? '' : 'disabled'} style="margin-top:6px">${ch ? `Approve all · keep my ${ch} change${ch === 1 ? '' : 's'}` : 'Approve all'}</button></p>`}
+    ${o.approval ? `<span class="done">Approved ${o.approval.as === 'As-is' ? 'as proposed' : 'with ' + ch + ' change' + (ch === 1 ? '' : 's')} · ${esc(when(o.approval.at))}</span>` : o.skip ? `<span class="done">Skipped this cycle: ${esc(o.skip.reason)}</span>` : `<p>Approve by ${esc(o.deadline)}${today() > o.lateAfter ? ' (now late: approve today to avoid cuts)' : ''}. Last-minute changes close ${esc(o.lastCall)}. Inventory is held once you approve.</p><p><button class="btn pri" id="all" ${o.rows.length ? '' : 'disabled'} style="margin-top:6px">${ch ? `Approve all · keep my ${ch} change${ch === 1 ? '' : 's'}` : 'Approve all'}</button></p>`}
    </div><div class="tot"><b>${o.hasPO ? money(t.dollars) : t.units + ' units'}</b>${o.hasPO ? t.units + ' units' : ''}${ch ? ' · ' + ch + ' change' + (ch === 1 ? '' : 's') : ''}</div></div></section>
    ${o.summary.length ? `<section class="why"><div class="wrap"><h2>Why these quantities</h2><ul>${o.summary.map(s => `<li>${esc(s)}</li>`).join('')}</ul>${o.hasPO ? '<p class="meta" style="margin:8px 0 0"><a href="#" id="pdf">Open the Cultivera PO (PDF)</a></p>' : ''}</div></section>` : ''}
    <main class="wrap">

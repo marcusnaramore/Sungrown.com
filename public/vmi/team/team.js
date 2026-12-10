@@ -71,7 +71,7 @@ function nextStep(o) {
   if (o.status === 'assigned') return `<span class="next">Upload the Cultivera PO</span>`;
   if (o.status === 'ready') return `<span class="next warn">Ready to send</span>`;
   if (o.status === 'approved' && !o.keyed) return `<span class="next warn">Key ${o.changes} change${o.changes === 1 ? '' : 's'} into Cultivera</span>`;
-  if (open(o)) return `<span class="next">${o.reminders.length ? esc(o.reminders.map(r => r.kind === 'wed' ? 'Wed reminder' : 'Thu last call').join(', ')) + ' sent' : 'Waiting on buyer'}</span>`;
+  if (open(o)) return `<span class="next${today() > data.lateAfter ? ' warn' : ''}">${today() > data.lateAfter ? 'Late · ' : ''}${o.reminders.length ? esc(o.reminders.map(r => r.kind === 'wed' ? 'Wed late notice' : 'Thu last call').join(', ')) + ' sent' : 'Waiting on buyer'}</span>`;
   if (o.status === 'skipped' && o.skip) return `<span class="next">${esc(o.skip.reason)}</span>`;
   return `<span class="next">Closed</span>`;
 }
@@ -81,7 +81,7 @@ function board() {
   const n = k => os.filter(o => o.status === k).length;
   const approved = os.filter(o => o.status === 'approved');
   app.innerHTML = `<div class="head"><h1>${os.length ? `${approved.length} of ${os.length} stores approved, ${os.filter(open).length} waiting on buyers` : 'No stores assigned this week yet'}</h1>${weekPicker()}</div>
-   <p class="meta" style="margin-top:6px">Approvals due ${esc(data.deadline)}.${cfg.email ? '' : ' Email is off: sending records the proposal and gives you the buyer link to share.'}</p>
+   <p class="meta" style="margin-top:6px">Approvals due ${esc(data.deadline)} (Tuesday). Wednesday is late; last call ${esc(data.lastCall)}.${cfg.email ? '' : ' Email is off: sending records the proposal and gives you the buyer link to share.'}</p>
    ${os.length ? `<div class="strip" aria-hidden="true">${ORDER.map(k => n(k) ? `<i style="width:${n(k) / os.length * 100}%;background:${COLOR[k]}"></i>` : '').join('')}</div>
    <div class="legend">${ORDER.filter(n).map(k => `<span style="--c:${COLOR[k]}">${STATUS[k]} ${n(k)}</span>`).join('')}</div>
    <div class="stats"><div class="stat"><b>${money(os.reduce((a, o) => a + (o.total || 0), 0))}</b><span>on POs this week</span></div><div class="stat"><b>${money(approved.reduce((a, o) => a + (o.approval?.total ?? o.total ?? 0), 0))}</b><span>approved</span></div><div class="stat"><b>${n('assigned') + n('ready')}</b><span>not sent yet</span></div><div class="stat"><b>${os.filter(toKey).length}</b><span>to key into Cultivera</span></div></div>` : ''}
@@ -163,7 +163,7 @@ function due() {
   const list = data.orders.filter(o => open(o) || ['assigned', 'ready'].includes(o.status));
   const reps = [...new Set(list.map(o => o.rep || 'No rep'))].sort();
   app.innerHTML = `<div class="head"><h1>${list.length} VMI orders due for approval · ${money(list.reduce((a, o) => a + (o.total || 0), 0))}</h1>${weekPicker()}</div>
-   <p class="meta" style="margin-top:6px">Everyone at Sungrown sees this list. Cutoff ${esc(data.deadline)}. Non-VMI orders stay on the weekly orders-due email.</p>
+   <p class="meta" style="margin-top:6px">Everyone at Sungrown sees this list. Approvals due ${esc(data.deadline)} (Tuesday); Wednesday is late; last call ${esc(data.lastCall)}. Non-VMI orders stay on the weekly orders-due email.</p>
    ${reps.map(r => { const g = list.filter(o => (o.rep || 'No rep') === r); return `<div class="rep"><h2>${esc(r)} <span class="meta">${g.length} · ${money(g.reduce((a, o) => a + (o.total || 0), 0))}</span></h2><div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Specialist</th><th>Status</th><th>Last buyer activity</th><th class="n">PO total</th></tr></thead><tbody>${g.map(o => `<tr class="go" data-id="${o.id}"><td data-l="Store"><a href="#order/${o.id}">${esc(o.store)}</a></td><td data-l="Specialist">${esc(o.specialist?.name || '')}</td><td data-l="Status">${chip(o)}</td><td data-l="Activity" class="meta">${esc(when(o.lastBuyer)) || 'None yet'}</td><td class="n" data-l="PO total">${money(o.total)}</td></tr>`).join('')}</tbody></table></div></div>`; }).join('') || '<p class="lede">Nothing is waiting on a buyer.</p>'}`;
   bindWeek();
   app.querySelectorAll('tr.go').forEach(r => r.onclick = e => { if (!e.target.closest('a')) location.hash = '#order/' + r.dataset.id; });
@@ -173,9 +173,9 @@ function due() {
 async function reminders() {
   const p = await api('reminders', {kind: remKind, week, preview: true});
   const wed = remKind === 'wed';
-  app.innerHTML = `<div class="head"><h1>${p.count} store${p.count === 1 ? '' : 's'} get the ${wed ? 'Wednesday reminder' : 'Thursday last call'}</h1>${weekPicker()}</div>
-   <p class="meta" style="margin-top:6px">Send at 8:30 AM PT. Approved, skipped, cancelled and not-yet-sent stores are left out, and no store gets the same reminder twice. Each buyer gets a fresh private link.</p>
-   <div class="bar"><div class="seg"><button data-k="wed" class="${wed ? 'on' : ''}">Wednesday reminder</button><button data-k="thu" class="${wed ? '' : 'on'}">Thursday last call</button></div></div>
+  app.innerHTML = `<div class="head"><h1>${p.count} store${p.count === 1 ? '' : 's'} get the ${wed ? 'Wednesday late notice' : 'Thursday last call'}</h1>${weekPicker()}</div>
+   <p class="meta" style="margin-top:6px">Send at 8:30 AM PT. ${wed ? 'Wednesday tells buyers their order is late (due Tuesday).' : 'Thursday is last call: changes close at 2:00 PM PT.'} Approved, skipped, cancelled and not-yet-sent stores are left out, and no store gets the same reminder twice. Each buyer gets a fresh private link.</p>
+   <div class="bar"><div class="seg"><button data-k="wed" class="${wed ? 'on' : ''}">Wednesday late notice</button><button data-k="thu" class="${wed ? '' : 'on'}">Thursday last call</button></div></div>
    <div class="cols" style="margin-top:6px"><div>${p.count ? `<div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Buyer</th><th>Status</th><th class="n">PO total</th></tr></thead><tbody>${p.stores.map(s => `<tr><td data-l="Store">${esc(s.store)}</td><td data-l="Buyer" class="meta">${esc(s.buyers.join(', ') || 'No email')}</td><td data-l="Status">${chip(s)}</td><td class="n" data-l="PO total">${money(s.total)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="lede">Nobody needs this reminder right now.</p>'}</div>
    <div><div class="mail"><div class="mh"><span>Subject</span><div><b>${esc(p.sample.subject)}</b></div></div><div class="mb" style="white-space:pre-line">${esc(p.sample.text)}</div></div>
     <div class="actions"><button class="btn pri" id="rs" ${p.count ? '' : 'disabled'}>Send ${p.count} now</button></div>${p.email ? '' : '<p class="meta">Email is off: this records the reminders and refreshes links, but sends nothing.</p>'}</div></div>`;
