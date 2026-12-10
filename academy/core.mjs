@@ -2,7 +2,7 @@
 // Sign-in is the shared staff session from the returns workspace (cookie sg_staff).
 // Lesson content, quizzes and answer keys are NOT in this repository: leadership uploads
 // them into the private D1 store, and they are only served to signed-in staff.
-import {staffSession,staffMap,rolesOf} from '../returns/core.mjs';
+import {staffSession,staffDirectory,rolesOf} from '../returns/core.mjs';
 
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store','referrer-policy':'no-referrer','x-content-type-options':'nosniff','x-robots-tag':'noindex, nofollow'}});
 function fail(message,status=400){throw Object.assign(new Error(message),{status});}
@@ -23,8 +23,8 @@ const isLead=s=>rolesOf(s).includes('lead');
 const content=async(env,key)=>{const r=await q(env,'SELECT data FROM academy_content WHERE key=?',key).first();return r?JSON.parse(r.data):null;};
 const progressOf=async(env,mail)=>{const {results}=await q(env,'SELECT item,data,updated FROM academy_progress WHERE email=?',mail).all();return Object.fromEntries(results.map(r=>[r.item,{...JSON.parse(r.data),updated:r.updated}]));};
 async function saveProgress(env,mail,item,change){const r=await q(env,'SELECT data FROM academy_progress WHERE email=? AND item=?',mail,item).first();const data={...(r?JSON.parse(r.data):{}),...change};await q(env,'INSERT INTO academy_progress(email,item,data,updated) VALUES(?,?,?,?) ON CONFLICT(email,item) DO UPDATE SET data=excluded.data,updated=excluded.updated',mail,item,JSON.stringify(data),now()).run();return data;}
-const people=env=>Object.entries(staffMap(env)).map(([email,m])=>({email,name:m.name||email,roles:rolesOf(m)}));
-const learners=env=>people(env).filter(p=>p.roles.includes('rep'));
+const people=async env=>Object.entries(await staffDirectory(env)).map(([email,m])=>({email,name:m.name||email,roles:rolesOf(m)}));
+const learners=async env=>(await people(env)).filter(p=>p.roles.includes('rep'));
 
 function publicMeta(meta,s){if(!meta)return null;const {facts,...rest}=meta;return isManager(s)?meta:rest;}
 
@@ -86,14 +86,14 @@ export async function handle(req,env){
   if(path==='team'&&req.method==='GET'){
    if(!isManager(s))fail('Manager access required.',403);
    const list=[];
-   for(const p of learners(env))list.push({...p,progress:await progressOf(env,p.email)});
+   for(const p of await learners(env))list.push({...p,progress:await progressOf(env,p.email)});
    return json({team:list});
   }
 
   m=path.match(/^team\/([^/]+)$/);
   if(m&&req.method==='GET'){
    if(!isManager(s))fail('Manager access required.',403);
-   const mail=decodeURIComponent(m[1]).toLowerCase(),p=people(env).find(x=>x.email===mail);if(!p)fail('Not on the staff list.',404);
+   const mail=decodeURIComponent(m[1]).toLowerCase(),p=(await people(env)).find(x=>x.email===mail);if(!p)fail('Not on the staff list.',404);
    return json({person:p,progress:await progressOf(env,mail)});
   }
 
@@ -101,7 +101,7 @@ export async function handle(req,env){
   if(m&&req.method==='POST'){
    if(!isManager(s))fail('Manager access required.',403);
    const mail=decodeURIComponent(m[1]).toLowerCase(),item=m[2];
-   if(!people(env).some(x=>x.email===mail))fail('Not on the staff list.',404);
+   if(!(await people(env)).some(x=>x.email===mail))fail('Not on the staff list.',404);
    if(mail===s.email&&!isLead(s))fail('Ask another manager to review your own work.',403);
    const b=await body(),status=clean(b.status,20);
    if(![...LESSON_REVIEW,...READINESS].includes(status))fail('Choose a decision.');

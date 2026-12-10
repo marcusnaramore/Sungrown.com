@@ -2,7 +2,7 @@
 // Staff side (/vmi/team/) uses the shared staff sign-in from the returns workspace (cookie sg_staff).
 // Buyer side (/vmi/order/#<link>) uses a private per-order link; only its hash is stored.
 // This repository is public: store names, buyer emails, POs and prices live only in D1.
-import {staffSession, staffMap, rolesOf} from '../returns/core.mjs';
+import {staffSession, staffDirectory, rolesOf} from '../returns/core.mjs';
 import {parsePO, splitProduct, matchRecommendation} from './po.mjs';
 import {sendMail, emailEnabled, addresses} from './mail.mjs';
 
@@ -18,7 +18,10 @@ const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).joi
 const sha = async s => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))));
 const linkToken = () => hex(crypto.getRandomValues(new Uint8Array(24)));
 const money = n => '$' + Number(n || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
-const STAFF_ROLES = ['vmi', 'rep', 'manager', 'lead', 'owner', 'finance'];
+// Everyone signed in can see VMI orders and comment. Building, sending and reminders need a working VMI role;
+// Fulfillment can also mark approved orders as keyed into Cultivera.
+export const WORK_ROLES = ['vmi', 'rep', 'manager', 'lead'];
+export const KEY_ROLES = [...WORK_ROLES, 'fulfillment'];
 const OPEN = ['sent', 'viewed'];
 const LINK_DAYS = 21;
 
@@ -129,7 +132,7 @@ function buyerView(o, evs) {
 async function demoSeed(env, me) {
   const week = weekOf();
   const {results} = await q(env, 'SELECT id FROM vmi_orders WHERE week=?', week).all(); if (results.length) return;
-  const people = Object.entries(staffMap(env)); const spec = people.find(([, m]) => rolesOf(m).includes('vmi')) || [me.email, me];
+  const people = Object.entries(await staffDirectory(env)); const spec = people.find(([, m]) => rolesOf(m).includes('vmi')) || [me.email, me];
   const stores = [['Evergreen Leaf - Fictional', 'sent'], ['Harbor Buds - Fictional', 'viewed'], ['Cascade Dispensary - Fictional', 'approved'], ['Ridge Cannabis - Fictional', 'assigned'], ['North Fork Greens - Fictional', 'sent'], ['Valley Craft - Fictional', 'skipped']];
   const lines = [['Full Spec - Cadet - Cartridge - 1g - (H) Emergen C', 20, 7.5, 1.3, 1], ['Full Spec - Cadet - Cartridge - 1g - (S) Lemon Tree Midnight', 20, 7.5, 1.1, 1], ['Full Spec - Elite - Cartridge - 1g - (I) Perfect Punch', 10, 11.5, .4, 1], ['Drops - Rosin Gummies - 20 Pack - Edible - 100mg - (Balanced) Lime/Dosi Punch (DOH)', 5, 6.65, .1, 1], ['Drops - CBD Rosin Gummies - 20 Pack - Edible - 100mg - (Daydreamy) Cranberry / Mac #4 (DOH)', 10, 6.65, .6, 0], ['Full Spec - Elite Duality - All-In-One - 1g - (H) Pink Love Potion', 10, 11, 1.5, 2]];
   for (const [n, [store, status]] of stores.entries()) {
@@ -200,14 +203,20 @@ export async function handle(req, env) {
 
     /* ----- staff side ----- */
     const s = await staffSession(req, env);
-    if (!rolesOf(s).some(r => STAFF_ROLES.includes(r))) fail('Your role does not include VMI.', 403);
-    const me = {email: s.email, name: s.name || s.email, roles: rolesOf(s), csrf: s.csrf};
+    const roles = rolesOf(s);
+    const can = {work: roles.some(r => WORK_ROLES.includes(r)), key: roles.some(r => KEY_ROLES.includes(r)), comment: true};
+    const me = {email: s.email, name: s.name || s.email, roles, csrf: s.csrf, can};
+    if (!['GET', 'HEAD'].includes(req.method) && path !== 'demo-seed') {
+      const act = (path.match(/^order\/[0-9a-f-]{36}\/([a-z-]+)$/) || [])[1];
+      const need = act === 'comment' ? null : act === 'keyed' ? 'key' : 'work';
+      if (need && !can[need]) fail(need === 'key' ? 'Your team cannot mark orders as keyed in.' : 'View only: you can see orders and comment. An Admin can add you to the VMI Specialist team on the Users page.', 403);
+    }
     if (path === 'me') return json({staff: me, email: emailEnabled(env), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live'});
     if (path === 'reminders' && req.method === 'POST') return json(await reminders(env, url, s, await body()));
     if (path === 'demo-seed' && req.method === 'POST') { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
 
     if (path === 'people' && req.method === 'GET') {
-      const people = Object.entries(staffMap(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
+      const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
       let stores = [];
       try { stores = (await q(env, 'SELECT name,rep,route FROM stores ORDER BY name').all()).results; } catch {}
       const accts = (await q(env, 'SELECT store,data FROM vmi_accounts').all()).results.map(r => ({store: r.store, ...JSON.parse(r.data)}));
