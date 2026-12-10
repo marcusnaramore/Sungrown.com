@@ -11,3 +11,4 @@ button.link{background:none;border:0;color:inherit;text-decoration:underline;pad
 @media(max-width:560px){.line-facts{grid-template-columns:1fr}}
 
 .line-reason{display:flex;gap:16px;align-items:end;flex-wrap:wrap;margin-top:10px}.line-reason>div{flex:1 1 240px}.line-reason label,.line-note-wrap label{margin-top:0}.line-reason .add-note{padding:0 0 12px}.line-note-wrap{margin-top:8px}.line-note-wrap textarea{width:100%}
+.pick-hint{margin:4px 0 8px}.pick-list{display:flex;flex-direction:column;gap:8px}.pick{display:flex;flex-direction:column;gap:2px;text-align:left;padding:10px 12px;border:1px solid #c9cfcb;border-radius:8px;background:#fff;color:inherit;font-weight:400;cursor:pointer}.pick:hover,.pick:focus-visible{border-color:#2b3438}.pick span{font-size:.9em;color:#4a554e}.pick .pick-tsid{font-variant-numeric:tabular-nums}
