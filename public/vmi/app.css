@@ -142,3 +142,15 @@ tr.go{cursor:pointer}tr.go:hover td{background:var(--hi)}
 .cmtform{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:10px}
 .foot{color:var(--meta);font-size:13px;padding:30px 0 50px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Users page (/admin/users/) and header links */
+.who a{color:#D6DCDE}
+.users td{vertical-align:top}
+.users .off td{opacity:.55}
+.tag{display:inline-block;font-size:12px;border:1px solid var(--line);border-radius:20px;padding:1px 8px;margin:0 4px 4px 0;background:#fff}
+.tag.lv{background:var(--band)}
+.tag.admin{background:var(--char);color:var(--paper);border-color:var(--char)}
+.checks{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 10px}
+.checks label{display:flex;gap:6px;align-items:center;font-size:14px}
+.edit{background:var(--hi);border-radius:10px;padding:14px;margin-top:8px}
+.edit input[type=text],.edit input[type=email],.edit select{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff;width:100%;max-width:340px}
+.perm td,.perm th{font-size:14px;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}

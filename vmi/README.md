@@ -77,3 +77,14 @@ weekly orders-due email only needs to cover non-VMI orders.
   To key in list.
 - "Use my adjustments for future proposals" is recorded on the approval, but
   shelf plans live in the dashboard, so updating them stays a manual step.
+
+## Who can use it (Users page)
+
+Access is managed at **/admin/users/** by Admins (see `staff/directory.mjs`).
+
+- Any verified Google account on `STAFF_DOMAIN` (default `sungrown.com`) can sign in as **View only**: sees VMI orders and can comment. It then appears on the Users page.
+- Admins give people **teams** (Sales, Marketing, Fulfillment, Returns, VMI Specialist, Finance) and a **level** (View only, Member, Manager / Director, Admin).
+- VMI work (assign, build, send, remind) needs VMI Specialist, Sales, Manager / Director or Admin. Fulfillment can also mark orders keyed in.
+- Returns is closed to Marketing, VMI Specialist and View only.
+- `RETURNS_STAFF` still works as the starting and emergency list. Anyone there with `lead` always stays Admin.
+- Turning someone off signs them out everywhere. Every change is logged on the page.

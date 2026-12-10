@@ -25,11 +25,25 @@ async function api(path, body) {
 function flash(msg, err = false) { notice.textContent = msg; notice.classList.toggle('err', err); notice.classList.remove('hidden'); clearTimeout(flash.t); flash.t = setTimeout(() => notice.classList.add('hidden'), err ? 7000 : 3500); }
 const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { flash(e.message, true); if (e.status === 401) start(); } };
 
+/* ---------- view-only people (Marketing, Finance, new Sungrown sign-ins) ----------
+   They see everything and can comment. The server enforces this too; here we just grey out what they can't use. */
+const ALWAYS = '[data-wk],[data-spec],[data-stat],#cm,#cm *,#out';
+function lock() {
+  if (!me || !me.can || me.can.work) return;
+  const keyOk = me.can.key;
+  app.querySelectorAll('#add').forEach(f => f.remove());
+  app.querySelectorAll('button,input,select,textarea').forEach(el => {
+    if (el.matches(ALWAYS) || (keyOk && el.matches('#keyed,[data-keyed]'))) return;
+    el.disabled = true; el.title = 'View only';
+  });
+}
+new MutationObserver(lock).observe(app, {childList: true, subtree: false});
+
 /* ---------- sign-in ---------- */
 async function start() {
   try { cfg = await api('config'); } catch { cfg = {}; }
   try { const r = await api('me'); me = r.staff; cfg.email = r.email; } catch (e) { me = null; return signin(e.status === 403 ? e.message : ''); }
-  who.innerHTML = `<span>${esc(me.name)}</span><button id="out">Sign out</button>`;
+  who.innerHTML = `<span>${esc(me.name)}${me.can && !me.can.work ? ' · view only' : ''}</span>${(me.roles || []).includes('lead') ? '<a href="/admin/users/">Users</a>' : ''}<button id="out">Sign out</button>`;
   $('#out').onclick = guard(async () => { await fetch('/api/returns/logout', {method: 'POST', headers: {'x-csrf-token': me.csrf}, credentials: 'same-origin'}); me = null; start(); });
   people = await api('people');
   route();
@@ -40,7 +54,7 @@ function signin(msg) {
    <p class="lede">Assignments, proposals, reminders and approvals for Sungrown VMI stores. Use your Sungrown Google account, or the personal Google account you were invited with.</p>
    ${msg ? `<p class="warnbox">${esc(msg)}</p>` : ''}
    ${cfg.google ? `<p style="margin-top:22px"><a class="btn pri" href="/api/returns/auth/google?next=%2Fvmi%2Fteam%2F">Sign in with Google</a></p>` : ''}
-   ${cfg.mode === 'preview' ? `<p class="meta" style="margin-top:26px">Preview: fictional data only. Sign in as</p><div class="actions">${[['vmi', 'VMI specialist'], ['lead', 'Leadership'], ['rep', 'Sales rep']].map(([r, l]) => `<button class="btn" data-demo="${r}@demo.example">${l}</button>`).join('')}</div>` : ''}</div>`;
+   ${cfg.mode === 'preview' ? `<p class="meta" style="margin-top:26px">Preview: fictional data only. Sign in as</p><div class="actions">${[['vmi', 'VMI specialist'], ['lead', 'Leadership'], ['rep', 'Sales rep'], ['marketing', 'Marketing (view only)'], ['fulfillment', 'Fulfillment']].map(([r, l]) => `<button class="btn" data-demo="${r}@demo.example">${l}</button>`).join('')}</div>` : ''}</div>`;
   app.querySelectorAll('[data-demo]').forEach(b => b.onclick = guard(async () => {
     const r = await fetch('/api/returns/demo-login', {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({email: b.dataset.demo})});
     const d = await r.json(); if (!r.ok) throw Error(d.error || 'Sign-in failed.'); me = d.staff; await api('demo-seed', {}); start();
