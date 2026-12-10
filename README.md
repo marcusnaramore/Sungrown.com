@@ -97,3 +97,12 @@ Setup (Cloudflare Pages → Settings):
 3. Secrets: `ASSETS_PASSWORD` (partners), `ASSETS_ADMIN_PASSWORD` (sync), `ASSETS_SESSION_KEY` (any long random string).
 4. Variables: `ASSETS_DRIVE_FOLDER_ID=1VDVmpGo5jw4szdIsGpSyJAtaBKCcExVB`, `ASSETS_SHEET_ID=1nTRa2n9uR7Nhq3I-McACmvz9FdBr1tK_kNG3myjnPg0`.
 5. Redeploy, sign in at `/brand-assets/login/` with the admin password and run Sync.
+
+## VMI workflow (/vmi/team/, /vmi/order/)
+
+The weekly VMI cycle: assignments, Cultivera PO upload (read automatically), proposal email with a
+private buyer link, Wednesday/Thursday reminders, buyer Approve all or per-line Approve/Adjust/Remove,
+comments, and a "To key in" list for Cultivera. Staff sign in with the shared staff session (role `vmi`
+for specialists). Email stays off until `VMI_EMAIL_ENABLED=true`. See `vmi/README.md`.
+Local preview: `node returns/dev.mjs`, then http://localhost:4174/vmi/team/ (fictional data).
+

@@ -1,0 +1,122 @@
+import {test} from 'node:test'; import assert from 'node:assert/strict'; import {DatabaseSync} from 'node:sqlite'; import {readFile} from 'node:fs/promises'; import {deflateSync} from 'node:zlib';
+import {handle as returns} from '../returns/core.mjs'; import {handle as vmi, weekOf, proposalEmail} from '../vmi/core.mjs'; import {adapter} from '../returns/dev.mjs';
+import {parsePO, parsePOStrings, splitProduct, matchRecommendation} from '../vmi/po.mjs'; import {buildMessage} from '../vmi/mail.mjs';
+// Fictional stores, buyers and POs only. Real VMI data lives in the private database.
+
+const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql'];
+const migrations = await Promise.all(migrationNames.map(n => readFile(new URL('../migrations/' + n, import.meta.url), 'utf8')));
+function setup(extra = {}) {
+  const db = new DatabaseSync(':memory:'); for (const m of migrations) db.exec(m);
+  const env = {RETURNS_MODE: 'preview', RETURNS_DB: adapter(db), ...extra};
+  const call = (fn, base) => async (path, body, auth, headers = {}) => { const r = await fn(new Request(`https://preview.example/api/${base}/` + path, {method: body === undefined ? 'GET' : 'POST', headers: {origin: 'https://preview.example', ...(body !== undefined ? {'content-type': 'application/json'} : {}), ...(auth ? {cookie: auth.cookie, 'x-csrf-token': auth.csrf} : {}), ...headers}, body: body === undefined ? undefined : JSON.stringify(body)}), env); const ct = r.headers.get('content-type') || ''; return {status: r.status, body: ct.includes('json') ? await r.json() : await r.arrayBuffer(), headers: r.headers}; };
+  const t = {db, env, returns: call(returns, 'returns'), vmi: call(vmi, 'vmi')};
+  t.login = async role => { const r = await t.returns('demo-login', {email: role + '@demo.example'}); assert.equal(r.status, 200); return {cookie: r.headers.get('set-cookie').split(';')[0], csrf: r.body.staff.csrf}; };
+  return t;
+}
+
+// A fictional Cultivera-style PO, written the way Cultivera writes it: Tj strings in a Flate stream.
+function fakePO(lines, {orderNo = '90001', store = 'Fictional Store - North', discount = 0} = {}) {
+  const tokens = ['PURCHASE ORDER', 'Created By:', 'December 07, 2026', ' ' + orderNo, 'Order #:', 'Order Date:', 'Fictional Specialist', 'Edgemont Group, dba Sungrown', 'License: 000000', store, 'License #:', '000001', 'Est. Delivery Date :', 'Wednesday, December 16,', '2026', 'Product', 'Line Total', 'Unit Price', 'Units'];
+  let sub = 0;
+  lines.forEach(([name, units, unit, list], i) => { const total = units * unit; sub += units * (list || unit); tokens.push(String(i + 1), ...name.split('|'), ...(list ? [`$${(units * list).toFixed(2)}`, `$${total.toFixed(2)}`, `$${unit.toFixed(2)}`, `$${list.toFixed(2)}`] : [`$${total.toFixed(2)}`, `$${unit.toFixed(2)}`]), ` ${units.toFixed(2)}`); });
+  const total = lines.reduce((a, [, u, p]) => a + u * p, 0);
+  tokens.push(`$${sub.toLocaleString('en-US', {minimumFractionDigits: 2})}`, 'Sub Total:', 'Total Discount:', `($${(sub - total).toFixed(2)})`, 'Order Total:', `$${total.toLocaleString('en-US', {minimumFractionDigits: 2})}`, 'Page 1 of 1');
+  const content = 'BT\n' + tokens.map(s => '(' + s.replace(/([()\\])/g, '\\$1') + ') Tj').join('\n') + '\nET';
+  const z = deflateSync(Buffer.from(content, 'latin1'));
+  return Buffer.concat([Buffer.from(`%PDF-1.7\n1 0 obj\n<</Length ${z.length}/Filter/FlateDecode>>\nstream\n`, 'latin1'), z, Buffer.from('\nendstream\nendobj\n%%EOF\n', 'latin1')]);
+}
+const LINES = [['Full Spec - Cadet - Cartridge - 1g - (H) Fictional|Kush', 20, 7.5], ['Full Spec - Elite - Cartridge - 1g - (I) Pretend|Punch', 10, 11, 12], ['Drops - Rosin Gummies - 20 Pack - Edible - 100mg - (Chill) Make Believe (DOH)', 5, 7]];
+
+test('reads a Cultivera-style PO PDF: lines, discounts and totals', async () => {
+  const po = await parsePO(new Uint8Array(fakePO(LINES)));
+  assert.equal(po.orderNo, '90001'); assert.equal(po.store, 'Fictional Store - North'); assert.equal(po.lines.length, 3);
+  assert.deepEqual(po.lines.map(l => [l.units, l.unit, l.total]), [[20, 7.5, 150], [10, 11, 110], [5, 7, 35]]);
+  assert.equal(po.lines[1].listUnit, 12); assert.equal(po.lines[0].product, 'Full Spec - Cadet - Cartridge - 1g - (H) Fictional Kush');
+  assert.equal(po.total, 295); assert.equal(po.discount, 10); assert.equal(po.units, 35);
+  assert.equal(splitProduct(po.lines[0].product).strain, 'Fictional Kush');
+  await assert.rejects(parsePO(new TextEncoder().encode('not a pdf')), /not a PDF/);
+  assert.throws(() => parsePOStrings(['Hello']), /not a Cultivera purchase order/);
+});
+
+test('matches recommendation lines to PO lines by product words', () => {
+  const rec = [{product: 'Full Spec - Cadet Cart - Fictional Kush 1g', rec: 20}, {product: 'Full Spec - Elite Cart - Pretend Punch 1g', rec: 5}];
+  assert.equal(matchRecommendation('Full Spec - Cadet - Cartridge - 1g - (H) Fictional Kush', rec).rec, 20);
+  assert.equal(matchRecommendation('Drops - Rosin Gummies - Cherry', rec), null);
+});
+
+test('proposal email states the deadline, link and summary; MIME carries Cc, Reply-To and the PO', () => {
+  const o = {store: 'Fictional Store', week: '2026-12-14', buyerName: 'Pat Buyer', po: {orderNo: '90001', lines: [], units: 35, total: 295, discount: 10}};
+  const m = proposalEmail(o, 'https://www.sungrown.com/vmi/order/#abc', 'Jordan');
+  assert.match(m.subject, /Fictional Store · #90001 · Week of Dec 14/); assert.match(m.text, /Thursday, December 17 at 2:00 PM PT/); assert.match(m.html, /vmi\/order\/#abc/); assert.match(m.text, /35 units/);
+  const raw = buildMessage({}, {to: ['pat@demo.example'], cc: 'rep@demo.example', subject: m.subject, text: m.text, html: m.html, attachments: [{name: 'po.pdf', base64: 'JVBERg=='}], messageId: 'x'.repeat(32)});
+  assert.match(raw, /^Cc: rep@demo\.example$/m); assert.match(raw, /^Reply-To: vmi@sungrown\.com$/m); assert.match(raw, /filename="po\.pdf"/);
+});
+
+test('week starts Monday (Pacific)', () => { assert.equal(weekOf('2026-12-17'), '2026-12-14'); assert.equal(weekOf('2026-12-14'), '2026-12-14'); assert.equal(weekOf('2026-12-20'), '2026-12-14'); });
+
+test('full cycle: assign, account, recommendation, PO, send, buyer adjusts and approves, keyed', async () => {
+  const t = setup(); const staff = await t.login('vmi'); const week = '2026-12-14';
+  assert.equal((await t.vmi('week?w=' + week)).status, 401);
+  assert.equal((await t.vmi('account', {store: 'Fictional Store - North', buyerName: 'Pat Buyer', buyers: 'pat@demo.example', cc: 'rep@demo.example', rules: 'Deliveries Mon–Thu'}, staff)).status, 200);
+  const add = await t.vmi('assign', {week, rows: [{store: 'Fictional Store - North', specialist: 'vmi@demo.example', specialistName: 'Jordan'}, {store: 'Fictional Store - North'}]}, staff);
+  assert.equal(add.body.added, 1);
+  let wk = await t.vmi('week?w=' + week, undefined, staff); const id = wk.body.orders[0].id; let upd = wk.body.orders[0].updated;
+  assert.deepEqual(wk.body.orders[0].buyers, ['pat@demo.example']);
+  assert.equal((await t.vmi(`order/${id}/send`, {}, staff)).status, 400); // no PO yet
+  let r = await t.vmi(`order/${id}/recommendation`, {updated: upd, lines: [{product: 'Full Spec - Cadet Cart - Fictional Kush 1g', rec: 20, upd: 1.3, oh: 1}, {product: 'Full Spec - Elite Cart - Pretend Punch 1g', rec: 5, upd: 0.3, oh: 4}, {product: 'Candy Apple', rec: 0, status: 'Fully Stocked'}], asOf: 'Dec 5'}, staff);
+  assert.equal(r.status, 200, JSON.stringify(r.body)); upd = r.body.order.updated;
+  assert.equal((await t.vmi(`order/${id}/po`, {updated: 'stale', pdf: fakePO(LINES).toString('base64')}, staff)).status, 409);
+  r = await t.vmi(`order/${id}/po`, {updated: upd, fileName: 'po.pdf', pdf: fakePO(LINES).toString('base64')}, staff);
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.order.status, 'ready'); assert.equal(r.body.order.total, 295); assert.equal(r.body.warning, '');
+  assert.equal(r.body.detail.rows[1].rec, 5); assert.equal(r.body.detail.rows[1].units, 10);
+  const compose = await t.vmi(`order/${id}/compose`, {}, staff); assert.equal(compose.status, 200); assert.match(compose.body.subject, /Fictional Store - North/); assert.deepEqual(compose.body.cc, ['rep@demo.example']);
+  r = await t.vmi(`order/${id}/send`, {}, staff); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.emailed, false);
+  const link = r.body.link.split('#')[1]; assert.match(link, /^[a-f0-9]{48}$/);
+  assert.equal((await t.vmi(`order/${id}/send`, {}, staff)).status, 409);
+  const B = (p, b) => t.vmi(p, b, null, {'x-vmi-link': link});
+  assert.equal((await t.vmi('buyer', undefined, null, {'x-vmi-link': 'f'.repeat(48)})).status, 404);
+  let bo = await B('buyer'); assert.equal(bo.status, 200); assert.equal(bo.body.order.rows.length, 3); assert.equal(bo.body.order.rows[0].rec, 20); assert.match(bo.body.order.deadline, /Thursday, December 17/);
+  assert.equal((await t.vmi('week?w=' + week, undefined, staff)).body.orders[0].status, 'viewed');
+  const pdf = await B('buyer/po'); assert.equal(pdf.status, 200); assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+  bo = await B('buyer/decide', {decisions: {0: {dec: 'ok'}, 1: {dec: 'adj', adj: 5, note: 'Plan is 5'}, 2: {dec: 'rm', note: 'Overstocked'}}});
+  assert.equal(bo.status, 200); assert.equal(bo.body.order.rows[1].adj, 5);
+  bo = await B('buyer/comment', {text: 'Thanks!', name: 'Pat'}); assert.equal(bo.body.order.comments.at(-1).text, 'Thanks!');
+  bo = await B('buyer/approve', {future: true}); assert.equal(bo.status, 200); assert.equal(bo.body.order.approval.as, 'With edits');
+  assert.equal((await B('buyer/approve', {})).status, 409);
+  wk = await t.vmi('week?w=' + week, undefined, staff); const o = wk.body.orders[0];
+  assert.equal(o.status, 'approved'); assert.equal(o.changes, 2); assert.equal(o.keyed, null); assert.equal(o.approval.total, 150 + 55);
+  r = await t.vmi(`order/${id}/keyed`, {updated: o.updated}, staff); assert.equal(r.status, 200); assert.ok(r.body.order.keyed);
+});
+
+test('approve all closes automatically; reminders reach only open orders; skip needs a reason', async () => {
+  const t = setup(); const staff = await t.login('vmi'); const week = '2026-12-14';
+  for (const s of ['Alpha Fictional', 'Beta Fictional', 'Gamma Fictional']) await t.vmi('account', {store: s, buyers: s.split(' ')[0].toLowerCase() + '@demo.example'}, staff);
+  await t.vmi('assign', {week, rows: ['Alpha Fictional', 'Beta Fictional', 'Gamma Fictional'].map(store => ({store}))}, staff);
+  const links = {};
+  for (const o of (await t.vmi('week?w=' + week, undefined, staff)).body.orders) {
+    let r = await t.vmi(`order/${o.id}/po`, {updated: o.updated, pdf: fakePO(LINES, {store: o.store}).toString('base64')}, staff); assert.equal(r.status, 200, JSON.stringify(r.body));
+    r = await t.vmi(`order/${o.id}/send`, {}, staff); links[o.store] = r.body.link.split('#')[1];
+  }
+  const A = (s, p, b) => t.vmi(p, b, null, {'x-vmi-link': links[s]});
+  let r = await A('Alpha Fictional', 'buyer/approve', {}); assert.equal(r.body.order.approval.as, 'As-is');
+  assert.equal((await A('Beta Fictional', 'buyer/skip', {reason: ''})).status, 400);
+  r = await A('Beta Fictional', 'buyer/skip', {reason: 'Holiday week'}); assert.equal(r.body.order.skip.reason, 'Holiday week');
+  const wk = (await t.vmi('week?w=' + week, undefined, staff)).body.orders;
+  assert.ok(wk.find(o => o.store === 'Alpha Fictional').keyed, 'as-is approval needs no keying');
+  const pre = await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff);
+  assert.equal(pre.status, 200); assert.deepEqual(pre.body.stores.map(s => s.store), ['Gamma Fictional']); assert.match(pre.body.sample.subject, /Reminder/);
+  r = await t.vmi('reminders', {kind: 'wed', week}, staff); assert.deepEqual(r.body.sent, ['Gamma Fictional']);
+  assert.equal((await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff)).body.count, 0, 'no double Wednesday reminder');
+  assert.equal((await A('Gamma Fictional', 'buyer', undefined)).status, 404, 'old link replaced by the reminder link');
+  assert.equal((await t.vmi('reminders', {kind: 'thu', week, preview: true}, staff)).body.count, 1);
+});
+
+test('auto-approve accounts close on send; paused accounts are not assigned', async () => {
+  const t = setup(); const staff = await t.login('vmi'); const week = '2026-12-14';
+  await t.vmi('account', {store: 'Auto Fictional', buyers: 'auto@demo.example', auto: true}, staff);
+  await t.vmi('account', {store: 'Paused Fictional', buyers: 'p@demo.example', pauseUntil: '2027-01-05'}, staff);
+  const add = await t.vmi('assign', {week, rows: [{store: 'Auto Fictional'}, {store: 'Paused Fictional'}]}, staff); assert.equal(add.body.added, 1);
+  const o = (await t.vmi('week?w=' + week, undefined, staff)).body.orders[0];
+  await t.vmi(`order/${o.id}/po`, {updated: o.updated, pdf: fakePO(LINES, {store: 'Auto Fictional'}).toString('base64')}, staff);
+  const r = await t.vmi(`order/${o.id}/send`, {}, staff); assert.equal(r.body.order.status, 'approved'); assert.ok(r.body.order.keyed);
+});

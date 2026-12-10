@@ -1,0 +1,76 @@
+# VMI workflow (`/vmi/team/` and `/vmi/order/`)
+
+The weekly VMI cycle on sungrown.com: assign stores, attach the Order Assistant
+recommendation and the Cultivera PO, send the proposal, remind buyers, collect
+approvals, and key the buyer's changes into Cultivera.
+
+`/vmi/` stays the public "How Sungrown VMI works" page.
+
+## What lives where
+
+| Piece | Location |
+| --- | --- |
+| Staff board | `public/vmi/team/` (Board, Due for approval, Reminders, To key in, Accounts) |
+| Buyer order page | `public/vmi/order/` (opened from the private link in the email) |
+| Shared styles | `public/vmi/app.css` (follows `STYLE.md`) |
+| API | `vmi/core.mjs`, routed by `functions/api/vmi/[[path]].js` |
+| Cultivera PO reader | `vmi/po.mjs` (reads the PO PDF's text; no PDF library) |
+| Gmail sending | `vmi/mail.mjs` (same authorized sender as returns) |
+| Tables | `vmi_orders`, `vmi_events`, `vmi_accounts`, `vmi_files` in `RETURNS_DB` (`migrations/0008_vmi.sql`; also created on first request) |
+| Tests | `tests/vmi.test.mjs` (fictional data only) |
+
+This repository is public. Store names, buyer emails, POs, prices and
+recommendations are entered in the app and stored only in D1. Never commit them.
+
+## The weekly cycle
+
+1. **Board → Add a store** (or **Copy from 2 weeks ago** for biweekly stores).
+   Stores paused under Accounts are skipped.
+2. **Order page → step 1:** upload the Order Assistant CSV (dashboard → VMI →
+   Order Assistant → pick the store → Download CSV). Optional, but it gives the
+   buyer the "why these quantities" summary and the Recommended column.
+3. **Step 2:** build the order in Cultivera, download the purchase order PDF,
+   upload it. The app reads every line (product, units, price, discounts,
+   order total). The buyer sees the PO, not the recommendation.
+4. **Step 3–4:** check buyer emails and Cc, add an optional note, **Preview email**,
+   **Send proposal**. The email carries the summary, the Thursday 2 PM PT
+   deadline, the PO PDF and a private link.
+5. **Buyer** opens the link: **Approve all** in one click, or Approve / Adjust /
+   Remove single lines (the original PO units are kept), add notes and comments,
+   or skip the cycle with a reason.
+6. **Reminders** tab, Wednesday and Thursday at 8:30 AM PT: **Send now** reaches
+   only stores still open; nobody gets the same reminder twice.
+7. **To key in:** orders the buyer changed show the exact change list. Key it
+   into Cultivera and click **Keyed into Cultivera**. Orders approved as proposed,
+   and auto-approve stores, close on their own.
+
+**Due for approval** is open to every signed-in Sungrown staff member, so the
+weekly orders-due email only needs to cover non-VMI orders.
+
+## Setup (Cloudflare Pages → Settings)
+
+1. **Database:** `npx wrangler d1 migrations apply sungrown-returns-production --env production --remote`
+   (optional; tables create themselves on first request).
+2. **People:** add each VMI specialist to the `RETURNS_STAFF` secret with role
+   `vmi`, using the Google account they sign in with (personal Gmail works):
+   `"name@gmail.com": {"name": "Carlos", "role": "vmi"}`. Reps, managers and
+   leadership already have access.
+3. **Email (off until you turn it on):** set `VMI_EMAIL_ENABLED=true`.
+   Optional: `VMI_FROM` (default `Sungrown VMI Team <vmi@sungrown.com>`),
+   `VMI_REPLY_TO` (default `vmi@sungrown.com`), `VMI_PUBLIC_ORIGIN`
+   (default: the site's own address). Mail goes through the sender mailbox
+   authorized in the returns workspace. Gmail only sends "From" an address that
+   mailbox may send as, so either add vmi@sungrown.com as a "Send mail as"
+   alias on that mailbox, or leave `VMI_FROM` unset and rely on Reply-To.
+   With email off, Send and Reminders still record everything and give you the
+   buyer link to share.
+4. **Accounts tab:** enter each store's buyer emails, Cc list, rep,
+   auto-approve, pause dates and store rules once. New proposals use them.
+
+## Not in this version
+
+- No scheduled sending: reminders go out with the Send now button.
+- No write-back to Cultivera (it has no API): changes are keyed by hand from the
+  To key in list.
+- "Use my adjustments for future proposals" is recorded on the approval, but
+  shelf plans live in the dashboard, so updating them stays a manual step.

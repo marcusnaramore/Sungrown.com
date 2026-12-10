@@ -1,0 +1,85 @@
+// Buyer order page (/vmi/order/#<private link>). The link stays in the URL hash, so it never reaches server logs.
+const $ = s => document.querySelector(s);
+const app = $('#app'), notice = $('#notice');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const money = n => n === null || n === undefined ? '' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const when = iso => new Date(iso).toLocaleString('en-US', {timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+const link = location.hash.slice(1);
+let o = null, dec = {}, saveT = null, myName = '';
+try { myName = localStorage.getItem('vmi-name') || ''; } catch {}
+
+async function api(path, body) {
+  const init = {headers: {'x-vmi-link': link}};
+  if (body !== undefined) { init.method = 'POST'; init.headers['content-type'] = 'application/json'; init.body = JSON.stringify(body); }
+  const r = await fetch('/api/vmi/' + path, init); let d = {}; try { d = await r.json(); } catch {}
+  if (!r.ok) throw Object.assign(new Error(d.error || 'Something went wrong. Try again.'), {status: r.status});
+  return d;
+}
+function flash(msg, err = false) { notice.textContent = msg; notice.classList.toggle('err', err); notice.classList.remove('hidden'); clearTimeout(flash.t); flash.t = setTimeout(() => notice.classList.add('hidden'), err ? 7000 : 3500); }
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { flash(e.message, true); } };
+
+const base = r => r.units;
+const final = r => { const d = dec[r.i] || {}; return d.dec === 'rm' ? 0 : d.dec === 'adj' && Number.isFinite(d.adj) ? d.adj : base(r); };
+const changes = () => o.rows.filter(r => { const d = dec[r.i] || {}; return d.dec === 'rm' || (d.dec === 'adj' && Number.isFinite(d.adj) && d.adj !== base(r)); }).length;
+const totals = () => ({units: o.rows.reduce((a, r) => a + final(r), 0), dollars: o.rows.reduce((a, r) => a + final(r) * (r.unit || 0), 0)});
+const closed = () => !!(o.approval || o.skip);
+
+function row(r) {
+  const d = dec[r.i] || {}, b = base(r), cover = r.upd ? Math.round(((r.oh || 0) + final(r)) / r.upd) : null;
+  const st = d.dec === 'ok' ? ['ok', 'Approved'] : d.dec === 'adj' ? ['adj', 'Adjusted'] : d.dec === 'rm' ? ['rm', 'Removed'] : null;
+  return `<div class="ln ${d.dec === 'rm' ? 'rmd' : ''}" data-i="${r.i}">
+   <div class="nm"><b>${esc(r.strain)}</b><small>${r.unit ? money(r.unit) + ' each' : ''}${r.listUnit ? ` <s>${money(r.listUnit)}</s>` : ''}${st ? ` · <span class="state ${st[0]}">${st[1]}</span>` : ''}</small></div>
+   <div class="v">${r.upd !== null && r.upd !== undefined ? r.upd + '/day' : '–'}</div><div class="v">${r.oh ?? '–'}</div><div class="v">${r.rec ?? '–'}</div>
+   <div class="v po">${b}${r.rec !== null && r.rec !== undefined && r.rec !== b ? `<small>recommended ${r.rec}</small>` : ''}</div>
+   <div class="dec">${['ok', 'adj', 'rm'].map(k => `<button class="ab ${k} ${d.dec === k ? 'on' : ''}" data-a="${k}" ${closed() ? 'disabled' : ''} aria-pressed="${d.dec === k}">${{ok: 'Approve', adj: 'Adjust', rm: 'Remove'}[k]}</button>`).join('')}</div>
+   ${d.dec === 'adj' ? `<div class="sub"><label for="a${r.i}">Adjusted units</label><input type="number" min="0" id="a${r.i}" value="${Number.isFinite(d.adj) ? d.adj : b}" ${closed() ? 'disabled' : ''}><span class="meta">Proposed ${b} stays on record${cover !== null ? ` · about ${cover} days of cover` : ''}</span><input type="text" id="n${r.i}" placeholder="Note (strain swap, timing…)" value="${esc(d.note || '')}" ${closed() ? 'disabled' : ''}></div>` : ''}
+   ${d.dec === 'rm' ? `<div class="sub rm"><span class="meta">Removed from this order. Proposed ${b} stays on record.</span><input type="text" id="n${r.i}" placeholder="Why? (overstocked, slow seller, swap…)" value="${esc(d.note || '')}" ${closed() ? 'disabled' : ''}></div>` : ''}
+  </div>`;
+}
+function render() {
+  const t = totals(), ch = changes();
+  const groups = [...new Set(o.rows.map(r => r.brand + ' · ' + r.line))];
+  app.innerHTML = `<section class="bhead"><div class="wrap bhead-in"><div>
+    <p style="margin:0">Sungrown VMI · Week of ${esc(new Date(o.week + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'}))}${o.orderNo ? ' · Order #' + esc(o.orderNo) : ''}</p>
+    <h1>${esc(o.store)}</h1>
+    ${o.approval ? `<span class="done">Approved ${o.approval.as === 'As-is' ? 'as proposed' : 'with ' + ch + ' change' + (ch === 1 ? '' : 's')} · ${esc(when(o.approval.at))}</span>` : o.skip ? `<span class="done">Skipped this cycle: ${esc(o.skip.reason)}</span>` : `<p>Approve by ${esc(o.deadline)}. Inventory is held once you approve.</p><p><button class="btn pri" id="all" ${o.rows.length ? '' : 'disabled'} style="margin-top:6px">${ch ? `Approve all · keep my ${ch} change${ch === 1 ? '' : 's'}` : 'Approve all'}</button></p>`}
+   </div><div class="tot"><b>${o.hasPO ? money(t.dollars) : t.units + ' units'}</b>${o.hasPO ? t.units + ' units' : ''}${ch ? ' · ' + ch + ' change' + (ch === 1 ? '' : 's') : ''}</div></div></section>
+   ${o.summary.length ? `<section class="why"><div class="wrap"><h2>Why these quantities</h2><ul>${o.summary.map(s => `<li>${esc(s)}</li>`).join('')}</ul>${o.hasPO ? '<p class="meta" style="margin:8px 0 0"><a href="#" id="pdf">Open the Cultivera PO (PDF)</a></p>' : ''}</div></section>` : ''}
+   <main class="wrap">
+    ${o.rows.length ? `<p class="meta" style="margin-top:18px">Nothing needs editing: Approve all accepts every line as proposed. Use Adjust or Remove only where you want a change.</p>
+    <div class="lines"><div class="ln hd"><div>Product</div><div class="v">Sells</div><div class="v">On hand</div><div class="v">Recommended</div><div class="v">${o.hasPO ? 'On your PO' : 'Proposed'}</div><div style="text-align:right">Your call (optional)</div></div>
+    ${groups.map(g => { const rs = o.rows.filter(r => r.brand + ' · ' + r.line === g); return `<div class="grp">${esc(g)}<span>${rs.reduce((a, r) => a + final(r), 0)} units</span></div>${rs.map(row).join('')}`; }).join('')}</div>` : '<p class="lede" style="margin-top:24px">Your order is still being prepared. Check back soon.</p>'}
+    <div class="closing">
+     <section><h2>Comments</h2>${o.comments.map(c => `<div class="cmt ${c.side}"><b>${esc(c.who)}</b><small>${esc(when(c.at))}</small><div>${esc(c.text)}</div></div>`).join('') || '<p class="meta">Questions or context for the Sungrown team? Leave them here.</p>'}
+      <form id="cm"><div class="cmtform"><input type="text" id="ct" placeholder="Add a comment for the Sungrown team" aria-label="Comment"><button class="btn quiet">Post</button></div><input type="text" id="nm" placeholder="Your name" value="${esc(myName)}" aria-label="Your name" style="margin-top:8px;max-width:260px"></form></section>
+     <section>${closed() ? `<h2>${o.approval ? 'Thank you' : 'Skipped'}</h2><p class="meta">${o.approval ? 'Your order is approved. Sungrown will confirm delivery.' : 'We will pick up again next cycle.'}</p>` : `<h2>Ready?</h2>
+      <p class="meta">${o.rows.filter(r => !(dec[r.i]?.dec)).length} lines untouched. Approve all accepts them as proposed.</p>
+      <label class="meta" style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="fut" checked style="width:20px;height:20px"> Use my adjustments for future proposals too</label>
+      <div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn pri" id="all2" ${o.rows.length ? '' : 'disabled'}>Approve all${o.hasPO ? ' · ' + money(t.dollars) : ''}</button><button class="btn quiet" id="skip">Skip this cycle…</button></div>
+      <div id="skipbox"></div>`}
+      ${o.rules.length ? `<p class="meta" style="margin-top:16px">On file for your store: ${o.rules.map(esc).join(' · ')}</p>` : ''}
+      <p class="meta">Questions? ${esc(o.specialist)} (VMI)${o.rep ? ' or ' + esc(o.rep) + ' (your rep)' : ''}.</p></section>
+    </div></main>`;
+  bind();
+}
+function save() { clearTimeout(saveT); saveT = setTimeout(guard(async () => { const r = await api('buyer/decide', {decisions: dec}); o = r.order; }), 500); }
+function bind() {
+  app.querySelectorAll('.ln[data-i]').forEach(el => {
+    const i = +el.dataset.i, r = o.rows.find(x => x.i === i);
+    el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => { const a = b.dataset.a, d = dec[i] || {}; dec[i] = d.dec === a ? {dec: ''} : {dec: a, adj: a === 'adj' ? (Number.isFinite(d.adj) ? d.adj : base(r)) : null, note: d.note || ''}; render(); save(); if (a === 'adj') $('#a' + i)?.focus(); });
+    const q = el.querySelector('input[type=number]'); if (q) q.onchange = () => { dec[i].adj = Math.max(0, Math.round(Number(q.value) || 0)); render(); save(); };
+    const n = el.querySelector('.sub input[type=text]'); if (n) n.onchange = () => { dec[i].note = n.value.slice(0, 300); save(); };
+  });
+  const approve = guard(async () => { clearTimeout(saveT); const r = await api('buyer/approve', {decisions: dec, future: $('#fut')?.checked ?? true, name: myName}); o = r.order; load(); flash('Approved. Thank you!'); scrollTo({top: 0}); });
+  $('#all') && ($('#all').onclick = approve); $('#all2') && ($('#all2').onclick = approve);
+  $('#skip') && ($('#skip').onclick = () => { $('#skipbox').innerHTML = `<form id="sk" style="margin-top:12px"><label class="f" for="sr">Why skip this cycle?</label><input id="sr" type="text" placeholder="Holiday week, still stocked, intake backlog…" required><div class="actions"><button class="btn">Skip this cycle</button></div></form>`; $('#sr').focus(); $('#sk').onsubmit = guard(async e => { e.preventDefault(); const r = await api('buyer/skip', {reason: $('#sr').value, name: myName}); o = r.order; load(); }); });
+  $('#cm').onsubmit = guard(async e => { e.preventDefault(); const text = $('#ct').value.trim(); if (!text) return; myName = $('#nm').value.trim(); try { localStorage.setItem('vmi-name', myName); } catch {} const r = await api('buyer/comment', {text, name: myName}); o = r.order; load(); });
+  $('#pdf') && ($('#pdf').onclick = guard(async e => { e.preventDefault(); const w = window.open('', '_blank'); const r = await fetch('/api/vmi/buyer/po', {headers: {'x-vmi-link': link}}); if (!r.ok) { w?.close(); throw Error('The PO is not available.'); } const url = URL.createObjectURL(await r.blob()); if (w) w.location = url; else location.href = url; }));
+}
+function load() { dec = {}; for (const r of o.rows) if (r.dec) dec[r.i] = {dec: r.dec, adj: r.adj, note: r.note}; render(); }
+
+(async () => {
+  if (!/^[a-f0-9]{48}$/.test(link)) { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>This link is incomplete</h1><p class="lede">Open the order from the most recent Sungrown VMI email, or ask your Sungrown contact for a new link.</p></main>`; return; }
+  try { o = (await api('buyer')).order; load(); }
+  catch (e) { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>We couldn't open this order</h1><p class="lede">${esc(e.message)}</p></main>`; }
+})();

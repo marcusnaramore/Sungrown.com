@@ -1,0 +1,345 @@
+// Sungrown VMI workflow API (/api/vmi/*).
+// Staff side (/vmi/team/) uses the shared staff sign-in from the returns workspace (cookie sg_staff).
+// Buyer side (/vmi/order/#<link>) uses a private per-order link; only its hash is stored.
+// This repository is public: store names, buyer emails, POs and prices live only in D1.
+import {staffSession, staffMap, rolesOf} from '../returns/core.mjs';
+import {parsePO, splitProduct, matchRecommendation} from './po.mjs';
+import {sendMail, emailEnabled, addresses} from './mail.mjs';
+
+const DAY = 86400000;
+const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow'}});
+function fail(message, status = 400) { throw Object.assign(new Error(message), {status}); }
+const q = (env, sql, ...args) => env.RETURNS_DB.prepare(sql).bind(...args);
+const now = () => new Date().toISOString();
+const uid = () => crypto.randomUUID();
+const clean = (s, n = 2000) => String(s ?? '').trim().slice(0, n);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const hex = bytes => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+const sha = async s => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))));
+const linkToken = () => hex(crypto.getRandomValues(new Uint8Array(24)));
+const money = n => '$' + Number(n || 0).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const STAFF_ROLES = ['vmi', 'rep', 'manager', 'lead', 'owner', 'finance'];
+const OPEN = ['sent', 'viewed'];
+const LINK_DAYS = 21;
+
+export const SCHEMA = `CREATE TABLE IF NOT EXISTS vmi_orders(id TEXT PRIMARY KEY,week TEXT NOT NULL,store TEXT NOT NULL,status TEXT NOT NULL,link_hash TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS vmi_orders_week ON vmi_orders(week);
+CREATE UNIQUE INDEX IF NOT EXISTS vmi_orders_link ON vmi_orders(link_hash);
+CREATE TABLE IF NOT EXISTS vmi_events(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,at TEXT NOT NULL,who TEXT NOT NULL,side TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS vmi_events_order ON vmi_events(order_id,at);
+CREATE TABLE IF NOT EXISTS vmi_accounts(store TEXT PRIMARY KEY,data TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vmi_files(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,name TEXT NOT NULL,data TEXT NOT NULL,at TEXT NOT NULL)`;
+let ready = false;
+async function ensure(env) { if (ready) return; for (const sql of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(env, sql).run(); ready = true; }
+
+/* ---------- dates (Pacific) ---------- */
+const pacific = d => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit'}).format(d);
+export function weekOf(value) { const d = new Date((value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : pacific(new Date())) + 'T12:00:00Z'); const dow = d.getUTCDay(); d.setUTCDate(d.getUTCDate() - ((dow + 6) % 7)); return d.toISOString().slice(0, 10); }
+const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const longDate = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC'});
+const shortDate = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+export const deadline = week => longDate(addDays(week, 3)) + ' at 2:00 PM PT';
+
+/* ---------- records ---------- */
+const load = async (env, id) => { const r = await q(env, 'SELECT * FROM vmi_orders WHERE id=?', id).first(); if (!r) fail('Order not found.', 404); return {id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated}; };
+async function save(env, o, expected) {
+  const {id, week, store, status, _updated, ...data} = o; const at = now();
+  const r = await q(env, 'UPDATE vmi_orders SET status=?,data=?,updated=? WHERE id=? AND updated=?', status, JSON.stringify(data), at, id, expected ?? _updated).run();
+  if (!r.meta.changes) fail('Someone else just changed this order. Refresh and try again.', 409);
+  o._updated = at; return o;
+}
+async function event(env, orderId, who, side, kind, text) { await q(env, 'INSERT INTO vmi_events VALUES(?,?,?,?,?,?,?)', uid(), orderId, now(), clean(who, 120), side, kind, clean(text, 4000)).run(); }
+const events = async (env, id) => (await q(env, 'SELECT at,who,side,kind,text FROM vmi_events WHERE order_id=? ORDER BY at', id).all()).results;
+const account = async (env, store) => { const r = await q(env, 'SELECT data FROM vmi_accounts WHERE store=?', store).first(); return r ? JSON.parse(r.data) : {}; };
+
+/* ---------- order maths ---------- */
+const baseUnits = (o, i) => o.po ? o.po.lines[i].units : (o.rec?.lines.filter(l => l.rec > 0)[i]?.rec || 0);
+export function proposalLines(o) {
+  if (o.po) return o.po.lines.map((l, i) => { const r = o.rec ? matchRecommendation(l.product, o.rec.lines) : null; return {i, product: l.product, ...splitProduct(l.product), units: l.units, unit: l.unit, listUnit: l.listUnit, rec: r ? r.rec : null, upd: r ? r.upd : null, oh: r ? r.oh : null}; });
+  if (o.rec) return o.rec.lines.filter(l => l.rec > 0).map((l, i) => ({i, product: l.product, ...splitProduct(l.product), units: l.rec, unit: null, rec: l.rec, upd: l.upd, oh: l.oh}));
+  return [];
+}
+export function applyDecisions(o) {
+  const lines = proposalLines(o), dec = o.decisions || {};
+  const rows = lines.map(l => { const d = dec[l.i] || {}; const final = d.dec === 'rm' ? 0 : d.dec === 'adj' && Number.isFinite(d.adj) ? d.adj : l.units; return {...l, dec: d.dec || '', adj: d.adj ?? null, note: d.note || '', final}; });
+  const changed = rows.filter(r => r.dec === 'rm' || (r.dec === 'adj' && r.adj !== null && r.adj !== r.units));
+  const total = rows.reduce((a, r) => a + r.final * (r.unit || 0), 0);
+  return {rows, changed, units: rows.reduce((a, r) => a + r.final, 0), total: o.po ? Math.round(total * 100) / 100 : null};
+}
+function summary(o) {
+  const out = []; const recSel = (o.rec?.lines || []).filter(l => l.rec > 0);
+  if (o.rec) {
+    const units = recSel.reduce((a, l) => a + l.rec, 0);
+    out.push(`Sungrown's dashboard recommends ${units} units across ${recSel.length} products for about ${o.rec.targetDays || 14} days of cover, from your Headset sales and inventory${o.rec.asOf ? ' (' + o.rec.asOf + ')' : ''}.`);
+    const fast = [...recSel].sort((a, b) => (b.upd || 0) - (a.upd || 0)).slice(0, 3).filter(l => l.upd > 0);
+    if (fast.length) out.push('Fastest sellers, restocked first: ' + fast.map(l => `${splitProduct(l.product).strain} (${l.upd}/day)`).join(', ') + '.');
+    const full = o.rec.lines.filter(l => /fully stocked/i.test(l.status || '')).length;
+    if (full) out.push(`${full} product${full > 1 ? 's are' : ' is'} fully stocked, so ${full > 1 ? 'they are' : 'it is'} not on this order.`);
+  }
+  if (o.po) {
+    const lines = proposalLines(o); const off = lines.filter(l => l.rec !== null && l.rec !== l.units);
+    out.push(`This order: ${o.po.units} units across ${o.po.lines.length} products, ${money(o.po.total)}${o.po.discount ? ' after ' + money(o.po.discount) + ' in discounts' : ''}.`);
+    if (o.rec && off.length) out.push(`${off.length} line${off.length > 1 ? 's differ' : ' differs'} from the recommendation; both numbers are on your order page.`);
+  }
+  if (o.note) out.push(o.note);
+  return out;
+}
+
+/* ---------- email ---------- */
+function shell(body) { return `<div style="font:15px/1.55 Arial,Helvetica,sans-serif;color:#17201B;max-width:620px">${body}<p style="color:#5B665F;font-size:13px;margin-top:22px">Sungrown VMI Team · vmi@sungrown.com</p></div>`; }
+function button(href, label) { return `<p><a href="${esc(href)}" style="display:inline-block;background:#F0962E;color:#17201B;text-decoration:none;font-weight:bold;padding:12px 18px;border-radius:8px">${esc(label)}</a></p>`; }
+export function proposalEmail(o, link, specialist) {
+  const first = (o.buyerName || '').split(' ')[0] || 'there';
+  const total = o.po ? money(o.po.total) : '';
+  const subject = `Sungrown VMI Proposal · ${o.store}${o.po?.orderNo ? ' · #' + o.po.orderNo : ''} · Week of ${shortDate(o.week)}`;
+  const bullets = summary(o);
+  const text = [`Hi ${first},`, '', `This is ${specialist} from the Sungrown VMI team. Your proposal for the week of ${shortDate(o.week)} is ready${total ? ': ' + total : ''}.`, '', ...bullets.map(b => '• ' + b), '', `Review and approve: ${link}`, '', `Please approve by ${deadline(o.week)}. Inventory isn't held until you approve, so earlier approvals avoid product cuts. One click approves everything; if you want changes, adjust or remove any line on the page.`, '', `Thanks,`, `${specialist}, Sungrown VMI Team`].join('\n');
+  const html = shell(`<p>Hi ${esc(first)},</p><p>This is ${esc(specialist)} from the Sungrown VMI team. Your proposal for the week of ${esc(shortDate(o.week))} is ready${total ? ': <b>' + esc(total) + '</b>' : ''}.</p><ul>${bullets.map(b => `<li>${esc(b)}</li>`).join('')}</ul>${button(link, 'Review and approve your order')}<p>Please approve by <b>${esc(deadline(o.week))}</b>. Inventory isn't held until you approve, so earlier approvals avoid product cuts. One click approves everything; if you want changes, adjust or remove any line on the page.</p><p>Thanks,<br>${esc(specialist)}, Sungrown VMI Team</p>`);
+  return {subject, text, html};
+}
+export function reminderEmail(o, link, kind) {
+  const first = (o.buyerName || '').split(' ')[0] || 'there'; const total = o.po ? ' (' + money(o.po.total) + ')' : '';
+  const wed = kind === 'wed';
+  const subject = wed ? `Reminder: your Sungrown VMI order for ${o.store} is waiting` : `Last call: approve your Sungrown VMI order by 2 PM today`;
+  const line = wed ? `Your Sungrown VMI proposal for ${o.store}${total} is still open. Approving today gets it into this week's production with no product cuts.` : `Today at 2:00 PM PT is the cutoff for ${o.store}${total}. After that, popular items may be cut and the order moves to the next cycle.`;
+  return {subject, text: `Hi ${first},\n\n${line}\n\nReview and approve: ${link}\n\nThanks,\nSungrown VMI Team`, html: shell(`<p>Hi ${esc(first)},</p><p>${esc(line)}</p>${button(link, wed ? 'Review and approve' : 'Approve before 2 PM')}`)};
+}
+
+/* ---------- views ---------- */
+function staffView(o) {
+  const a = applyDecisions(o);
+  return {id: o.id, week: o.week, store: o.store, status: o.status, specialist: o.specialist, rep: o.rep, buyerName: o.buyerName, buyers: o.buyers || [], cc: o.cc || [], note: o.note || '', auto: !!o.auto,
+    rec: o.rec ? {lines: o.rec.lines.length, selected: o.rec.lines.filter(l => l.rec > 0).length, units: o.rec.lines.reduce((x, l) => x + (l.rec || 0), 0), at: o.rec.at, by: o.rec.by, asOf: o.rec.asOf || ''} : null,
+    po: o.po ? {orderNo: o.po.orderNo, store: o.po.store, lines: o.po.lines.length, units: o.po.units, total: o.po.total, discount: o.po.discount, file: o.po.fileName, at: o.po.at, by: o.po.by} : null,
+    sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, skip: o.skip || null, viewed: o.viewed || null,
+    total: o.po ? o.po.total : null, changes: a.changed.length, lastBuyer: o.lastBuyer || null, updated: o._updated};
+}
+function buyerView(o, evs) {
+  const a = applyDecisions(o);
+  return {store: o.store, week: o.week, deadline: deadline(o.week), status: o.status, orderNo: o.po?.orderNo || '', specialist: o.specialist?.name || 'Sungrown VMI', rep: o.rep || '', hasPO: !!o.po, hasRec: !!o.rec,
+    summary: summary(o), rows: a.rows.map(({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note}) => ({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note})),
+    discount: o.po?.discount || 0, poTotal: o.po?.total ?? null, approval: o.approval || null, skip: o.skip || null, rules: (o.rules || '').split('\n').filter(Boolean),
+    comments: evs.filter(e => e.kind === 'comment').map(e => ({at: e.at, who: e.who, side: e.side, text: e.text}))};
+}
+
+/* ---------- demo data (preview only, fictional) ---------- */
+async function demoSeed(env, me) {
+  const week = weekOf();
+  const {results} = await q(env, 'SELECT id FROM vmi_orders WHERE week=?', week).all(); if (results.length) return;
+  const people = Object.entries(staffMap(env)); const spec = people.find(([, m]) => rolesOf(m).includes('vmi')) || [me.email, me];
+  const stores = [['Evergreen Leaf - Fictional', 'sent'], ['Harbor Buds - Fictional', 'viewed'], ['Cascade Dispensary - Fictional', 'approved'], ['Ridge Cannabis - Fictional', 'assigned'], ['North Fork Greens - Fictional', 'sent'], ['Valley Craft - Fictional', 'skipped']];
+  const lines = [['Full Spec - Cadet - Cartridge - 1g - (H) Emergen C', 20, 7.5, 1.3, 1], ['Full Spec - Cadet - Cartridge - 1g - (S) Lemon Tree Midnight', 20, 7.5, 1.1, 1], ['Full Spec - Elite - Cartridge - 1g - (I) Perfect Punch', 10, 11.5, .4, 1], ['Drops - Rosin Gummies - 20 Pack - Edible - 100mg - (Balanced) Lime/Dosi Punch (DOH)', 5, 6.65, .1, 1], ['Drops - CBD Rosin Gummies - 20 Pack - Edible - 100mg - (Daydreamy) Cranberry / Mac #4 (DOH)', 10, 6.65, .6, 0], ['Full Spec - Elite Duality - All-In-One - 1g - (H) Pink Love Potion', 10, 11, 1.5, 2]];
+  for (const [n, [store, status]] of stores.entries()) {
+    const po = {orderNo: String(90100 + n), store, lines: lines.map(([product, units, unit], k) => ({n: k + 1, product, units, unit, total: units * unit, listUnit: null})), discount: 0, fileName: 'fictional-po.pdf', at: now(), by: spec[1].name || spec[0]};
+    po.units = po.lines.reduce((a, l) => a + l.units, 0); po.total = po.subtotal = po.lines.reduce((a, l) => a + l.total, 0);
+    const rec = {lines: lines.map(([product, units, , upd, oh], k) => ({product, rec: k === 5 ? 25 : k === 3 ? 10 : units, upd, oh, status: 'Selected for Restock'})).concat([{product: 'Full Spec - Cadet - Cartridge - 1g - (H) Candy Apple', rec: 0, upd: 1, oh: 21, status: 'Fully Stocked'}]), targetDays: 14, asOf: 'fictional data', at: now(), by: po.by};
+    const o = {specialist: {email: spec[0], name: spec[1].name || spec[0]}, rep: 'Sam · Sales rep', buyerName: 'Jamie Fictional', buyers: ['buyer@demo.example'], cc: [], rec, po: status === 'assigned' ? null : po, decisions: {}, rules: 'Fictional rule: deliveries Mon–Thu 8 AM–3 PM\nFictional rule: no Thrills',
+      sent: ['sent', 'viewed', 'approved'].includes(status) ? {at: now(), by: po.by} : null, approval: status === 'approved' ? {at: now(), as: 'As-is', by: 'Jamie Fictional'} : null, keyed: status === 'approved' ? {at: now(), by: 'Closed automatically'} : null, skip: status === 'skipped' ? {reason: 'Below the order minimum (fictional)', at: now()} : null};
+    await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), week, store, status, null, JSON.stringify(o), now(), now()).run();
+  }
+}
+
+/* ---------- handler ---------- */
+export async function handle(req, env) {
+  try {
+    const url = new URL(req.url), path = url.pathname.replace(/^\/api\/vmi\/?/, '').replace(/\/$/, '');
+    if (!env.RETURNS_DB) fail('VMI storage is not configured.', 503);
+    if (!['GET', 'HEAD'].includes(req.method)) { if (req.headers.get('origin') !== url.origin) fail('Request origin is not allowed.', 403); if (Number(req.headers.get('content-length') || 0) > 2500000) fail('Upload too large.', 413); }
+    const body = async () => { const raw = await req.text(); if (raw.length > 2500000) fail('Upload too large.', 413); try { return JSON.parse(raw || '{}'); } catch { fail('Invalid request.'); } };
+    await ensure(env);
+    if (path === 'config') return json({mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live', google: !!env.GOOGLE_CLIENT_ID, email: emailEnabled(env)});
+
+    /* ----- buyer side: private link ----- */
+    if (path.startsWith('buyer')) {
+      const tok = clean(req.headers.get('x-vmi-link') || '', 100);
+      if (!/^[a-f0-9]{48}$/.test(tok)) fail('This order link is not valid.', 404);
+      const r = await q(env, 'SELECT id FROM vmi_orders WHERE link_hash=?', await sha(tok)).first();
+      if (!r) fail('This order link is not valid or has been replaced. Ask your Sungrown contact for a new one.', 404);
+      let o = await load(env, r.id);
+      if (o.linkExpires && Date.parse(o.linkExpires) < Date.now()) fail('This order link has expired. Ask your Sungrown contact for a new one.', 410);
+      const locked = () => { if (o.approval || o.skip || o.status === 'cancelled') fail('This order is already closed.', 409); };
+      if (path === 'buyer' && req.method === 'GET') {
+        if (o.status === 'sent') { o.status = 'viewed'; o.viewed = now(); o.lastBuyer = now(); o = await save(env, o); }
+        return json({order: buyerView(o, await events(env, o.id))});
+      }
+      if (path === 'buyer/po' && req.method === 'GET') {
+        const f = o.po?.fileId && await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first(); if (!f) fail('No PO file is attached.', 404);
+        return new Response(Uint8Array.from(atob(f.data), c => c.charCodeAt(0)), {headers: {'content-type': 'application/pdf', 'content-disposition': `inline; filename="${f.name.replace(/"/g, '')}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff'}});
+      }
+      const b = await body(); const who = clean(b.name, 80) || o.buyerName || 'Buyer';
+      if (path === 'buyer/decide' && req.method === 'POST') {
+        locked(); const n = proposalLines(o).length; const d = {};
+        for (const [k, v] of Object.entries(b.decisions || {})) { const i = Number(k); if (!Number.isInteger(i) || i < 0 || i >= n || !['ok', 'adj', 'rm', ''].includes(v?.dec)) continue; d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj)))) : null, note: clean(v.note, 300)}; if (v.dec === 'adj' && !Number.isFinite(d[i].adj)) d[i].adj = baseUnits(o, i); }
+        o.decisions = d; o.lastBuyer = now(); o = await save(env, o); return json({order: buyerView(o, await events(env, o.id))});
+      }
+      if (path === 'buyer/approve' && req.method === 'POST') {
+        locked(); const n = proposalLines(o).length; if (!n) fail('There is nothing to approve yet.');
+        const d = {}; for (const [k, v] of Object.entries(b.decisions || o.decisions || {})) { const i = Number(k); if (Number.isInteger(i) && i >= 0 && i < n && ['ok', 'adj', 'rm'].includes(v?.dec)) d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj) || 0))) : null, note: clean(v.note, 300)}; }
+        for (let i = 0; i < n; i++) if (!d[i]) d[i] = {dec: 'ok', adj: null, note: ''};
+        o.decisions = d; const a = applyDecisions(o);
+        o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: who, future: !!b.future, units: a.units, total: a.total}; o.status = 'approved'; o.lastBuyer = now();
+        if (!a.changed.length) o.keyed = {at: now(), by: 'Closed automatically'};
+        o = await save(env, o); await event(env, o.id, who, 'buyer', 'approved', a.changed.length ? `Approved with ${a.changed.length} change${a.changed.length > 1 ? 's' : ''}` : 'Approved as proposed');
+        return json({order: buyerView(o, await events(env, o.id))});
+      }
+      if (path === 'buyer/skip' && req.method === 'POST') {
+        locked(); const reason = clean(b.reason, 300); if (!reason) fail('Tell us why you are skipping this cycle.');
+        o.skip = {at: now(), reason, by: who}; o.status = 'skipped'; o.lastBuyer = now(); o = await save(env, o); await event(env, o.id, who, 'buyer', 'skipped', reason);
+        return json({order: buyerView(o, await events(env, o.id))});
+      }
+      if (path === 'buyer/comment' && req.method === 'POST') {
+        const text = clean(b.text, 2000); if (!text) fail('Write a comment first.');
+        await event(env, o.id, who, 'buyer', 'comment', text); o.lastBuyer = now(); o = await save(env, o);
+        return json({order: buyerView(o, await events(env, o.id))});
+      }
+      fail('Not found.', 404);
+    }
+
+    /* ----- staff side ----- */
+    const s = await staffSession(req, env);
+    if (!rolesOf(s).some(r => STAFF_ROLES.includes(r))) fail('Your role does not include VMI.', 403);
+    const me = {email: s.email, name: s.name || s.email, roles: rolesOf(s), csrf: s.csrf};
+    if (path === 'me') return json({staff: me, email: emailEnabled(env), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live'});
+    if (path === 'reminders' && req.method === 'POST') return json(await reminders(env, url, s, await body()));
+    if (path === 'demo-seed' && req.method === 'POST') { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
+
+    if (path === 'people' && req.method === 'GET') {
+      const people = Object.entries(staffMap(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
+      let stores = [];
+      try { stores = (await q(env, 'SELECT name,rep,route FROM stores ORDER BY name').all()).results; } catch {}
+      const accts = (await q(env, 'SELECT store,data FROM vmi_accounts').all()).results.map(r => ({store: r.store, ...JSON.parse(r.data)}));
+      return json({specialists: people.filter(p => p.roles.includes('vmi') || p.roles.includes('lead')), people, stores, accounts: accts});
+    }
+
+    if (path === 'week' && req.method === 'GET') {
+      const week = weekOf(url.searchParams.get('w'));
+      const {results} = await q(env, 'SELECT * FROM vmi_orders WHERE week=? ORDER BY store', week).all();
+      return json({week, deadline: deadline(week), orders: results.map(r => staffView({id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated}))});
+    }
+
+    if (path === 'assign' && req.method === 'POST') {
+      const b = await body(); const week = weekOf(b.week); const rows = Array.isArray(b.rows) ? b.rows.slice(0, 300) : [];
+      const existing = new Set((await q(env, 'SELECT store FROM vmi_orders WHERE week=?', week).all()).results.map(r => r.store.toLowerCase()));
+      let added = 0;
+      for (const row of rows) {
+        const store = clean(row.store, 160); if (!store || existing.has(store.toLowerCase())) continue;
+        const acct = await account(env, store);
+        if (acct.pauseUntil && acct.pauseUntil > week) continue;
+        const o = {specialist: {email: clean(row.specialist, 254) || me.email, name: clean(row.specialistName, 120) || clean(row.specialist, 120) || me.name}, rep: clean(row.rep, 120) || acct.rep || '', buyerName: acct.buyerName || '', buyers: addresses(acct.buyers || []), cc: addresses(acct.cc || []), rules: acct.rules || '', auto: !!acct.auto, decisions: {}};
+        await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), week, store, 'assigned', null, JSON.stringify(o), now(), now()).run();
+        existing.add(store.toLowerCase()); added++;
+      }
+      return json({added, week});
+    }
+
+    if (path === 'account' && req.method === 'POST') {
+      const b = await body(); const store = clean(b.store, 160); if (!store) fail('Choose a store.');
+      const data = {buyerName: clean(b.buyerName, 120), buyers: addresses(b.buyers), cc: addresses(b.cc), rep: clean(b.rep, 120), auto: !!b.auto, pauseUntil: /^\d{4}-\d{2}-\d{2}$/.test(b.pauseUntil || '') ? b.pauseUntil : '', rules: clean(b.rules, 2000), updatedBy: me.name};
+      await q(env, 'INSERT INTO vmi_accounts(store,data,updated) VALUES(?,?,?) ON CONFLICT(store) DO UPDATE SET data=excluded.data,updated=excluded.updated', store, JSON.stringify(data), now()).run();
+      // carry contact changes onto this store's open orders
+      for (const r of (await q(env, "SELECT id FROM vmi_orders WHERE store=? AND status IN ('assigned','ready')", store).all()).results) { const o = await load(env, r.id); Object.assign(o, {buyerName: data.buyerName, buyers: data.buyers, cc: data.cc, rules: data.rules, auto: data.auto, rep: data.rep || o.rep}); await save(env, o); }
+      return json({ok: true, account: data});
+    }
+
+    const m = path.match(/^order\/([0-9a-f-]{36})(?:\/([a-z-]+))?$/);
+    if (!m) fail('Not found.', 404);
+    let o = await load(env, m[1]); const action = m[2] || '';
+    if (!action && req.method === 'GET') {
+      const evs = await events(env, o.id);
+      return json({order: staffView(o), detail: {rows: applyDecisions(o).rows, summary: summary(o), rules: o.rules || '', events: evs, recLines: o.rec?.lines || [], poLines: o.po?.lines || []}});
+    }
+    if (req.method !== 'POST') fail('Not found.', 404);
+    const b = await body();
+    const reply = async () => { const evs = await events(env, o.id); return json({order: staffView(o), detail: {rows: applyDecisions(o).rows, summary: summary(o), rules: o.rules || '', events: evs, recLines: o.rec?.lines || [], poLines: o.po?.lines || []}}); };
+
+    if (action === 'edit') {
+      if (b.specialist) o.specialist = {email: clean(b.specialist, 254), name: clean(b.specialistName, 120) || clean(b.specialist, 120)};
+      if (b.rep !== undefined) o.rep = clean(b.rep, 120);
+      if (b.note !== undefined) o.note = clean(b.note, 600);
+      if (b.buyers !== undefined) o.buyers = addresses(b.buyers);
+      if (b.cc !== undefined) o.cc = addresses(b.cc);
+      if (b.buyerName !== undefined) o.buyerName = clean(b.buyerName, 120);
+      o = await save(env, o, b.updated); return reply();
+    }
+    if (action === 'recommendation') {
+      const lines = (Array.isArray(b.lines) ? b.lines : []).slice(0, 600).map(l => ({product: clean(l.product, 240), rec: Math.max(0, Math.round(Number(l.rec) || 0)), upd: Number.isFinite(Number(l.upd)) ? Math.round(Number(l.upd) * 10) / 10 : null, oh: Number.isFinite(Number(l.oh)) ? Math.round(Number(l.oh)) : null, rop: Number.isFinite(Number(l.rop)) ? Number(l.rop) : null, status: clean(l.status, 60)})).filter(l => l.product);
+      if (!lines.length) fail('No product rows were found in that file.');
+      o.rec = {lines, targetDays: Math.max(1, Math.min(60, Number(b.targetDays) || 14)), asOf: clean(b.asOf, 40), at: now(), by: me.name, file: clean(b.fileName, 160)};
+      if (o.status === 'assigned' && o.po) o.status = 'ready';
+      o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', `Order Assistant recommendation added (${lines.filter(l => l.rec > 0).length} products)`); return reply();
+    }
+    if (action === 'po') {
+      if (o.approval) fail('This order is already approved. Reopen it before replacing the PO.', 409);
+      const bytes = Uint8Array.from(atob(String(b.pdf || '')), c => c.charCodeAt(0));
+      if (bytes.length < 200 || bytes.length > 1800000) fail('Upload the Cultivera PO as a PDF under 1.8 MB.');
+      let po; try { po = await parsePO(bytes); } catch (e) { fail(e.message || 'That PDF could not be read.'); }
+      const fileId = uid(); const name = clean(b.fileName, 160) || `PO-${po.orderNo}.pdf`;
+      await q(env, 'INSERT INTO vmi_files VALUES(?,?,?,?,?)', fileId, o.id, name, String(b.pdf), now()).run();
+      if (o.po?.fileId) await q(env, 'DELETE FROM vmi_files WHERE id=?', o.po.fileId).run();
+      o.po = {...po, fileId, fileName: name, at: now(), by: me.name};
+      o.decisions = {};
+      if (['assigned', 'ready'].includes(o.status)) o.status = 'ready';
+      const key = o.store.toLowerCase().split(/\s+-\s+/)[0].split(/\s+/).filter(w => w.length > 3);
+      const warn = po.store && key.length && !key.some(w => po.store.toLowerCase().includes(w)) ? `This PO is addressed to "${po.store}". Check it belongs to ${o.store}.` : '';
+      o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', `Cultivera PO #${po.orderNo} attached: ${po.units} units, ${money(po.total)}`);
+      const res = await reply(); const data = await res.json(); return json({...data, warning: warn});
+    }
+    if (action === 'compose' || action === 'send') {
+      if (!o.po) fail('Upload the Cultivera PO first, so the buyer sees the real order.');
+      if (action === 'send' && o.sent && !b.resend) fail('This proposal was already sent. Use Resend to issue a new link.', 409);
+      const tok = linkToken(); const base = (env.VMI_PUBLIC_ORIGIN || url.origin).replace(/\/$/, '');
+      const link = `${base}/vmi/order/#${tok}`; const mail = proposalEmail(o, action === 'compose' ? `${base}/vmi/order/#…` : link, o.specialist?.name || me.name);
+      const file = await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first();
+      if (action === 'compose') return json({to: o.buyers || [], cc: [...(o.cc || [])], subject: mail.subject, text: mail.text, html: mail.html, attachment: file?.name || '', email: emailEnabled(env)});
+      const message = {to: o.buyers, cc: o.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: file ? [{name: file.name, base64: file.data}] : [], messageId: (await sha(o.id + '|proposal|' + Date.now())).slice(0, 32)};
+      let result = {sent: false};
+      if (emailEnabled(env)) result = await sendMail(env, message); else if (!addresses(o.buyers).length) fail('This store has no buyer email on file. Add one under Accounts.');
+      await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
+      o = await load(env, o.id);
+      o.sent = {at: now(), by: me.name, email: result.sent ? 'sent' : 'saved (email off)', resend: !!b.resend}; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
+      if (o.auto) { o.status = 'approved'; o.approval = {at: now(), as: 'As-is', by: 'Auto-approved'}; o.keyed = {at: now(), by: 'Closed automatically'}; } else if (['assigned', 'ready', 'sent', 'viewed'].includes(o.status)) o.status = 'sent';
+      o = await save(env, o); await event(env, o.id, me.name, 'staff', 'history', result.sent ? `Proposal emailed to ${addresses(o.buyers).join(', ')}` : 'Proposal recorded as sent (email is off; send the link yourself)');
+      const res = await reply(); const data = await res.json(); return json({...data, link, emailed: !!result.sent});
+    }
+    if (action === 'comment') { const text = clean(b.text, 2000); if (!text) fail('Write a comment first.'); await event(env, o.id, me.name, 'staff', 'comment', text); return reply(); }
+    if (action === 'keyed') { if (!o.approval) fail('The buyer has not approved yet.'); o.keyed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Keyed into Cultivera'); return reply(); }
+    if (action === 'status') {
+      const to = String(b.to || ''); const reason = clean(b.reason, 300);
+      if (to === 'skipped') { o.skip = {at: now(), reason: reason || 'Skipped by Sungrown', by: me.name}; o.status = 'skipped'; }
+      else if (to === 'cancelled') { o.status = 'cancelled'; o.skip = {at: now(), reason: reason || 'Cancelled', by: me.name}; }
+      else if (to === 'no-response') { o.status = 'no-response'; }
+      else if (to === 'approved') { const a = applyDecisions(o); o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: me.name + ' (for buyer)', units: a.units, total: a.total}; o.status = 'approved'; if (!a.changed.length) o.keyed = {at: now(), by: 'Closed automatically'}; }
+      else if (to === 'reopen') { o.approval = null; o.skip = null; o.keyed = null; o.status = o.sent ? 'sent' : o.po ? 'ready' : 'assigned'; }
+      else fail('Unknown status.');
+      o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', `Status: ${to}${reason ? ' (' + reason + ')' : ''}`); return reply();
+    }
+    if (action === 'remove') { if (o.sent) fail('This proposal was already sent. Cancel it instead.', 409); await q(env, 'DELETE FROM vmi_orders WHERE id=?', o.id).run(); await q(env, 'DELETE FROM vmi_files WHERE order_id=?', o.id).run(); return json({removed: true}); }
+    fail('Not found.', 404);
+  } catch (e) {
+    return json({error: e.status ? e.message : 'Something went wrong. Try again.'}, e.status || 500);
+  }
+}
+
+/* ---------- reminders (staff) ---------- */
+async function reminders(env, url, s, b) {
+  const kind = b.kind === 'thu' ? 'thu' : 'wed'; const week = weekOf(b.week); const dry = !!b.preview; const who = s.name || s.email;
+  const {results} = await q(env, "SELECT * FROM vmi_orders WHERE week=? AND status IN ('sent','viewed')", week).all();
+  const orders = results.map(r => ({id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated})).filter(o => !(o.reminders || []).some(x => x.kind === kind));
+  const base = (env.VMI_PUBLIC_ORIGIN || url.origin).replace(/\/$/, '');
+  const sample = reminderEmail(orders[0] || {store: '{store}', buyerName: '{buyer}'}, `${base}/vmi/order/#…`, kind);
+  if (dry) return {kind, week, count: orders.length, stores: orders.map(o => ({id: o.id, store: o.store, status: o.status, total: o.po?.total ?? null, rep: o.rep, buyers: o.buyers || []})), sample: {subject: sample.subject, text: sample.text}, email: emailEnabled(env)};
+  const done = [], failed = [];
+  for (let o of orders) {
+    try {
+      if (!addresses(o.buyers).length) throw Error('No buyer email on file');
+      const tok = linkToken(); const mail = reminderEmail(o, `${base}/vmi/order/#${tok}`, kind);
+      let result = {sent: false};
+      if (emailEnabled(env)) result = await sendMail(env, {to: o.buyers, cc: [], subject: mail.subject, text: mail.text, html: mail.html, messageId: (await sha(o.id + '|' + kind + '|' + week)).slice(0, 32)});
+      await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
+      o = await load(env, o.id); o.reminders = [...(o.reminders || []), {kind, at: now(), by: who, email: result.sent ? 'sent' : 'saved (email off)'}]; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
+      await save(env, o); await event(env, o.id, who, 'staff', 'history', `${kind === 'wed' ? 'Wednesday reminder' : 'Thursday last call'} ${result.sent ? 'emailed' : 'recorded (email off)'}`);
+      done.push(o.store);
+    } catch (e) { failed.push({store: o.store, error: e.message}); }
+  }
+  return {kind, week, sent: done, failed, email: emailEnabled(env)};
+}

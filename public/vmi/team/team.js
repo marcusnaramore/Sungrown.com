@@ -1,0 +1,217 @@
+// Sungrown VMI team board (/vmi/team/). Talks to /api/vmi/*; sign-in is the shared staff session.
+const $ = s => document.querySelector(s);
+const app = $('#app'), nav = $('#nav'), who = $('#who'), notice = $('#notice');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const money = n => n === null || n === undefined ? '–' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const when = iso => iso ? new Date(iso).toLocaleString('en-US', {timeZone: 'America/Los_Angeles', weekday: 'short', hour: 'numeric', minute: '2-digit'}) : '';
+const day = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const label = iso => new Date(iso + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'});
+const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles'}).format(new Date());
+const monday = iso => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
+const STATUS = {assigned: 'Not built', ready: 'PO ready, not sent', sent: 'Sent', viewed: 'Opened by buyer', approved: 'Approved', skipped: 'Skipped', cancelled: 'Cancelled', 'no-response': 'No response'};
+const COLOR = {approved: '#1E6B44', viewed: '#2457A6', sent: '#7FA3D9', ready: '#C98A12', assigned: '#C9CFD1', skipped: '#A8322A', cancelled: '#A8322A', 'no-response': '#E4A49C'};
+const ORDER = ['approved', 'viewed', 'sent', 'ready', 'assigned', 'no-response', 'skipped', 'cancelled'];
+const chip = o => `<span class="chip ${o.status}">${esc(STATUS[o.status] || o.status)}${o.status === 'approved' && o.approval ? ' · ' + esc(o.approval.as) : ''}</span>`;
+let me = null, cfg = {}, week = monday(today()), data = null, people = null, fSpec = 'All', fStat = 'All', remKind = new Date().getDay() >= 4 ? 'thu' : 'wed';
+try { const w = sessionStorage.getItem('vmi-week'); if (w) week = w; } catch {}
+
+async function api(path, body) {
+  const init = {credentials: 'same-origin', headers: {}};
+  if (body !== undefined) { init.method = 'POST'; init.headers['content-type'] = 'application/json'; init.headers['x-csrf-token'] = me?.csrf || ''; init.body = JSON.stringify(body); }
+  const r = await fetch('/api/vmi/' + path, init); let d = {}; try { d = await r.json(); } catch {}
+  if (!r.ok) throw Object.assign(new Error(d.error || 'Request failed.'), {status: r.status});
+  return d;
+}
+function flash(msg, err = false) { notice.textContent = msg; notice.classList.toggle('err', err); notice.classList.remove('hidden'); clearTimeout(flash.t); flash.t = setTimeout(() => notice.classList.add('hidden'), err ? 7000 : 3500); }
+const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { flash(e.message, true); if (e.status === 401) start(); } };
+
+/* ---------- sign-in ---------- */
+async function start() {
+  try { cfg = await api('config'); } catch { cfg = {}; }
+  try { const r = await api('me'); me = r.staff; cfg.email = r.email; } catch (e) { me = null; return signin(e.status === 403 ? e.message : ''); }
+  who.innerHTML = `<span>${esc(me.name)}</span><button id="out">Sign out</button>`;
+  $('#out').onclick = guard(async () => { await fetch('/api/returns/logout', {method: 'POST', headers: {'x-csrf-token': me.csrf}, credentials: 'same-origin'}); me = null; start(); });
+  people = await api('people');
+  route();
+}
+function signin(msg) {
+  nav.innerHTML = ''; who.innerHTML = '';
+  app.innerHTML = `<div style="max-width:560px;padding:40px 0"><h1 style="font-size:40px">VMI team sign-in</h1>
+   <p class="lede">Assignments, proposals, reminders and approvals for Sungrown VMI stores. Use your Sungrown Google account, or the personal Google account you were invited with.</p>
+   ${msg ? `<p class="warnbox">${esc(msg)}</p>` : ''}
+   ${cfg.google ? `<p style="margin-top:22px"><a class="btn pri" href="/api/returns/auth/google?next=%2Fvmi%2Fteam%2F">Sign in with Google</a></p>` : ''}
+   ${cfg.mode === 'preview' ? `<p class="meta" style="margin-top:26px">Preview: fictional data only. Sign in as</p><div class="actions">${[['vmi', 'VMI specialist'], ['lead', 'Leadership'], ['rep', 'Sales rep']].map(([r, l]) => `<button class="btn" data-demo="${r}@demo.example">${l}</button>`).join('')}</div>` : ''}</div>`;
+  app.querySelectorAll('[data-demo]').forEach(b => b.onclick = guard(async () => {
+    const r = await fetch('/api/returns/demo-login', {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({email: b.dataset.demo})});
+    const d = await r.json(); if (!r.ok) throw Error(d.error || 'Sign-in failed.'); me = d.staff; await api('demo-seed', {}); start();
+  }));
+}
+
+/* ---------- routing ---------- */
+const TABS = [['board', 'Board'], ['due', 'Due for approval'], ['reminders', 'Reminders'], ['key', 'To key in'], ['accounts', 'Accounts']];
+async function loadWeek() { data = await api('week?w=' + week); try { sessionStorage.setItem('vmi-week', week); } catch {} }
+const open = o => ['sent', 'viewed'].includes(o.status);
+const toKey = o => o.status === 'approved' && !o.keyed;
+async function route() {
+  if (!me) return;
+  const [view, id] = (location.hash.slice(1) || 'board').split('/');
+  await loadWeek();
+  nav.innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${view === k ? 'on' : ''}">${l}${k === 'due' ? `<b>${data.orders.filter(o => open(o) || ['assigned', 'ready'].includes(o.status)).length}</b>` : k === 'key' && data.orders.some(toKey) ? `<b>${data.orders.filter(toKey).length}</b>` : ''}</a>`).join('');
+  ({board, due, reminders, key: keyView, accounts, order: () => orderView(id)}[view] || board)();
+  app.focus({preventScroll: true});
+}
+window.addEventListener('hashchange', guard(route));
+function weekPicker() {
+  return `<div class="weekpick"><button class="btn quiet" data-wk="-7" aria-label="Previous week">←</button><b>Week of ${label(week)}</b><button class="btn quiet" data-wk="7" aria-label="Next week">→</button>${week !== monday(today()) ? `<button class="btn quiet" data-wk="0">This week</button>` : ''}</div>`;
+}
+function bindWeek() { app.querySelectorAll('[data-wk]').forEach(b => b.onclick = guard(async () => { week = b.dataset.wk === '0' ? monday(today()) : day(week, +b.dataset.wk); route(); })); }
+
+/* ---------- board ---------- */
+function nextStep(o) {
+  if (o.status === 'assigned') return `<span class="next">Upload the Cultivera PO</span>`;
+  if (o.status === 'ready') return `<span class="next warn">Ready to send</span>`;
+  if (o.status === 'approved' && !o.keyed) return `<span class="next warn">Key ${o.changes} change${o.changes === 1 ? '' : 's'} into Cultivera</span>`;
+  if (open(o)) return `<span class="next">${o.reminders.length ? esc(o.reminders.map(r => r.kind === 'wed' ? 'Wed reminder' : 'Thu last call').join(', ')) + ' sent' : 'Waiting on buyer'}</span>`;
+  if (o.status === 'skipped' && o.skip) return `<span class="next">${esc(o.skip.reason)}</span>`;
+  return `<span class="next">Closed</span>`;
+}
+function board() {
+  const os = data.orders; const specs = [...new Set(os.map(o => o.specialist?.name).filter(Boolean))].sort();
+  const list = os.filter(o => (fSpec === 'All' || o.specialist?.name === fSpec) && (fStat === 'All' || (fStat === 'Open' ? open(o) : fStat === 'To do' ? (['assigned', 'ready'].includes(o.status) || toKey(o)) : true)));
+  const n = k => os.filter(o => o.status === k).length;
+  const approved = os.filter(o => o.status === 'approved');
+  app.innerHTML = `<div class="head"><h1>${os.length ? `${approved.length} of ${os.length} stores approved, ${os.filter(open).length} waiting on buyers` : 'No stores assigned this week yet'}</h1>${weekPicker()}</div>
+   <p class="meta" style="margin-top:6px">Approvals due ${esc(data.deadline)}.${cfg.email ? '' : ' Email is off: sending records the proposal and gives you the buyer link to share.'}</p>
+   ${os.length ? `<div class="strip" aria-hidden="true">${ORDER.map(k => n(k) ? `<i style="width:${n(k) / os.length * 100}%;background:${COLOR[k]}"></i>` : '').join('')}</div>
+   <div class="legend">${ORDER.filter(n).map(k => `<span style="--c:${COLOR[k]}">${STATUS[k]} ${n(k)}</span>`).join('')}</div>
+   <div class="stats"><div class="stat"><b>${money(os.reduce((a, o) => a + (o.total || 0), 0))}</b><span>on POs this week</span></div><div class="stat"><b>${money(approved.reduce((a, o) => a + (o.approval?.total ?? o.total ?? 0), 0))}</b><span>approved</span></div><div class="stat"><b>${n('assigned') + n('ready')}</b><span>not sent yet</span></div><div class="stat"><b>${os.filter(toKey).length}</b><span>to key into Cultivera</span></div></div>` : ''}
+   <form class="add" id="add"><div><label class="f" for="st">Add a store to this week</label><input id="st" type="text" list="stores" placeholder="Store name, as in 5RD" autocomplete="off" required><datalist id="stores">${(people.stores || []).map(s => `<option value="${esc(s.name)}">`).join('')}${(people.accounts || []).map(a => `<option value="${esc(a.store)}">`).join('')}</datalist></div>
+    <div><label class="f" for="sp">Specialist</label><select id="sp">${(people.specialists.length ? people.specialists : [me]).map(p => `<option value="${esc(p.email)}" ${p.email === me.email ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+    <div class="actions" style="margin:0"><button class="btn pri" type="submit">Add</button><button class="btn quiet" type="button" id="copy2">Copy from 2 weeks ago</button></div></form>
+   ${os.length ? `<div class="bar"><div class="seg" role="group" aria-label="Specialist">${['All', ...specs].map(x => `<button data-spec="${esc(x)}" class="${fSpec === x ? 'on' : ''}">${esc(x.split(' ')[0])}</button>`).join('')}</div><div class="seg" role="group" aria-label="Show">${['All', 'Open', 'To do'].map(x => `<button data-stat="${x}" class="${fStat === x ? 'on' : ''}">${x}</button>`).join('')}</div></div>
+   <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Specialist</th><th>Rep</th><th class="n">PO total</th><th>Status</th><th>Sent</th><th>Next step</th></tr></thead><tbody>
+   ${list.map(o => `<tr class="go" data-id="${o.id}"><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a>${o.auto ? ' <span class="meta">auto-approve</span>' : ''}</td><td data-l="Specialist">${esc(o.specialist?.name || '')}</td><td data-l="Rep">${esc(o.rep)}</td><td class="n" data-l="PO total">${money(o.total)}</td><td data-l="Status">${chip(o)}</td><td data-l="Sent" class="meta">${esc(when(o.sent?.at))}</td><td data-l="Next">${nextStep(o)}</td></tr>`).join('')}
+   </tbody></table></div>` : `<p class="lede">Add each store you're building this week, or copy the list from two weeks ago for biweekly stores.</p>`}`;
+  bindWeek();
+  app.querySelectorAll('[data-spec]').forEach(b => b.onclick = () => { fSpec = b.dataset.spec; board(); });
+  app.querySelectorAll('[data-stat]').forEach(b => b.onclick = () => { fStat = b.dataset.stat; board(); });
+  app.querySelectorAll('tr.go').forEach(r => r.onclick = e => { if (!e.target.closest('a')) location.hash = '#order/' + r.dataset.id; });
+  const store = $('#st'), sp = $('#sp');
+  $('#add').onsubmit = guard(async e => { e.preventDefault(); const p = people.specialists.find(x => x.email === sp.value) || me; const rep = (people.stores || []).find(s => s.name === store.value)?.rep || ''; const r = await api('assign', {week, rows: [{store: store.value, specialist: p.email, specialistName: p.name, rep}]}); flash(r.added ? 'Added.' : 'Already on this week, or paused under Accounts.'); route(); });
+  $('#copy2').onclick = guard(async () => { const prev = await api('week?w=' + day(week, -14)); if (!prev.orders.length) return flash('Nothing was assigned two weeks ago.', true); const r = await api('assign', {week, rows: prev.orders.map(o => ({store: o.store, specialist: o.specialist?.email, specialistName: o.specialist?.name, rep: o.rep}))}); flash(`Copied ${r.added} store${r.added === 1 ? '' : 's'}. Paused accounts were left out.`); route(); });
+}
+
+/* ---------- order detail ---------- */
+function csvRows(text) { const rows = []; let row = [], cell = '', q = false; for (let i = 0; i < text.length; i++) { const c = text[i]; if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; } else if (c === '"') q = true; else if (c === ',') { row.push(cell); cell = ''; } else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; } else cell += c; } if (cell || row.length) { row.push(cell); rows.push(row); } return rows.filter(r => r.some(x => x.trim())); }
+function readRecommendation(text) {
+  const rows = csvRows(text); const hi = rows.findIndex(r => r.some(c => /recommended order qty|order qty/i.test(c))); if (hi < 0) throw Error('This CSV has no "Recommended Order Qty" column. Use Download CSV in the dashboard Order Assistant.');
+  const h = rows[hi].map(c => c.trim().toLowerCase()); const col = re => h.findIndex(c => re.test(c));
+  const P = [h.indexOf('product'), h.indexOf('product name'), h.findIndex(c => /product/.test(c) && !/line|category|brand/.test(c))].find(x => x >= 0) ?? -1, R = col(/recommended order qty|^order qty/), U = col(/units ?\/ ?day|units per day/), S = col(/^stock$|current.*units|on.?hand/), O = col(/reorder/), T = col(/^status/);
+  if (P < 0) throw Error('This CSV has no Product column. Columns found: ' + rows[hi].join(', '));
+  const n = v => { const x = Number(String(v ?? '').replace(/[^0-9.\-]/g, '')); return Number.isFinite(x) ? x : null; };
+  return rows.slice(hi + 1).filter(r => r[P]?.trim() && !/^(total|order \d)/i.test(r[P])).map(r => ({product: r[P].trim(), rec: n(r[R]) || 0, upd: U >= 0 ? n(r[U]) : null, oh: S >= 0 ? n(r[S]) : null, rop: O >= 0 ? n(r[O]) : null, status: T >= 0 ? r[T] : ''}));
+}
+const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+async function orderView(id) {
+  const {order: o, detail: d} = await api('order/' + id);
+  const sent = !!o.sent, closed = ['approved', 'skipped', 'cancelled'].includes(o.status);
+  const rows = d.rows;
+  app.innerHTML = `<p><a href="#board">← Week of ${label(o.week)}</a></p>
+   <div class="head"><div><h1>${esc(o.store)}</h1><p class="meta" style="margin-top:6px">${esc(o.specialist?.name || '')}${o.rep ? ' · rep ' + esc(o.rep) : ''}${o.po?.orderNo ? ' · Cultivera #' + esc(o.po.orderNo) : ''}</p></div><div>${chip(o)}</div></div>
+   <div class="cols"><div>
+    <section class="step"><h3><em>1</em>Order Assistant recommendation ${o.rec ? `<span class="done">${o.rec.selected} products · ${o.rec.units} units</span>` : ''}</h3>
+     <p class="meta">Optional, but it's what gives buyers the "why". In the dashboard's Order Assistant, pick the store and use Download CSV.</p>
+     <div class="actions"><label class="btn quiet" for="rec">${o.rec ? 'Replace CSV' : 'Upload Order Assistant CSV'}</label><input type="file" id="rec" accept=".csv,text/csv" hidden>${o.rec ? `<span class="meta">${esc(o.rec.by)}, ${esc(when(o.rec.at))}</span>` : ''}</div></section>
+    <section class="step"><h3><em>2</em>Cultivera PO ${o.po ? `<span class="done">${o.po.lines} lines · ${o.po.units} units · ${money(o.po.total)}</span>` : ''}</h3>
+     <p class="meta">Build the order in Cultivera, download the purchase order PDF and upload it here. The buyer sees exactly what's on it.</p>
+     <div class="actions"><label class="btn ${o.po ? 'quiet' : 'pri'}" for="po">${o.po ? 'Replace PO' : 'Upload Cultivera PO (PDF)'}</label><input type="file" id="po" accept="application/pdf,.pdf" hidden>${o.po ? `<span class="meta">${esc(o.po.file)} · ${esc(o.po.by)}, ${esc(when(o.po.at))}</span>` : ''}</div>
+     <div id="powarn"></div>
+     ${rows.length ? `<div class="scroll" style="margin-top:12px"><table><thead><tr><th>Product</th><th class="n">Rec.</th><th class="n">${o.po ? 'PO' : 'Proposed'}</th><th>Buyer</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.strain)}<div class="meta">${esc(r.brand)} · ${esc(r.line)}</div></td><td class="n">${r.rec ?? '–'}</td><td class="n"><b>${r.units}</b>${r.rec !== null && r.rec !== r.units ? '<div class="meta">differs</div>' : ''}</td><td>${r.dec === 'adj' ? `<span class="state adj">Adjusted to ${r.adj}</span>` : r.dec === 'rm' ? '<span class="state rm">Removed</span>' : r.dec === 'ok' ? '<span class="state ok">Approved</span>' : '<span class="meta">–</span>'}${r.note ? `<div class="meta">“${esc(r.note)}”</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>
+    <section class="step"><h3><em>3</em>Buyer and note</h3>
+     <form id="who2"><div class="row2"><div><label class="f" for="bn">Buyer name</label><input id="bn" type="text" value="${esc(o.buyerName)}"></div><div><label class="f" for="be">Buyer emails</label><input id="be" type="text" value="${esc(o.buyers.join(', '))}" placeholder="buyer@store.com"></div></div>
+     <div class="row2" style="margin-top:10px"><div><label class="f" for="cc">Cc</label><input id="cc" type="text" value="${esc(o.cc.join(', '))}" placeholder="rep, fulfillment"></div><div><label class="f" for="nt">Note in the email (optional)</label><input id="nt" type="text" value="${esc(o.note)}" placeholder="e.g. CBD Drops are low this week"></div></div>
+     <div class="actions"><button class="btn quiet" type="submit">Save</button><span class="meta">Change the defaults for this store under Accounts.</span></div></form></section>
+    <section class="step"><h3><em>4</em>${sent ? 'Sent' : 'Preview and send'} ${sent ? `<span class="done">${esc(o.sent.by)}, ${esc(when(o.sent.at))} · ${esc(o.sent.email)}</span>` : ''}</h3>
+     <div class="actions"><button class="btn quiet" id="preview" ${o.po ? '' : 'disabled'}>Preview email</button>${!sent ? `<button class="btn pri" id="send" ${o.po ? '' : 'disabled'}>Send proposal</button>` : closed ? '' : `<button class="btn quiet" id="resend">Resend with a new link</button>`}</div>
+     <div id="mail"></div><div id="link"></div></section>
+   </div><div>
+    ${d.rules ? `<section class="step"><h3>Store rules</h3><ul class="meta" style="padding-left:18px;margin:6px 0 0">${d.rules.split('\n').filter(Boolean).map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>` : ''}
+    ${o.approval ? `<section class="step"><h3>Approved ${esc(o.approval.as === 'As-is' ? 'as proposed' : 'with ' + o.changes + ' change' + (o.changes === 1 ? '' : 's'))}</h3><p class="meta">${esc(o.approval.by || '')}, ${esc(when(o.approval.at))}${o.approval.total !== undefined && o.approval.total !== null ? ' · ' + money(o.approval.total) : ''}</p>${o.keyed ? `<p class="meta">Keyed: ${esc(o.keyed.by)}, ${esc(when(o.keyed.at))}</p>` : `<button class="btn pri" id="keyed">Keyed into Cultivera</button>`}</section>` : ''}
+    <section class="step"><h3>Status</h3><div class="actions">
+     ${!closed ? `<button class="btn quiet" data-st="approved">Approved by phone</button><button class="btn quiet" data-st="skipped">Skip cycle</button><button class="btn quiet" data-st="cancelled">Cancel</button>${open(o) ? '<button class="btn quiet" data-st="no-response">No response</button>' : ''}` : `<button class="btn quiet" data-st="reopen">Reopen</button>`}
+     ${!sent ? '<button class="btn quiet" id="remove">Remove from week</button>' : ''}</div></section>
+    <section class="step feed"><h3>Comments and activity</h3>
+     ${d.events.map(e => `<div class="ev ${e.kind === 'history' ? 'history' : e.side}"><b>${esc(e.who)}</b> <span class="meta">${esc(when(e.at))}</span><div>${esc(e.text)}</div></div>`).join('') || '<p class="meta">Nothing yet.</p>'}
+     <form id="cm" class="cmtform"><input type="text" id="ct" placeholder="Comment for the buyer and team"><button class="btn quiet">Post</button></form></section>
+   </div></div>`;
+  const reload = () => orderView(id);
+  $('#rec').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; const lines = readRecommendation(await f.text()); await api(`order/${id}/recommendation`, {updated: o.updated, lines, fileName: f.name, targetDays: 14}); flash(`Recommendation added: ${lines.filter(l => l.rec > 0).length} products.`); reload(); });
+  $('#po').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; if (f.size > 1800000) throw Error('That PDF is over 1.8 MB.'); flash('Reading the PO…'); const r = await api(`order/${id}/po`, {updated: o.updated, fileName: f.name, pdf: b64(await f.arrayBuffer())}); await reload(); if (r.warning) $('#powarn').innerHTML = `<p class="warnbox">${esc(r.warning)}</p>`; flash(`PO #${r.order.po.orderNo} read: ${r.order.po.lines} lines, ${money(r.order.po.total)}.`); });
+  $('#who2').onsubmit = guard(async e => { e.preventDefault(); await api(`order/${id}/edit`, {updated: o.updated, buyerName: $('#bn').value, buyers: $('#be').value, cc: $('#cc').value, note: $('#nt').value}); flash('Saved.'); reload(); });
+  $('#preview').onclick = guard(async () => { const m = await api(`order/${id}/compose`, {}); $('#mail').innerHTML = `<div class="mail"><div class="mh"><span>To</span><div>${esc(m.to.join(', ') || 'No buyer email yet')}</div>${m.cc.length ? `<span>Cc</span><div>${esc(m.cc.join(', '))}</div>` : ''}<span>Subject</span><div><b>${esc(m.subject)}</b></div>${m.attachment ? `<span>Attached</span><div>${esc(m.attachment)}</div>` : ''}</div><div class="mb">${m.html}</div></div>`; });
+  const send = async resend => { const r = await api(`order/${id}/send`, {resend}); await reload(); $('#link').innerHTML = `<p class="meta" style="margin-top:12px">${r.emailed ? 'Emailed. ' : 'Email is off, so nothing was emailed. '}Buyer link (private, replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(r.link).then(() => flash('Link copied.'), () => { $('#lk').select(); }); flash(r.order.status === 'approved' ? 'Sent and auto-approved.' : 'Proposal sent.'); };
+  $('#send') && ($('#send').onclick = guard(() => send(false)));
+  $('#resend') && ($('#resend').onclick = guard(() => send(true)));
+  $('#keyed') && ($('#keyed').onclick = guard(async () => { await api(`order/${id}/keyed`, {updated: o.updated}); flash('Marked as keyed.'); reload(); }));
+  app.querySelectorAll('[data-st]').forEach(b => b.onclick = guard(async () => { const to = b.dataset.st; let reason = ''; if (['skipped', 'cancelled'].includes(to)) { reason = window.prompt ? (prompt('Reason (the team sees this):') ?? null) : ''; if (reason === null) return; } await api(`order/${id}/status`, {updated: o.updated, to, reason}); reload(); }));
+  $('#remove') && ($('#remove').onclick = guard(async () => { await api(`order/${id}/remove`, {}); flash('Removed from this week.'); location.hash = '#board'; }));
+  $('#cm').onsubmit = guard(async e => { e.preventDefault(); const t = $('#ct').value.trim(); if (!t) return; await api(`order/${id}/comment`, {text: t}); reload(); });
+}
+
+/* ---------- due for approval (everyone) ---------- */
+function due() {
+  const list = data.orders.filter(o => open(o) || ['assigned', 'ready'].includes(o.status));
+  const reps = [...new Set(list.map(o => o.rep || 'No rep'))].sort();
+  app.innerHTML = `<div class="head"><h1>${list.length} VMI orders due for approval · ${money(list.reduce((a, o) => a + (o.total || 0), 0))}</h1>${weekPicker()}</div>
+   <p class="meta" style="margin-top:6px">Everyone at Sungrown sees this list. Cutoff ${esc(data.deadline)}. Non-VMI orders stay on the weekly orders-due email.</p>
+   ${reps.map(r => { const g = list.filter(o => (o.rep || 'No rep') === r); return `<div class="rep"><h2>${esc(r)} <span class="meta">${g.length} · ${money(g.reduce((a, o) => a + (o.total || 0), 0))}</span></h2><div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Specialist</th><th>Status</th><th>Last buyer activity</th><th class="n">PO total</th></tr></thead><tbody>${g.map(o => `<tr class="go" data-id="${o.id}"><td data-l="Store"><a href="#order/${o.id}">${esc(o.store)}</a></td><td data-l="Specialist">${esc(o.specialist?.name || '')}</td><td data-l="Status">${chip(o)}</td><td data-l="Activity" class="meta">${esc(when(o.lastBuyer)) || 'None yet'}</td><td class="n" data-l="PO total">${money(o.total)}</td></tr>`).join('')}</tbody></table></div></div>`; }).join('') || '<p class="lede">Nothing is waiting on a buyer.</p>'}`;
+  bindWeek();
+  app.querySelectorAll('tr.go').forEach(r => r.onclick = e => { if (!e.target.closest('a')) location.hash = '#order/' + r.dataset.id; });
+}
+
+/* ---------- reminders ---------- */
+async function reminders() {
+  const p = await api('reminders', {kind: remKind, week, preview: true});
+  const wed = remKind === 'wed';
+  app.innerHTML = `<div class="head"><h1>${p.count} store${p.count === 1 ? '' : 's'} get the ${wed ? 'Wednesday reminder' : 'Thursday last call'}</h1>${weekPicker()}</div>
+   <p class="meta" style="margin-top:6px">Send at 8:30 AM PT. Approved, skipped, cancelled and not-yet-sent stores are left out, and no store gets the same reminder twice. Each buyer gets a fresh private link.</p>
+   <div class="bar"><div class="seg"><button data-k="wed" class="${wed ? 'on' : ''}">Wednesday reminder</button><button data-k="thu" class="${wed ? '' : 'on'}">Thursday last call</button></div></div>
+   <div class="cols" style="margin-top:6px"><div>${p.count ? `<div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Buyer</th><th>Status</th><th class="n">PO total</th></tr></thead><tbody>${p.stores.map(s => `<tr><td data-l="Store">${esc(s.store)}</td><td data-l="Buyer" class="meta">${esc(s.buyers.join(', ') || 'No email')}</td><td data-l="Status">${chip(s)}</td><td class="n" data-l="PO total">${money(s.total)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="lede">Nobody needs this reminder right now.</p>'}</div>
+   <div><div class="mail"><div class="mh"><span>Subject</span><div><b>${esc(p.sample.subject)}</b></div></div><div class="mb" style="white-space:pre-line">${esc(p.sample.text)}</div></div>
+    <div class="actions"><button class="btn pri" id="rs" ${p.count ? '' : 'disabled'}>Send ${p.count} now</button></div>${p.email ? '' : '<p class="meta">Email is off: this records the reminders and refreshes links, but sends nothing.</p>'}</div></div>`;
+  bindWeek();
+  app.querySelectorAll('[data-k]').forEach(b => b.onclick = guard(async () => { remKind = b.dataset.k; reminders(); }));
+  $('#rs') && ($('#rs').onclick = guard(async () => { $('#rs').disabled = true; const r = await api('reminders', {kind: remKind, week}); flash(`${r.sent.length} sent${r.failed.length ? ', ' + r.failed.length + ' failed: ' + r.failed.map(f => f.store + ' (' + f.error + ')').join('; ') : ''}.`, !!r.failed.length); route(); }));
+}
+
+/* ---------- to key in ---------- */
+async function keyView() {
+  const list = data.orders.filter(toKey);
+  const details = await Promise.all(list.map(o => api('order/' + o.id)));
+  app.innerHTML = `<div class="head"><h1>${list.length} approved order${list.length === 1 ? '' : 's'} to key into Cultivera</h1>${weekPicker()}</div>
+   <p class="meta" style="margin-top:6px">Only orders the buyer changed are here. Orders approved as proposed close on their own.</p>
+   ${details.map(({order: o, detail: d}) => { const ch = d.rows.filter(r => r.dec === 'rm' || (r.dec === 'adj' && r.adj !== r.units)); return `<div class="rep"><h2><a href="#order/${o.id}">${esc(o.store)}</a> <span class="meta">#${esc(o.po?.orderNo || '')} · ${esc(o.specialist?.name || '')} · approved ${esc(when(o.approval?.at))}</span></h2>
+    <div class="scroll"><table><thead><tr><th>Product</th><th class="n">On PO</th><th class="n">Change to</th><th>Buyer note</th></tr></thead><tbody>${ch.map(r => `<tr><td>${esc(r.product)}</td><td class="n">${r.units}</td><td class="n"><b>${r.dec === 'rm' ? 'Remove' : r.adj}</b></td><td class="meta">${esc(r.note)}</td></tr>`).join('')}</tbody></table></div>
+    <div class="actions"><button class="btn pri" data-keyed="${o.id}" data-u="${esc(o.updated)}">Keyed into Cultivera</button></div></div>`; }).join('') || '<p class="lede">All caught up.</p>'}`;
+  bindWeek();
+  app.querySelectorAll('[data-keyed]').forEach(b => b.onclick = guard(async () => { await api(`order/${b.dataset.keyed}/keyed`, {updated: b.dataset.u}); flash('Marked as keyed.'); route(); }));
+}
+
+/* ---------- accounts ---------- */
+function accounts() {
+  const accts = people.accounts || [];
+  const edit = (a = {}) => `<form id="acct" class="step"><h3>${a.store ? esc(a.store) : 'Store settings'}</h3>
+   <div class="row2"><div><label class="f" for="as">Store</label><input id="as" type="text" list="stores2" value="${esc(a.store || '')}" required><datalist id="stores2">${(people.stores || []).map(s => `<option value="${esc(s.name)}">`).join('')}</datalist></div><div><label class="f" for="ar">Rep</label><input id="ar" type="text" value="${esc(a.rep || '')}"></div></div>
+   <div class="row2" style="margin-top:10px"><div><label class="f" for="an">Buyer name</label><input id="an" type="text" value="${esc(a.buyerName || '')}"></div><div><label class="f" for="ab">Buyer emails</label><input id="ab" type="text" value="${esc((a.buyers || []).join(', '))}"></div></div>
+   <div class="row2" style="margin-top:10px"><div><label class="f" for="ac">Cc on proposals</label><input id="ac" type="text" value="${esc((a.cc || []).join(', '))}"></div><div><label class="f" for="ap">Paused until</label><input id="ap" type="date" value="${esc(a.pauseUntil || '')}"></div></div>
+   <div style="margin-top:10px"><label class="f" for="au"><input id="au" type="checkbox" ${a.auto ? 'checked' : ''}> Auto-approve: proposals close as approved when sent</label></div>
+   <div style="margin-top:10px"><label class="f" for="rl">Store rules (one per line; shown to the buyer and the specialist)</label><textarea id="rl">${esc(a.rules || '')}</textarea></div>
+   <div class="actions"><button class="btn pri">Save store</button></div></form>`;
+  app.innerHTML = `<div class="head"><h1>Store accounts</h1></div><p class="lede">Buyer contacts, Cc lists, pauses, auto-approval and store rules. New proposals pick these up automatically.</p>
+   <div class="cols"><div><div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Buyers</th><th>Settings</th></tr></thead><tbody>${accts.map((a, i) => `<tr class="go" data-i="${i}"><td data-l="Store"><b>${esc(a.store)}</b></td><td data-l="Buyers" class="meta">${esc((a.buyers || []).join(', '))}</td><td data-l="Settings" class="meta">${[a.auto ? 'Auto-approve' : '', a.pauseUntil ? 'Paused until ' + label(a.pauseUntil) : ''].filter(Boolean).join(' · ')}</td></tr>`).join('') || '<tr><td class="meta">No store settings yet.</td></tr>'}</tbody></table></div></div><div id="ed">${edit()}</div></div>`;
+  const bind = () => { $('#acct').onsubmit = guard(async e => { e.preventDefault(); await api('account', {store: $('#as').value, rep: $('#ar').value, buyerName: $('#an').value, buyers: $('#ab').value, cc: $('#ac').value, pauseUntil: $('#ap').value, auto: $('#au').checked, rules: $('#rl').value}); people = await api('people'); flash('Saved.'); accounts(); }); };
+  bind();
+  app.querySelectorAll('tr.go').forEach(r => r.onclick = () => { $('#ed').innerHTML = edit(accts[+r.dataset.i]); bind(); });
+}
+
+start();

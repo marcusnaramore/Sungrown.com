@@ -8,6 +8,7 @@ export const DEMO_STAFF={
  'finance@demo.example':{name:'Morgan · Finance',role:'finance'},
  'rep@demo.example':{name:'Sam · Sales rep',role:'rep'},
  'lead@demo.example':{name:'Taylor · Leadership',role:'lead'},
+ 'vmi@demo.example':{name:'Jordan · VMI specialist',role:'vmi'},
 };
 const uid=()=>crypto.randomUUID();
 const now=()=>new Date().toISOString();
@@ -30,12 +31,12 @@ const policy=async env=>JSON.parse((await q(env,"SELECT data FROM configuration 
 const helpers=()=>({q,fail,json,clean,email,hash,uid,now,limit,html,washingtonDate,rolesOf,deliver});
 const rolesOf=member=>Array.isArray(member.roles)?member.roles:[member.role];
 // Staff sign-in is shared by the returns workspace and the Academy (/academy/).
-const SIGNIN_DESTINATIONS=['/admin/returns/','/academy/'];
+const SIGNIN_DESTINATIONS=['/admin/returns/','/academy/','/vmi/team/'];
 const safeNext=value=>SIGNIN_DESTINATIONS.includes(value)?value:null;
 const sessionHours=env=>{const h=Number(env.STAFF_SESSION_HOURS);return Number.isFinite(h)&&h>=1?Math.min(h,24*30):8;};
 export {staff as staffSession,staffMap,rolesOf,sessionHours};
 const staffMap=env=>env.RETURNS_MODE==='preview'?DEMO_STAFF:JSON.parse(env.RETURNS_STAFF||'{}');
-async function staff(req,env,roles){const raw=cookieValue(req,'sg_staff');if(!raw)fail('Sign in required.',401);const s=await q(env,'SELECT * FROM staff_sessions WHERE hash=? AND expires>?',await hash(raw),Date.now()).first();const member=s&&staffMap(env)[s.email];if(!member||!rolesOf(member).some(role=>['rep','owner','finance','lead','manager'].includes(role)))fail('Sign in required.',401);if(roles&&!roles.some(role=>rolesOf(member).includes(role)))fail('Your role cannot perform this action.',403);if(!['GET','HEAD'].includes(req.method)&&req.headers.get('x-csrf-token')!==s.csrf)fail('Refresh this page and try again.',403);return {...member,email:s.email,csrf:s.csrf};}
+async function staff(req,env,roles){const raw=cookieValue(req,'sg_staff');if(!raw)fail('Sign in required.',401);const s=await q(env,'SELECT * FROM staff_sessions WHERE hash=? AND expires>?',await hash(raw),Date.now()).first();const member=s&&staffMap(env)[s.email];if(!member||!rolesOf(member).some(role=>['rep','owner','finance','lead','manager','vmi'].includes(role)))fail('Sign in required.',401);if(roles&&!roles.some(role=>rolesOf(member).includes(role)))fail('Your role cannot perform this action.',403);if(!['GET','HEAD'].includes(req.method)&&req.headers.get('x-csrf-token')!==s.csrf)fail('Refresh this page and try again.',403);return {...member,email:s.email,csrf:s.csrf};}
 async function limit(req,env,scope,max){const key=await hash(scope+'|'+(req.headers.get('cf-connecting-ip')||env.TEST_IP||'local'));const w=Math.floor(Date.now()/HOUR);await q(env,'INSERT INTO rate_limits(key,window,count) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN window=excluded.window THEN count+1 ELSE 1 END,window=excluded.window',key,w).run();if((await q(env,'SELECT count FROM rate_limits WHERE key=?',key).first()).count>max)fail('Too many requests. Please try again in an hour.',429);}
 function safeClaim(c){return {ref:c.ref,store:c.store,status:c.status,owner:c.ownerName||null,nextAction:c.nextAction,nextUpdate:c.nextUpdate,approvedCents:c.decision==='approved'?c.approvedCents:null,paymentDate:c.paymentDate||null,paymentMethod:c.paymentMethod||null,publicUpdates:c.publicUpdates||[],created:c.created,disposition:c.disposition,decision:c.decision,retailerRequestedCents:c.retailerRequestedCents??null,dispositionPreference:c.dispositionPreference||null,paymentPreference:c.paymentPreference||null,trustTier:!!c.trustTier,creditOrder:c.creditOrder||null,creditStatus:c.creditStatus||null,lines:(c.lines||[]).map(l=>({tsid:l.tsid,product:l.product||null,qty:l.qty,orderNumber:l.orderNumber||null,delivered:l.delivered||null,lineCents:l.lineCents??null,withinWindow:l.found?l.withinWindow:null,found:!!l.found,issue:l.issue||null,note:l.note||null}))};}
 async function link(env,id){const raw=token();await q(env,'INSERT INTO claim_links(hash,claim_id,expires) VALUES(?,?,?)',await hash(raw),id,Date.now()+7*DAY).run();return raw;}
