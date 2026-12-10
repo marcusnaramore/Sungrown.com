@@ -88,3 +88,12 @@ Access is managed at **/admin/users/** by Admins (see `staff/directory.mjs`).
 - Returns is closed to Marketing, VMI Specialist and View only.
 - `RETURNS_STAFF` still works as the starting and emergency list. Anyone there with `lead` always stays Admin.
 - Turning someone off signs them out everywhere. Every change is logged on the page.
+
+## Importing the plan from the lead engine
+
+Board → **Import plan from lead engine** reads the `VMI Plan` tab (headers in row 1: Week, Proposal Monday, Store, Sungrown ID, VMI specialist, Lead value, Store rep, Lead type), previews it by week, then adds one entry per store + Proposal Monday. Stores already on the board are skipped (and get the lead value if they had none), so importing twice is safe.
+
+Connect the sheet with one of these Cloudflare variables:
+- `VMI_PLAN_SERVICE_ACCOUNT` (secret): the JSON key of a Google service account; share the sheet with its email as Viewer. Private.
+- `VMI_PLAN_CSV_URL`: File → Share → Publish to web → VMI Plan → CSV. Anyone with that link can read the tab.
+Without either, specialists can upload the tab as a CSV on the same screen.

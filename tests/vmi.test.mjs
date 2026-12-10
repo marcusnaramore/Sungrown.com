@@ -120,3 +120,48 @@ test('auto-approve accounts close on send; paused accounts are not assigned', as
   await t.vmi(`order/${o.id}/po`, {updated: o.updated, pdf: fakePO(LINES, {store: 'Auto Fictional'}).toString('base64')}, staff);
   const r = await t.vmi(`order/${o.id}/send`, {}, staff); assert.equal(r.body.order.status, 'approved'); assert.ok(r.body.order.keyed);
 });
+
+import {parsePlan as planParse, parseMonday as planMonday, csvRows as planCsvRows} from '../vmi/plan.mjs';
+const PLAN = `Week,Proposal Monday,Store,Sungrown ID,Account,Store rep,Point rep,Support reps,Lead type,VMI specialist,Lead value,Inventory source,Proposal sent
+W50,Mon Dec 7,Pretend Pines - North,WA - 901,Pretend Pines,Sam Fictional,,,Scheduled,Jordan,"$1,400",,FALSE
+W50,Mon Dec 7,Make Believe Market,WA - 902,Make Believe,Sam Fictional,,,Recover,Avery,$2500,,FALSE
+W51,Mon Dec 14,Pretend Pines - North,WA - 901,Pretend Pines,Sam Fictional,,,Scheduled,Jordan,"$1,300",,FALSE
+W49,Mon Nov 30,Old Week Store,WA - 903,Old,Sam,,,Scheduled,Jordan,$900,,FALSE
+,Someday,Broken Date Store,WA - 904,Broken,Sam,,,Scheduled,Jordan,$100,,FALSE`;
+
+test('reads the lead engine VMI Plan by header name, including year-less Mondays', () => {
+  const today = new Date('2026-12-09T12:00:00Z');
+  assert.equal(planMonday('Mon Dec 7', 'W50', today), '2026-12-07');
+  assert.equal(planMonday('Mon Jan 4', 'W1', new Date('2026-12-28T12:00:00Z')), '2027-01-04');
+  assert.equal(planMonday('2026-12-09', '', today), '2026-12-07');
+  assert.equal(planMonday('12/14/2026', '', today), '2026-12-14');
+  const {rows, problems} = planParse(planCsvRows(PLAN), today);
+  assert.equal(rows.length, 4); assert.equal(problems.length, 1); assert.match(problems[0], /Broken Date Store/);
+  assert.deepEqual(rows[0], {week: '2026-12-07', weekLabel: 'W50', store: 'Pretend Pines - North', sungrownId: 'WA - 901', specialist: 'Jordan', leadValue: 1400, rep: 'Sam Fictional', leadType: 'Scheduled'});
+  assert.match(planParse([['Store', 'Week']]).problems[0], /Missing columns: Proposal Monday, VMI specialist/);
+});
+
+test('imports the plan onto the board once, with specialists and lead values', async () => {
+  const t = setup(), auth = await t.login('vmi'), mk = await t.login('marketing');
+  const week = weekOf();
+  // the sheet isn't connected in this test, so the CSV comes from an upload (or the published link below)
+  assert.equal((await t.vmi('plan/preview', {from: '2026-12-07'}, auth)).status, 409);
+  const csv = PLAN.replaceAll('Mon Dec 7', week).replaceAll('Mon Dec 14', new Date(Date.parse(week + 'T12:00:00Z') + 7 * 864e5).toISOString().slice(0, 10)).replace('Mon Nov 30', '2000-01-03');
+  await t.vmi('assign', {week, rows: [{store: 'Make Believe Market'}]}, auth);
+  const pre = await t.vmi('plan/preview', {from: week, csv}, auth); assert.equal(pre.status, 200, JSON.stringify(pre.body));
+  assert.equal(pre.body.weeks.length, 2);
+  const w1 = pre.body.weeks[0]; assert.equal(w1.stores, 2); assert.equal(w1.new, 1); assert.equal(w1.onBoard, 1); assert.equal(w1.leadValue, 3900);
+  assert.deepEqual(w1.bySpecialist.map(s => s.name).sort(), ['Avery', 'Jordan · VMI specialist']); assert.deepEqual(w1.unmatched, ['Avery']);
+  assert.equal((await t.vmi('plan/import', {from: week, csv}, mk)).status, 403);
+  const imp = await t.vmi('plan/import', {from: week, csv, weeks: [week]}, auth); assert.equal(imp.body.added, 1); assert.equal(imp.body.linked, 1);
+  const again = await t.vmi('plan/import', {from: week, csv}, auth); assert.equal(again.body.added, 1, 'only the second week is new'); assert.equal(again.body.linked, 0);
+  assert.equal((await t.vmi('plan/import', {from: week, csv}, auth)).body.added, 0, 'importing twice adds nothing');
+  const board = (await t.vmi('week?w=' + week, undefined, auth)).body.orders;
+  const pines = board.find(o => o.store === 'Pretend Pines - North');
+  assert.equal(pines.specialist.email, 'vmi@demo.example'); assert.equal(pines.rep, 'Sam Fictional'); assert.deepEqual([pines.lead.value, pines.lead.type, pines.lead.sungrownId], [1400, 'Scheduled', 'WA - 901']);
+  assert.equal(board.find(o => o.store === 'Make Believe Market').lead.value, 2500);
+  // the published-CSV link works the same way
+  const orig = globalThis.fetch; t.env.VMI_PLAN_CSV_URL = 'https://docs.google.example/pub?output=csv';
+  try { globalThis.fetch = async () => new Response(csv); const r = await t.vmi('plan/preview', {from: week}, auth); assert.equal(r.body.source, 'csv-link'); assert.equal(r.body.weeks[0].new, 0); }
+  finally { globalThis.fetch = orig; }
+});

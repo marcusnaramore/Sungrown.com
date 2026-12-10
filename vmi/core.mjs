@@ -3,6 +3,7 @@
 // Buyer side (/vmi/order/#<link>) uses a private per-order link; only its hash is stored.
 // This repository is public: store names, buyer emails, POs and prices live only in D1.
 import {staffSession, staffDirectory, rolesOf} from '../returns/core.mjs';
+import {csvRows as planCsv, parsePlan, readPlan, planSource, matchSpecialist} from './plan.mjs';
 import {parsePO, splitProduct, matchRecommendation} from './po.mjs';
 import {sendMail, emailEnabled, addresses} from './mail.mjs';
 
@@ -117,7 +118,7 @@ function staffView(o) {
   return {id: o.id, week: o.week, store: o.store, status: o.status, specialist: o.specialist, rep: o.rep, buyerName: o.buyerName, buyers: o.buyers || [], cc: o.cc || [], note: o.note || '', auto: !!o.auto,
     rec: o.rec ? {lines: o.rec.lines.length, selected: o.rec.lines.filter(l => l.rec > 0).length, units: o.rec.lines.reduce((x, l) => x + (l.rec || 0), 0), at: o.rec.at, by: o.rec.by, asOf: o.rec.asOf || ''} : null,
     po: o.po ? {orderNo: o.po.orderNo, store: o.po.store, lines: o.po.lines.length, units: o.po.units, total: o.po.total, discount: o.po.discount, file: o.po.fileName, at: o.po.at, by: o.po.by} : null,
-    sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, skip: o.skip || null, viewed: o.viewed || null,
+    lead: o.lead || null, sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, skip: o.skip || null, viewed: o.viewed || null,
     total: o.po ? o.po.total : null, changes: a.changed.length, lastBuyer: o.lastBuyer || null, updated: o._updated};
 }
 function buyerView(o, evs) {
@@ -126,6 +127,59 @@ function buyerView(o, evs) {
     summary: summary(o), rows: a.rows.map(({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note}) => ({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note})),
     discount: o.po?.discount || 0, poTotal: o.po?.total ?? null, approval: o.approval || null, skip: o.skip || null, rules: (o.rules || '').split('\n').filter(Boolean),
     comments: evs.filter(e => e.kind === 'comment').map(e => ({at: e.at, who: e.who, side: e.side, text: e.text}))};
+}
+
+/* ---------- import the VMI Plan from the lead engine sheet ---------- */
+// Preview groups the plan by Proposal Monday; import creates one board entry per store + week.
+// Stores already on the board that week are skipped, so importing twice is safe. If such an entry has
+// no lead value yet, the plan's lead value is attached so lead -> proposal -> approval can be compared.
+async function importPlan(env, me, b, commit) {
+  let table, source;
+  if (typeof b.csv === 'string' && b.csv.trim()) { table = planCsv(b.csv.slice(0, 2000000)); source = 'upload'; }
+  else ({table, source} = await readPlan(env));
+  if (!table) fail('The lead engine is not connected yet. Upload the VMI Plan tab as a CSV, or ask an Admin to connect it.', 409);
+  const {rows, problems} = parsePlan(table);
+  const from = weekOf(b.from);
+  const only = Array.isArray(b.weeks) ? b.weeks.filter(w => /^\d{4}-\d{2}-\d{2}$/.test(w)) : null;
+  const plan = rows.filter(r => r.week >= from && (!only || only.includes(r.week)));
+  const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
+  const pool = [...people.filter(p => p.roles.some(r => ['vmi', 'lead'].includes(r))), ...people];
+  const weeks = new Map();
+  for (const r of plan) {
+    if (!weeks.has(r.week)) {
+      const onBoard = new Map((await q(env, 'SELECT id,store,data FROM vmi_orders WHERE week=?', r.week).all()).results.map(x => [x.store.toLowerCase(), x]));
+      weeks.set(r.week, {week: r.week, label: r.weekLabel, rows: [], onBoard, seen: new Set()});
+    }
+    weeks.get(r.week).rows.push(r);
+  }
+  const out = []; let added = 0, linked = 0;
+  for (const w of [...weeks.values()].sort((a, b) => a.week.localeCompare(b.week))) {
+    const summary = {week: w.week, label: w.label, deadline: deadline(w.week), stores: 0, new: 0, onBoard: 0, paused: 0, leadValue: 0, bySpecialist: {}, unmatched: []};
+    for (const r of w.rows) {
+      const key = r.store.toLowerCase(); if (w.seen.has(key)) continue; w.seen.add(key);
+      summary.stores++; summary.leadValue += r.leadValue || 0;
+      const spec = matchSpecialist(r.specialist, pool) || {email: me.email, name: me.name};
+      const name = spec.name || 'Unassigned'; summary.bySpecialist[name] = (summary.bySpecialist[name] || 0) + 1;
+      if (!spec.email && r.specialist && !summary.unmatched.includes(r.specialist)) summary.unmatched.push(r.specialist);
+      const lead = {value: r.leadValue, type: r.leadType || '', sungrownId: r.sungrownId || '', weekLabel: r.weekLabel || '', source: source === 'upload' ? 'lead engine (CSV upload)' : 'lead engine', at: now(), by: me.name};
+      const existing = w.onBoard.get(key);
+      if (existing) {
+        summary.onBoard++;
+        if (commit) { const d = JSON.parse(existing.data); if (!d.lead) { d.lead = lead; await q(env, 'UPDATE vmi_orders SET data=?,updated=? WHERE id=?', JSON.stringify(d), now(), existing.id).run(); linked++; } }
+        continue;
+      }
+      const acct = await account(env, r.store);
+      if (acct.pauseUntil && acct.pauseUntil > w.week) { summary.paused++; continue; }
+      summary.new++;
+      if (!commit) continue;
+      const o = {specialist: {email: spec.email, name}, rep: clean(r.rep, 120) || acct.rep || '', buyerName: acct.buyerName || '', buyers: addresses(acct.buyers || []), cc: addresses(acct.cc || []), rules: acct.rules || '', auto: !!acct.auto, decisions: {}, lead};
+      await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), w.week, clean(r.store, 160), 'assigned', null, JSON.stringify(o), now(), now()).run();
+      added++;
+    }
+    summary.bySpecialist = Object.entries(summary.bySpecialist).map(([name, count]) => ({name, count})).sort((a, b) => b.count - a.count);
+    out.push(summary);
+  }
+  return {source, connected: !!planSource(env), from, weeks: out, problems: problems.slice(0, 20), added, linked};
 }
 
 /* ---------- demo data (preview only, fictional) ---------- */
@@ -243,6 +297,8 @@ export async function handle(req, env) {
       }
       return json({added, week});
     }
+
+    if ((path === 'plan/preview' || path === 'plan/import') && req.method === 'POST') return json(await importPlan(env, me, await body(), path === 'plan/import'));
 
     if (path === 'account' && req.method === 'POST') {
       const b = await body(); const store = clean(b.store, 160); if (!store) fail('Choose a store.');

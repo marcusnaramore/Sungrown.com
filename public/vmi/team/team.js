@@ -71,7 +71,7 @@ async function route() {
   const [view, id] = (location.hash.slice(1) || 'board').split('/');
   await loadWeek();
   nav.innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${view === k ? 'on' : ''}">${l}${k === 'due' ? `<b>${data.orders.filter(o => open(o) || ['assigned', 'ready'].includes(o.status)).length}</b>` : k === 'key' && data.orders.some(toKey) ? `<b>${data.orders.filter(toKey).length}</b>` : ''}</a>`).join('');
-  ({board, due, reminders, key: keyView, accounts, order: () => orderView(id)}[view] || board)();
+  ({board, due, reminders, key: keyView, accounts, plan: guard(planView), order: () => orderView(id)}[view] || board)();
   app.focus({preventScroll: true});
 }
 window.addEventListener('hashchange', guard(route));
@@ -89,6 +89,46 @@ function nextStep(o) {
   if (o.status === 'skipped' && o.skip) return `<span class="next">${esc(o.skip.reason)}</span>`;
   return `<span class="next">Closed</span>`;
 }
+// Lead -> proposal -> approval, for stores that came from the lead engine (as on the Performance Tracker).
+function funnel(os) {
+  const led = os.filter(o => o.lead && o.lead.value !== null && o.lead.value !== undefined); if (!led.length) return '';
+  const sum = f => led.reduce((a, o) => a + (f(o) || 0), 0);
+  const lead = sum(o => o.lead.value), prop = sum(o => o.total), appr = sum(o => o.status === 'approved' ? (o.approval?.total ?? o.total) : 0);
+  const pct = (a, b) => b ? ` (${Math.round(a / b * 100)}%)` : '';
+  return `<p class="meta" style="margin:-4px 0 14px">From the lead engine, ${led.length} store${led.length === 1 ? '' : 's'}: lead <b>${money(lead)}</b> → proposed <b>${money(prop)}</b>${pct(prop, lead)} → approved <b>${money(appr)}</b>${pct(appr, lead)}</p>`;
+}
+
+/* ---------- import the plan from the lead engine ---------- */
+let planCsvText = null;
+async function planView() {
+  app.innerHTML = `<div class="head"><h1>Import plan from lead engine</h1></div><p class="meta">Reading the VMI Plan tab…</p>`;
+  let r;
+  try { r = await api('plan/preview', {from: week, ...(planCsvText ? {csv: planCsvText} : {})}); }
+  catch (e) { if (e.status !== 409) throw e; r = null; }
+  const upload = `<p class="meta" style="margin-top:14px">${r && r.connected ? 'Or use' : 'The lead engine isn’t connected yet. Use'} a CSV instead: in the sheet, open the VMI Plan tab, File → Download → CSV, then choose it here.</p><input type="file" id="plancsv" accept=".csv,text/csv">`;
+  if (!r) { app.innerHTML = `<div class="head"><h1>Import plan from lead engine</h1></div>${upload}`; bindUpload(); return; }
+  const ws = r.weeks;
+  app.innerHTML = `<div class="head"><h1>Import plan from lead engine</h1></div>
+   <p class="lede">${ws.length ? `From the week of ${esc(label(r.from))}. Stores already on the board are skipped, so it’s safe to import again.` : 'Nothing in the plan from this week on.'}${r.source === 'upload' ? ' Using the CSV you chose.' : ''}</p>
+   ${r.problems.length ? `<div class="warnbox">${r.problems.map(esc).join('<br>')}</div>` : ''}
+   ${ws.map(w => `<section class="step"><h3><label style="display:flex;gap:10px;align-items:center"><input type="checkbox" data-pw="${w.week}" ${w.new ? 'checked' : 'disabled'}> ${esc(w.label || '')} · Proposals Monday ${esc(label(w.week))}</label></h3>
+     <p class="meta">${w.stores} store${w.stores === 1 ? '' : 's'} · lead ${money(w.leadValue)} · <b>${w.new} new</b>${w.onBoard ? `, ${w.onBoard} already on the board` : ''}${w.paused ? `, ${w.paused} paused` : ''}</p>
+     <div class="checks">${w.bySpecialist.map(s => `<span class="tag">${esc(s.name)} · ${s.count}</span>`).join('')}</div>
+     ${w.unmatched.length ? `<p class="meta">Not on the Users page yet, so assigned by name only: ${esc(w.unmatched.join(', '))}</p>` : ''}</section>`).join('')}
+   <div class="actions">${ws.some(w => w.new) ? '<button class="btn pri" id="doimport">Import</button>' : ''}<a class="btn quiet" href="#board">Back to board</a></div>${upload}`;
+  bindUpload();
+  const go = $('#doimport'); if (go) go.onclick = guard(async () => {
+    const weeks = [...app.querySelectorAll('[data-pw]:checked')].map(i => i.dataset.pw); if (!weeks.length) return flash('Tick at least one week.', true);
+    go.disabled = true;
+    const res = await api('plan/import', {from: week, weeks, ...(planCsvText ? {csv: planCsvText} : {})});
+    planCsvText = null; flash(`Added ${res.added} store${res.added === 1 ? '' : 's'}${res.linked ? `; added lead values to ${res.linked} already on the board` : ''}.`);
+    week = weeks[0]; location.hash = '#board'; route();
+  });
+}
+function bindUpload() {
+  const f = $('#plancsv'); if (f) f.onchange = guard(async () => { const file = f.files[0]; if (!file) return; if (file.size > 2000000) throw Error('That file is too big for a plan.'); planCsvText = await file.text(); planView(); });
+}
+
 function board() {
   const os = data.orders; const specs = [...new Set(os.map(o => o.specialist?.name).filter(Boolean))].sort();
   const list = os.filter(o => (fSpec === 'All' || o.specialist?.name === fSpec) && (fStat === 'All' || (fStat === 'Open' ? open(o) : fStat === 'To do' ? (['assigned', 'ready'].includes(o.status) || toKey(o)) : true)));
@@ -98,13 +138,13 @@ function board() {
    <p class="meta" style="margin-top:6px">Approvals due ${esc(data.deadline)} (Tuesday). Wednesday is late; last call ${esc(data.lastCall)}.${cfg.email ? '' : ' Email is off: sending records the proposal and gives you the buyer link to share.'}</p>
    ${os.length ? `<div class="strip" aria-hidden="true">${ORDER.map(k => n(k) ? `<i style="width:${n(k) / os.length * 100}%;background:${COLOR[k]}"></i>` : '').join('')}</div>
    <div class="legend">${ORDER.filter(n).map(k => `<span style="--c:${COLOR[k]}">${STATUS[k]} ${n(k)}</span>`).join('')}</div>
-   <div class="stats"><div class="stat"><b>${money(os.reduce((a, o) => a + (o.total || 0), 0))}</b><span>on POs this week</span></div><div class="stat"><b>${money(approved.reduce((a, o) => a + (o.approval?.total ?? o.total ?? 0), 0))}</b><span>approved</span></div><div class="stat"><b>${n('assigned') + n('ready')}</b><span>not sent yet</span></div><div class="stat"><b>${os.filter(toKey).length}</b><span>to key into Cultivera</span></div></div>` : ''}
+   <div class="stats"><div class="stat"><b>${money(os.reduce((a, o) => a + (o.total || 0), 0))}</b><span>on POs this week</span></div><div class="stat"><b>${money(approved.reduce((a, o) => a + (o.approval?.total ?? o.total ?? 0), 0))}</b><span>approved</span></div><div class="stat"><b>${n('assigned') + n('ready')}</b><span>not sent yet</span></div><div class="stat"><b>${os.filter(toKey).length}</b><span>to key into Cultivera</span></div></div>${funnel(os)}` : ''}
    <form class="add" id="add"><div><label class="f" for="st">Add a store to this week</label><input id="st" type="text" list="stores" placeholder="Store name, as in 5RD" autocomplete="off" required><datalist id="stores">${(people.stores || []).map(s => `<option value="${esc(s.name)}">`).join('')}${(people.accounts || []).map(a => `<option value="${esc(a.store)}">`).join('')}</datalist></div>
     <div><label class="f" for="sp">Specialist</label><select id="sp">${(people.specialists.length ? people.specialists : [me]).map(p => `<option value="${esc(p.email)}" ${p.email === me.email ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
-    <div class="actions" style="margin:0"><button class="btn pri" type="submit">Add</button><button class="btn quiet" type="button" id="copy2">Copy from 2 weeks ago</button></div></form>
+    <div class="actions" style="margin:0"><button class="btn pri" type="submit">Add</button><button class="btn quiet" type="button" id="copy2">Copy from 2 weeks ago</button><button class="btn" type="button" id="planbtn">Import plan from lead engine</button></div></form>
    ${os.length ? `<div class="bar"><div class="seg" role="group" aria-label="Specialist">${['All', ...specs].map(x => `<button data-spec="${esc(x)}" class="${fSpec === x ? 'on' : ''}">${esc(x.split(' ')[0])}</button>`).join('')}</div><div class="seg" role="group" aria-label="Show">${['All', 'Open', 'To do'].map(x => `<button data-stat="${x}" class="${fStat === x ? 'on' : ''}">${x}</button>`).join('')}</div></div>
    <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Specialist</th><th>Rep</th><th class="n">PO total</th><th>Status</th><th>Sent</th><th>Next step</th></tr></thead><tbody>
-   ${list.map(o => `<tr class="go" data-id="${o.id}"><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a>${o.auto ? ' <span class="meta">auto-approve</span>' : ''}</td><td data-l="Specialist">${esc(o.specialist?.name || '')}</td><td data-l="Rep">${esc(o.rep)}</td><td class="n" data-l="PO total">${money(o.total)}</td><td data-l="Status">${chip(o)}</td><td data-l="Sent" class="meta">${esc(when(o.sent?.at))}</td><td data-l="Next">${nextStep(o)}</td></tr>`).join('')}
+   ${list.map(o => `<tr class="go" data-id="${o.id}"><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a>${o.auto ? ' <span class="meta">auto-approve</span>' : ''}${o.lead ? `<br><span class="meta">Lead ${money(o.lead.value)}${o.lead.type ? ' · ' + esc(o.lead.type) : ''}</span>` : ''}</td><td data-l="Specialist">${esc(o.specialist?.name || '')}</td><td data-l="Rep">${esc(o.rep)}</td><td class="n" data-l="PO total">${money(o.total)}</td><td data-l="Status">${chip(o)}</td><td data-l="Sent" class="meta">${esc(when(o.sent?.at))}</td><td data-l="Next">${nextStep(o)}</td></tr>`).join('')}
    </tbody></table></div>` : `<p class="lede">Add each store you're building this week, or copy the list from two weeks ago for biweekly stores.</p>`}`;
   bindWeek();
   app.querySelectorAll('[data-spec]').forEach(b => b.onclick = () => { fSpec = b.dataset.spec; board(); });
@@ -112,6 +152,7 @@ function board() {
   app.querySelectorAll('tr.go').forEach(r => r.onclick = e => { if (!e.target.closest('a')) location.hash = '#order/' + r.dataset.id; });
   const store = $('#st'), sp = $('#sp');
   $('#add').onsubmit = guard(async e => { e.preventDefault(); const p = people.specialists.find(x => x.email === sp.value) || me; const rep = (people.stores || []).find(s => s.name === store.value)?.rep || ''; const r = await api('assign', {week, rows: [{store: store.value, specialist: p.email, specialistName: p.name, rep}]}); flash(r.added ? 'Added.' : 'Already on this week, or paused under Accounts.'); route(); });
+  $('#planbtn').onclick = () => { planCsvText = null; location.hash = '#plan'; };
   $('#copy2').onclick = guard(async () => { const prev = await api('week?w=' + day(week, -14)); if (!prev.orders.length) return flash('Nothing was assigned two weeks ago.', true); const r = await api('assign', {week, rows: prev.orders.map(o => ({store: o.store, specialist: o.specialist?.email, specialistName: o.specialist?.name, rep: o.rep}))}); flash(`Copied ${r.added} store${r.added === 1 ? '' : 's'}. Paused accounts were left out.`); route(); });
 }
 
