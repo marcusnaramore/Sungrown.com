@@ -3,7 +3,8 @@
 
 const DAY = 86400000;
 export const WINDOWS = ['90', '180', '365', 'always'];
-const REQUEST_KINDS = { discuss: 'Buyer wants to talk with their rep', extended_window: 'Ask about a 180-day return window', slow_sellers: 'Talk to my rep about slow sellers' };
+const SUPPORT_KINDS = ['delivery', 'label', 'billing', 'other'];
+const REQUEST_KINDS = { delivery: 'Order or delivery issue', label: 'Labels or packaging issue', billing: 'Invoice or credit question', other: 'Something else', discuss: 'Buyer wants to talk with their rep', extended_window: 'Ask about a 180-day return window', slow_sellers: 'Talk to my rep about slow sellers' };
 const ACCEPTED = ['Accepted', 'PartiallyAccepted'];
 
 const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -210,27 +211,36 @@ export async function createRepRequest(h, env, req, body) {
   await h.limit(req, env, 'rep-request', 10);
   const kind = h.clean(body.kind, 40), contact = h.clean(body.name, 120), mail = h.email(body.email), note = h.clean(body.note, 1000), key = h.clean(body.idempotency, 100);
   if (!REQUEST_KINDS[kind] || !contact || !/^\S+@\S+\.\S+$/.test(mail) || key.length < 16) h.fail('Choose your store and enter your name and work email.');
-  if (kind === 'discuss' && !note) h.fail('Tell us what you’d like to discuss.');
+  const support = SUPPORT_KINDS.includes(kind), orderNumber = h.clean(body.orderNumber, 40);
+  if ((kind === 'discuss' || support) && !note) h.fail(support ? 'Tell us what’s going on.' : 'Tell us what you’d like to discuss.');
   if (env.RETURNS_MODE === 'preview' && !mail.endsWith('.example')) h.fail('Preview only: use a fictional email ending in .example.');
   const store = await storeByKey(h, env, body.storeKey);
   const storeName = store?.name || h.clean(body.store, 140);
   if (!storeName) h.fail('Choose your store.');
   const idem = await h.hash(mail + '|' + key);
   const existing = await h.q(env, 'SELECT id FROM rep_requests WHERE idempotency=?', idem).first();
-  if (existing) return { message: 'Thanks. Your rep will reach out.' };
+  const done = support ? 'Thanks. We’ve got it and will follow up by email.' : 'Thanks. Your rep will reach out.';
+  if (existing) return { message: done };
   const repEmails = await config(h, env, 'rep_emails');
-  const recipient = env.RETURNS_MODE === 'preview' ? 'rep@demo.example' : (store?.rep && repEmails[store.rep]) || repFallback(env);
+  const repMail = env.RETURNS_MODE === 'preview' ? 'rep@demo.example' : store?.rep && repEmails[store.rep];
+  const supportMail = env.RETURNS_MODE === 'preview' ? 'support@demo.example' : repFallback(env);
+  // Support issues go to the support inbox and copy the rep; rep conversations go to the rep.
+  const recipients = support ? [...new Set([supportMail, repMail].filter(Boolean))] : [repMail || repFallback(env)];
+  const recipient = recipients.join(', ');
   const id = h.uid(), created = h.now();
-  const data = { kind, storeKey: store?.key || null, store: storeName, rep: store?.rep || null, currentWindow: store?.return_window || null, contact, email: mail, note, status: 'New', created, recipient, history: [] };
+  const data = { kind, storeKey: store?.key || null, store: storeName, rep: store?.rep || null, currentWindow: store?.return_window || null, contact, email: mail, note, orderNumber: orderNumber || null, status: 'New', created, recipient, history: [] };
   await h.q(env, 'INSERT OR IGNORE INTO rep_requests(id,idempotency,data) VALUES(?,?,?)', id, idem, JSON.stringify(data)).run();
   const origin = new URL(req.url).origin;
-  const text = `${REQUEST_KINDS[kind]}\n\nStore: ${storeName}\nContact: ${contact} <${mail}>\nAssigned rep: ${store?.rep || 'None on file'}\n${kind !== 'slow_sellers' ? `Current return window: ${store?.return_window || '90'} days\n` : ''}\n${note || '(No note)'}\n\nReply to the buyer directly, then mark it handled: ${origin}/admin/returns/?view=requests`;
-  await h.q(env, 'INSERT OR IGNORE INTO outbox(id,claim_id,event_key,recipient,payload) VALUES(?,?,?,?,?)', h.uid(), 'rep-request:' + id, 'rep-request-' + id, recipient,
-    JSON.stringify({ subject: `${storeName} · ${REQUEST_KINDS[kind]}`, text, link: `${origin}/admin/returns/?view=requests`,
-      html: `<h2>${h.html(REQUEST_KINDS[kind])}</h2><p><b>Store:</b> ${h.html(storeName)}<br><b>Contact:</b> ${h.html(contact)} &lt;${h.html(mail)}&gt;<br><b>Assigned rep:</b> ${h.html(store?.rep || 'None on file')}</p><p>${h.html(note || '(No note)')}</p><p><a href="${origin}/admin/returns/?view=requests">Open rep requests</a></p>` })).run();
-  const mailRow = await h.q(env, 'SELECT id FROM outbox WHERE event_key=?', 'rep-request-' + id).first();
+  const text = `${REQUEST_KINDS[kind]}\n\nStore: ${storeName}\n${orderNumber ? `Order: ${orderNumber}\n` : ''}Contact: ${contact} <${mail}>\nAssigned rep: ${store?.rep || 'None on file'}\n${kind === 'discuss' || kind === 'extended_window' ? `Current return window: ${store?.return_window || '90'} days\n` : ''}\n${note || '(No note)'}\n\nReply to the buyer directly, then mark it handled: ${origin}/admin/returns/?view=requests`;
+  for (const [n, to] of recipients.entries()) {
+  const eventKey = 'rep-request-' + id + (n ? '-' + n : '');
+  await h.q(env, 'INSERT OR IGNORE INTO outbox(id,claim_id,event_key,recipient,payload) VALUES(?,?,?,?,?)', h.uid(), 'rep-request:' + id, eventKey, to,
+    JSON.stringify({ subject: `${storeName}${orderNumber ? ' · order ' + orderNumber : ''} · ${REQUEST_KINDS[kind]}`, text, link: `${origin}/admin/returns/?view=requests`,
+      html: `<h2>${h.html(REQUEST_KINDS[kind])}</h2><p><b>Store:</b> ${h.html(storeName)}<br>${orderNumber ? `<b>Order:</b> ${h.html(orderNumber)}<br>` : ''}<b>Contact:</b> ${h.html(contact)} &lt;${h.html(mail)}&gt;<br><b>Assigned rep:</b> ${h.html(store?.rep || 'None on file')}</p><p>${h.html(note || '(No note)')}</p><p><a href="${origin}/admin/returns/?view=requests">Open rep requests</a></p>` })).run();
+  const mailRow = await h.q(env, 'SELECT id FROM outbox WHERE event_key=?', eventKey).first();
   await h.deliver(env, mailRow.id);
-  return { message: 'Thanks. Your rep will reach out.' };
+  }
+  return { message: done };
 }
 
 export async function listRepRequests(h, env) {
@@ -248,7 +258,7 @@ export async function updateRepRequest(h, env, id, body, s) {
   const roles = h.rolesOf(s);
   if (action === 'contacted') data.status = 'Contacted';
   else if (action === 'approve' || action === 'decline') {
-    if (data.kind === 'slow_sellers') h.fail('Only return-window requests need a decision.');
+    if (!['discuss', 'extended_window'].includes(data.kind)) h.fail('Only return-window requests need a decision.');
     if (!roles.includes('lead')) h.fail('The Sales Director (leadership role) decides return-window requests.', 403);
     if (action === 'approve') {
       if (!data.storeKey) h.fail('This request is not linked to a store on the list. Add the store in 5RD first.');

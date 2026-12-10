@@ -151,6 +151,27 @@ test('rep requests reach the store’s rep (or the fallback), and the Sales Dire
   assert.equal(t.db.prepare("SELECT return_window w FROM stores WHERE key='L222:storeb'").get().w, '180');
 });
 
+test('support requests email the support inbox and copy the rep, with the order number', async () => {
+  const t = setup('live');
+  t.env.INTAKE_ENABLED = 'true';
+  t.env.RETURNS_STAFF = JSON.stringify({ 'lead@sungrown.example': { name: 'Lead', roles: ['lead'] } });
+  const lead = t.liveSession('lead@sungrown.example');
+  await t.request('admin/import/stores', { importId: 's1', final: true, rows: [{ name: 'Store A', license: '111', rep: 'Chris Brendt' }, { name: 'Store B', license: '222', rep: 'Nobody' }] }, lead);
+  await t.request('admin/rep-emails', { repEmails: { 'Chris Brendt': 'chris@sungrown.example' } }, lead);
+  const send = (storeKey, kind, note) => t.request('rep-request', { kind, storeKey, name: 'Buyer', email: 'buyer@store.example', note, orderNumber: '55870', idempotency: crypto.randomUUID() });
+  let r = await send('L111:storea', 'delivery', 'Missing 2 cases');
+  assert.equal(r.status, 201); assert.match(r.body.message, /follow up by email/);
+  assert.equal((await send('L222:storeb', 'billing', 'Invoice total is off')).status, 201);
+  assert.equal((await send('L111:storea', 'other', '')).status, 400, 'support issues need a description');
+  const rows = t.db.prepare("SELECT recipient, payload FROM outbox WHERE claim_id LIKE 'rep-request:%' ORDER BY rowid").all();
+  assert.deepEqual(rows.map(x => x.recipient), ['marcus@sungrown.com', 'chris@sungrown.example', 'marcus@sungrown.com']);
+  assert.match(JSON.parse(rows[0].payload).subject, /order 55870 · Order or delivery issue/);
+  const list = (await t.request('admin/rep-requests', undefined, lead)).body.requests;
+  const d = list.find(x => x.kind === 'delivery');
+  assert.equal(d.orderNumber, '55870');
+  assert.equal((await t.request('admin/rep-requests/' + d.id, { action: 'approve', version: d.version }, lead)).status, 400, 'no window approval on support issues');
+});
+
 test('credit settlement: pending on the next order, applied with an order number, buyer told both times', async () => {
   const t = setup(), owner = await t.login('owner'), finance = await t.login('finance'), lead = await t.login('lead');
   const ref = (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 2 }], { paymentPreference: 'credit' }))).body.ref;
