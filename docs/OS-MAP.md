@@ -97,5 +97,5 @@ Order: VMI, then Returns and Support, then Users.
 
 - **Dec 10, 2026:** VMI plan import from the lead engine.
 - **Dec 9, 2026:** Users page with teams and levels, Sungrown domain sign-in, `_routes.json` fix for the VMI and Users APIs.
-- **Dec 8–9, 2026:** Support hub (`/support/`); VMI team tool and buyer page go live, with Tuesday approval target, Wednesday late notice and Thursday 2 PM last call.
+- **Dec 9, 2026:** Support hub (`/support/`); VMI team tool and buyer page go live, with Tuesday approval target, Wednesday late notice and Thursday 2 PM last call.
 - **Nov 2026:** Returns (barcode lookup, trust tier, credits, rep requests), Academy, brand asset portal.
