@@ -1,7 +1,8 @@
 // Reads the VMI Plan tab of the lead engine sheet and turns it into board entries.
 // Columns are found by header name (row 1), so the sheet can add or move columns freely.
 // Access, in order of preference:
-//   VMI_PLAN_SERVICE_ACCOUNT  JSON key of a Google service account the sheet is shared with (read-only)
+//   VMI_PLAN_SERVICE_ACCOUNT  JSON key of a Google service account the sheet is shared with (read-only);
+//                             falls back to GOOGLE_SA_KEY, the service account the brand asset portal already uses
 //   VMI_PLAN_CSV_URL          "Publish to web" CSV link for just the VMI Plan tab
 // A CSV the specialist uploads works too, as a fallback.
 
@@ -89,7 +90,7 @@ async function serviceToken(sa) {
 }
 
 export function planSource(env) {
-  if (env.VMI_PLAN_SERVICE_ACCOUNT) return 'service-account';
+  if (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY) return 'service-account';
   if (env.VMI_PLAN_CSV_URL) return 'csv-link';
   return null;
 }
@@ -97,7 +98,7 @@ export function planSource(env) {
 export async function readPlan(env) {
   const source = planSource(env);
   if (source === 'service-account') {
-    let sa; try { sa = JSON.parse(env.VMI_PLAN_SERVICE_ACCOUNT); } catch { throw Object.assign(new Error('VMI_PLAN_SERVICE_ACCOUNT is not valid JSON.'), {status: 500}); }
+    let sa; try { sa = JSON.parse(env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY); } catch { throw Object.assign(new Error('The Google service account key is not valid JSON.'), {status: 500}); }
     const token = await serviceToken(sa);
     const range = encodeURIComponent(`'${env.VMI_PLAN_TAB || PLAN_TAB}'`);
     const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.VMI_PLAN_SHEET_ID || PLAN_SHEET}/values/${range}?valueRenderOption=FORMATTED_VALUE`, {headers: {authorization: 'Bearer ' + token}});
