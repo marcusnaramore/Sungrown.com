@@ -1,4 +1,4 @@
-import {test} from 'node:test'; import assert from 'node:assert/strict'; import {DatabaseSync} from 'node:sqlite'; import {readFile} from 'node:fs/promises'; import {deflateSync} from 'node:zlib';
+import {test} from 'node:test'; import assert from 'node:assert/strict'; import {DatabaseSync} from 'node:sqlite'; import {readFile} from 'node:fs/promises'; import {deflateSync, inflateSync} from 'node:zlib';
 import {handle as returns} from '../returns/core.mjs'; import {handle as vmi, weekOf, proposalEmail} from '../vmi/core.mjs'; import {adapter} from '../returns/dev.mjs';
 import {parsePO, parsePOStrings, splitProduct, matchRecommendation} from '../vmi/po.mjs'; import {buildMessage} from '../vmi/mail.mjs';
 // Fictional stores, buyers and POs only. Real VMI data lives in the private database.
@@ -164,4 +164,33 @@ test('imports the plan onto the board once, with specialists and lead values', a
   const orig = globalThis.fetch; t.env.VMI_PLAN_CSV_URL = 'https://docs.google.example/pub?output=csv';
   try { globalThis.fetch = async () => new Response(csv); const r = await t.vmi('plan/preview', {from: week}, auth); assert.equal(r.body.source, 'csv-link'); assert.equal(r.body.weeks[0].new, 0); }
   finally { globalThis.fetch = orig; }
+});
+
+// The newer Cultivera layout ("crystal-render"): one text block per cell, one glyph per Tj,
+// Identity-H font codes that only mean something through the font's ToUnicode map. Fictional data.
+function fakePOGlyphs(lines, opts = {}) {
+  const src = fakePO(lines, opts).toString('latin1');
+  const tokens = [...require_tokens(src)].flatMap(s => s === 'License: 000000' ? ['License:', '000000'] : [s]);
+  const code = ch => (ch.charCodeAt(0) + 0x100).toString(16).padStart(4, '0').toUpperCase(); // shifted, so raw codes are meaningless
+  const blocks = tokens.map(s => 'BT\n/F6 9 Tf\n1 0 0 -1 10 10 Tm\n' + [...s].map((c, i) => (i ? '5 0 Td ' : '') + `<${code(c)}> Tj`).join('\n') + '\nET');
+  const content = deflateSync(Buffer.from('q\n' + blocks.join('\nQ\nq\n') + '\nQ', 'latin1'));
+  const cmap = deflateSync(Buffer.from('/CIDInit /ProcSet findresource begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n1 beginbfrange\n<0120> <017E> <0020>\nendbfrange\nendcmap', 'latin1'));
+  const parts = [`%PDF-1.4\n1 0 obj\n<</Type /Page\n/Resources <</Font <</F6 6 0 R>>>>\n/Contents 3 0 R>>\nendobj\n`,
+    `3 0 obj\n<</Filter /FlateDecode\n/Length ${content.length}>> stream\n`, content, `\nendstream\nendobj\n`,
+    `6 0 obj\n<</Type /Font\n/Subtype /Type0\n/BaseFont /AAAAAA+ArialMT\n/Encoding /Identity-H\n/ToUnicode 7 0 R>>\nendobj\n`,
+    `7 0 obj\n<</Filter /FlateDecode\n/Length ${cmap.length}>> stream\n`, cmap, `\nendstream\nendobj\n%%EOF\n`];
+  return Buffer.concat(parts.map(p => typeof p === 'string' ? Buffer.from(p, 'latin1') : p));
+}
+function require_tokens(src) {
+  const z = src.slice(src.indexOf('stream\n') + 7, src.lastIndexOf('\nendstream'));
+  const text = inflateSync(Buffer.from(z, 'latin1')).toString('latin1');
+  return [...text.matchAll(/\(((?:\\.|[^\\)])*)\) Tj/g)].map(m => m[1].replace(/\\([()\\])/g, '$1'));
+}
+
+test('reads the newer Cultivera PO layout (glyph codes through ToUnicode)', async () => {
+  const po = await parsePO(new Uint8Array(fakePOGlyphs(LINES)));
+  assert.equal(po.orderNo, '90001'); assert.equal(po.store, 'Fictional Store - North'); assert.equal(po.lines.length, 3);
+  assert.equal(po.lines[0].product, 'Full Spec - Cadet - Cartridge - 1g - (H) Fictional Kush');
+  assert.deepEqual([po.lines[1].units, po.lines[1].unit, po.lines[1].listUnit], [10, 11, 12]);
+  assert.equal(po.total, 20 * 7.5 + 10 * 11 + 5 * 7);
 });

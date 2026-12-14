@@ -15,24 +15,80 @@ async function inflate(bytes) {
 const unescape = s => s.replace(/\\([nrtbf()\\]|[0-7]{1,3})/g, (m, c) =>
   ({n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', '(': '(', ')': ')', '\\': '\\'}[c] ?? String.fromCharCode(parseInt(c, 8))));
 
+// Newer Cultivera PDFs ("crystal-render") draw text one glyph at a time with Identity-H fonts:
+// hex glyph codes that only make sense through each font's ToUnicode map. Those are read per
+// text block (BT…ET), which is one cell of the PO. Older PDFs used plain (text) strings.
+function cmapOf(text) {
+  const map = new Map();
+  const hex = h => h.replace(/\s/g, '');
+  const chars = cps => { let s = ''; for (let i = 0; i + 4 <= cps.length; i += 4) s += String.fromCharCode(parseInt(cps.slice(i, i + 4), 16)); return s; };
+  for (const sec of text.matchAll(/beginbfchar([\s\S]*?)endbfchar/g))
+    for (const m of sec[1].matchAll(/<([0-9a-fA-F\s]+)>\s*<([0-9a-fA-F\s]+)>/g)) map.set(parseInt(hex(m[1]), 16), chars(hex(m[2])));
+  for (const sec of text.matchAll(/beginbfrange([\s\S]*?)endbfrange/g))
+    for (const m of sec[1].matchAll(/<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(<[0-9a-fA-F\s]+>|\[[^\]]*\])/g)) {
+      const lo = parseInt(m[1], 16), hi = parseInt(m[2], 16);
+      if (m[3].startsWith('[')) [...m[3].matchAll(/<([0-9a-fA-F\s]+)>/g)].forEach((x, i) => map.set(lo + i, chars(hex(x[1]))));
+      else { const base = hex(m[3].slice(1, -1)); const first = parseInt(base.slice(-4), 16), head = base.slice(0, -4);
+        for (let c = lo; c <= hi && c - lo < 65536; c++) map.set(c, chars(head + (first + c - lo).toString(16).padStart(4, '0'))); }
+    }
+  return map;
+}
+
 /** Every text string in drawing order. */
 export async function pdfStrings(bytes) {
   const raw = latin1(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
   if (!raw.startsWith('%PDF')) throw Error('That file is not a PDF.');
-  const out = [];
-  const re = /stream\r?\n/g; let m;
+  // 1. every stream, decoded, by object number
+  const streams = [], byNum = new Map();
+  const re = /(?<!end)stream\r?\n/g; let m;
   while ((m = re.exec(raw))) {
     const start = m.index + m[0].length, end = raw.indexOf('endstream', start);
     if (end < 0) break;
-    const dict = raw.slice(Math.max(0, m.index - 400), m.index);
-    re.lastIndex = end;
-    if (/\/Subtype\s*\/Image|FontFile|\/Type\s*\/XRef/.test(dict.slice(dict.lastIndexOf('obj')))) continue;
+    const before = raw.slice(Math.max(0, m.index - 600), m.index), at = before.lastIndexOf(' obj');
+    const dict = before.slice(at), num = (before.slice(0, at).match(/(\d+)\s+\d+$/) || [])[1];
+    re.lastIndex = end + 9; // past 'endstream', which itself contains 'stream'
+    if (/\/Subtype\s*\/Image|FontFile|\/Type\s*\/XRef|\/Length1/.test(dict)) continue;
     let stop = end; while (stop > start && (raw[stop - 1] === '\n' || raw[stop - 1] === '\r')) stop--;
     let text;
-    try { text = /FlateDecode/.test(dict.slice(dict.lastIndexOf('obj'))) ? await inflate(Uint8Array.from(raw.slice(start, stop), c => c.charCodeAt(0))) : raw.slice(start, stop); } catch { continue; }
-    for (const t of text.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj|\[((?:\\.|[^\]])*)\]\s*TJ/g)) {
-      const s = t[1] !== undefined ? t[1] : [...t[2].matchAll(/\(((?:\\.|[^\\)])*)\)/g)].map(x => x[1]).join('');
-      out.push(unescape(s));
+    try { text = /FlateDecode/.test(dict) ? await inflate(Uint8Array.from(raw.slice(start, stop), c => c.charCodeAt(0))) : raw.slice(start, stop); } catch { continue; }
+    streams.push(text); if (num) byNum.set(num, text);
+  }
+  // 2. font resource name -> ToUnicode map
+  const fonts = new Map();
+  for (const fd of raw.matchAll(/\/Font\s*<<([^>]*)>>/g))
+    for (const [, name, ref] of fd[1].matchAll(/\/([\w.+-]+)\s+(\d+)\s+\d+\s+R/g)) {
+      const obj = raw.match(new RegExp(`(?:^|\\s)${ref}\\s+0\\s+obj([\\s\\S]*?)endobj`));
+      const tu = obj && obj[1].match(/\/ToUnicode\s+(\d+)\s+\d+\s+R/);
+      if (tu && byNum.has(tu[1]) && !fonts.has(name)) fonts.set(name, cmapOf(byNum.get(tu[1])));
+    }
+  // 3. text
+  const out = [];
+  const decodeHex = (h, map) => { h = h.replace(/\s/g, ''); if (h.length % 2) h += '0'; let s = '';
+    if (map) { for (let i = 0; i < h.length; i += 4) s += map.get(parseInt(h.slice(i, i + 4), 16)) ?? ''; }
+    else for (let i = 0; i < h.length; i += 2) s += String.fromCharCode(parseInt(h.slice(i, i + 2), 16));
+    return s; };
+  for (const text of streams) {
+    if (!/\bBT\b/.test(text)) continue;
+    if (!/<[0-9a-fA-F\s]+>\s*Tj|\[[^\]]*<[0-9a-fA-F]+>[^\]]*\]\s*TJ/.test(text)) {
+      for (const t of text.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj|\[((?:\\.|[^\]])*)\]\s*TJ/g)) {
+        const s = t[1] !== undefined ? t[1] : [...t[2].matchAll(/\(((?:\\.|[^\\)])*)\)/g)].map(x => x[1]).join('');
+        out.push(unescape(s));
+      }
+      continue;
+    }
+    let font = null;
+    for (const block of text.matchAll(/\bBT\b([\s\S]*?)\bET\b/g)) {
+      let s = '', y = null;
+      for (const op of block[1].matchAll(/\/([\w.+-]+)\s+[\d.]+\s+Tf|([-\d.]+)\s+([-\d.]+)\s+T[dD]|<([0-9a-fA-F\s]*)>\s*Tj|\(((?:\\.|[^\\)])*)\)\s*Tj|\[((?:\\.|[^\]])*)\]\s*TJ|T\*/g)) {
+        if (op[1]) { font = fonts.get(op[1]) || null; continue; }
+        if (op[2] !== undefined) { if (Math.abs(+op[3]) > 0.5 && s && !s.endsWith(' ')) s += ' '; continue; }
+        if (op[0] === 'T*') { if (s && !s.endsWith(' ')) s += ' '; continue; }
+        if (op[4] !== undefined) s += decodeHex(op[4], font);
+        else if (op[5] !== undefined) s += unescape(op[5]);
+        else s += [...op[6].matchAll(/<([0-9a-fA-F\s]*)>|\(((?:\\.|[^\\)])*)\)/g)].map(x => x[1] !== undefined ? decodeHex(x[1], font) : unescape(x[2])).join('');
+      }
+      s = s.replace(/\s+/g, ' ').trim();
+      if (s) out.push(s);
     }
   }
   return out;
@@ -44,7 +100,8 @@ export function parsePOStrings(strings) {
   if (!t.some(s => /^PURCHASE ORDER$/i.test(s))) throw Error('This PDF is not a Cultivera purchase order.');
   const orderNo = (t.find(s => /^\d{5,7}$/.test(s)) || '').trim();
   const lic = t.findIndex(s => /^License:/i.test(s));
-  const store = lic >= 0 ? t[lic + 1] || '' : '';
+  // older PDFs: "License: 424980" then the store; newer ones split the number into its own string
+  const store = lic >= 0 ? (t.slice(lic + 1, lic + 4).find(s => !/^[\d\s#:]+$/.test(s) && !/^License/i.test(s)) || '') : '';
   const created = t[t.findIndex(s => /^Created By:$/i.test(s)) + 1] || '';
   const delivery = (() => {const i = t.findIndex(s => /^Est\. Delivery Date/i.test(s)); if (i < 0) return ''; let d = ''; for (let k = i + 1; k < i + 4 && k < t.length; k++) { if (/^\d{4}$/.test(t[k]) || /,/.test(t[k])) d += (d ? ' ' : '') + t[k]; if (/^\d{4}$/.test(t[k])) break; } return d;})();
 
