@@ -345,3 +345,11 @@ test('credits ledger: open credits age into "check due" after 90 days, pay out b
   await act(owner, { action: 'outcome' });
   assert.equal(c.status, 'Closed');
 });
+
+test('store credits stay off in production until CREDITS_ENABLED=true', async () => {
+  const t = setup();
+  t.env.RETURNS_MODE = 'live'; t.env.INTAKE_ENABLED = 'true'; t.env.POLICY_APPROVED = 'true';
+  assert.equal((await t.request('config')).body.credits, false);
+  t.env.CREDITS_ENABLED = 'true';
+  assert.equal((await t.request('config')).body.credits, true);
+});
