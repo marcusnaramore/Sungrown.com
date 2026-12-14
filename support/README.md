@@ -1,0 +1,13 @@
+# Customer service board (`/support/team/`)
+
+Replaces the Asana "CSL : Customer Service Log". Staff sign in with the shared Google sign-in.
+
+- **Columns:** New tickets, In progress, Resolved (last 30 days). Older resolved tickets live in **Archive** (searchable). **Dashboard** shows counts by issue type, month and store, and average days to close.
+- **One owner per ticket.** The owner (or a Manager / Admin) moves it, edits it, accepts or dismisses suggestions, and hands it off. Everyone else signed in can comment and suggest a next step. Tickets with no owner can be picked up by anyone who isn't view only.
+- **Where tickets come from:**
+  - Buyer requests from `sungrown.com/support` (delivery, labels, billing, talk to my rep, something else), automatically.
+  - Returns from the returns portal, automatically. Approvals, pickup and payment stay in `/admin/returns/`; the ticket follows the return and closes when the return closes.
+  - Staff with **+ Add ticket**.
+  - The old Asana log: **Import from Asana** (Admins). Upload the CSL Issue Tracker's Data tab (.xlsx or .csv) or an Asana CSV export. Re-running is safe: one ticket per Asana Task ID, and tickets already worked on the board are never overwritten. The export has no comments or attachments; those stay in Asana.
+- **Data:** tables `support_tickets` and `support_events` in the shared D1 database (created automatically). Ticket numbers are `CS-1001` and up. Real tickets never go in this repository.
+- **Code:** `support/core.mjs` (API at `/api/support/*`), `public/support/team/`. Tests: `tests/support.test.mjs`.
