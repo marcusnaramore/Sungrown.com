@@ -26,7 +26,7 @@ const row=async(env,id)=>{const r=await q(env,'SELECT * FROM claims WHERE id=?',
 const policy=async env=>JSON.parse((await q(env,"SELECT data FROM configuration WHERE key='policy'").first()).data);
 const helpers=()=>({q,fail,json,clean,email,hash,uid,now,limit,html,washingtonDate,rolesOf,deliver});
 // Staff sign-in is shared by the returns workspace and the Academy (/academy/).
-const SIGNIN_DESTINATIONS=['/admin/returns/','/academy/','/vmi/team/','/admin/users/'];
+const SIGNIN_DESTINATIONS=['/admin/returns/','/academy/','/vmi/team/','/admin/users/','/support/team/'];
 const safeNext=value=>SIGNIN_DESTINATIONS.includes(value)?value:null;
 const sessionHours=env=>{const h=Number(env.STAFF_SESSION_HOURS);return Number.isFinite(h)&&h>=1?Math.min(h,24*30):8;};
 export {staff as staffSession,staffDirectory,rolesOf,sessionHours,DEMO_STAFF};
