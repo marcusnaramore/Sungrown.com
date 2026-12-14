@@ -299,11 +299,31 @@ export async function notifyLargeReturn(h, env, req, c, p) {
 
 // ---------- Pending credits ----------
 
-export function creditsFrom(claims) {
+// The credits ledger: every return credit from the moment it is approved until it is used or paid by check.
+// Unused credits are due as a check after CREDIT_CHECK_DAYS (leadership rule, Dec 2026).
+export const CREDIT_CHECK_DAYS = 90;
+export function creditsFrom(claims, today = new Date().toISOString().slice(0, 10)) {
+  const age = d => d ? Math.max(0, Math.floor((Date.parse(today) - Date.parse(d)) / DAY)) : null;
+  const plus = (d, n) => d ? new Date(Date.parse(d) + n * DAY).toISOString().slice(0, 10) : null;
   return claims
-    .filter(c => c.paymentMethod === 'credit' || (c.decision === 'approved' && c.paymentPreference === 'credit' && !c.paymentDate))
-    .map(c => ({ id: c.id, ref: c.ref, store: c.store, rep: c.rep || null, cents: c.creditCents ?? c.approvedCents, status: c.creditStatus === 'applied' ? 'Applied' : c.creditStatus === 'pending' ? 'Pending · next order' : 'Approved · credit requested', approvedOn: c.creditApprovedDate || null, appliedOrder: c.creditOrder || null, appliedOn: c.creditStatus === 'applied' ? c.paymentDate : null }))
-    .sort((a, b) => (a.status === 'Applied') - (b.status === 'Applied') || String(a.store).localeCompare(String(b.store)));
+    .filter(c => c.paymentMethod === 'credit' || c.creditStatus || (c.decision === 'approved' && c.paymentPreference === 'credit' && !c.paymentDate))
+    .map(c => {
+      const approvedOn = c.creditApprovedDate || null, open = c.creditStatus === 'pending', days = open ? age(approvedOn) : null;
+      const state = c.creditStatus === 'applied' ? 'applied' : c.creditStatus === 'converted' ? 'check' : open ? (days >= CREDIT_CHECK_DAYS ? 'due' : 'open') : 'setup';
+      return { id: c.id, ref: c.ref, store: c.store, license: c.license || null, rep: c.rep || null, cents: c.creditCents ?? c.approvedCents, state,
+        status: {applied: 'Applied to an order', check: 'Paid by check', due: 'Check due', open: 'Open · next order', setup: 'Approved · credit not recorded yet'}[state],
+        approvedOn, daysOpen: days, checkDueOn: open ? plus(approvedOn, CREDIT_CHECK_DAYS) : null,
+        appliedOrder: c.creditOrder || null, appliedOn: c.creditStatus === 'applied' ? c.paymentDate : null,
+        checkNumber: c.creditStatus === 'converted' ? c.paymentReference : null, checkOn: c.creditStatus === 'converted' ? c.paymentDate : null,
+        recordedBy: c.paymentRecordedBy || null };
+    })
+    .sort((a, b) => ['due', 'setup', 'open', 'applied', 'check'].indexOf(a.state) - ['due', 'setup', 'open', 'applied', 'check'].indexOf(b.state) || String(a.approvedOn || '').localeCompare(String(b.approvedOn || '')));
+}
+const csvCell = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? '"' + s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"' : s; };
+export function creditsCsv(rows) {
+  const head = ['Return', 'Store', 'License', 'Rep', 'Amount', 'Status', 'Approved on', 'Days open', 'Check due on', 'Applied to order', 'Applied on', 'Check number', 'Check date', 'Recorded by'];
+  const lines = rows.map(r => [r.ref, r.store, r.license, r.rep, (Number(r.cents || 0) / 100).toFixed(2), r.status, r.approvedOn, r.daysOpen, r.checkDueOn, r.appliedOrder, r.appliedOn, r.checkNumber, r.checkOn, r.recordedBy].map(csvCell).join(','));
+  return [head.join(','), ...lines].join('\r\n') + '\r\n';
 }
 
 // ---------- Fictional preview data ----------

@@ -4,8 +4,8 @@ import {api, esc, money, date, field, note, check, formBody, errorBox, setStaff,
 
 const pathLabel = p => ({quick: 'Trust tier ($200)', standard: 'Owner review', large: 'Leadership + rep (over $1,500)', unreviewed: 'Not priced yet'}[p] || p);
 const option = (v, s, on) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(s || v)}</option>`;
-const LABELS = {assign: 'Assign owner & next step', review: 'Review product, timing & value', decision: 'Approve or deny', info: 'Ask the store for information', pickup: 'Schedule pickup', missed: 'Resolve a missed pickup', records: 'Record product / records received', payment: 'Finance: check issued or credit approved', 'credit-applied': 'Finance: credit applied to an order', outcome: 'Send the final outcome', destruction: 'Authorize onsite destruction', note: 'Internal note', audit: 'Record audit review'};
-const BUYER_SEES = ['info', 'decision', 'pickup', 'missed', 'destruction', 'outcome', 'credit-applied'];
+const LABELS = {assign: 'Assign owner & next step', review: 'Review product, timing & value', decision: 'Approve or deny', info: 'Ask the store for information', pickup: 'Schedule pickup', missed: 'Resolve a missed pickup', records: 'Record product / records received', payment: 'Finance: check issued or credit approved', 'credit-applied': 'Finance: credit applied to an order', 'credit-to-check': 'Finance: pay unused credit by check', outcome: 'Send the final outcome', destruction: 'Authorize onsite destruction', note: 'Internal note', audit: 'Record audit review'};
+const BUYER_SEES = ['info', 'decision', 'pickup', 'missed', 'destruction', 'outcome', 'credit-applied', 'credit-to-check'];
 let people = null;
 
 export async function renderReturn(host, claimId, me, onSaved) {
@@ -19,7 +19,7 @@ export async function renderReturn(host, claimId, me, onSaved) {
     host.innerHTML = `<p class="meta">${e.status === 403 ? 'Your account can follow this ticket but not open the return itself. Ask an Admin to add you to the Returns Team, Sales or Finance on the Users page.' : esc(e.message)}</p>`;
     return;
   }
-  const actions = [...has(['owner', 'lead']) ? ['assign', 'review', 'decision', 'info', 'pickup', 'missed', 'records', 'outcome'] : [], ...has(['finance']) ? ['payment', 'credit-applied'] : [], ...(has(['lead']) || (c.path === 'quick' && has(['owner']))) ? ['destruction'] : [], 'note', ...has(['lead', 'finance']) ? ['audit'] : []];
+  const actions = [...has(['owner', 'lead']) ? ['assign', 'review', 'decision', 'info', 'pickup', 'missed', 'records', 'outcome'] : [], ...has(['finance']) ? ['payment', 'credit-applied', ...(c.creditStatus === 'pending' ? ['credit-to-check'] : [])] : [], ...(has(['lead']) || (c.path === 'quick' && has(['owner']))) ? ['destruction'] : [], 'note', ...has(['lead', 'finance']) ? ['audit'] : []];
   const suggest = c.status === 'Closed' ? 'note' : !c.owner ? 'assign' : c.decision ? (c.paymentDate ? (c.paymentMethod === 'credit' && !c.creditAppliedOrder ? 'credit-applied' : 'outcome') : has(['finance']) ? 'payment' : 'records') : c.purchaseValueCents == null ? 'review' : 'decision';
   host.innerHTML = `<div class="rp">
     <div class="rp-head"><span class="tag f-Returns">${esc(c.ref)}</span><span class="tag">${esc(pathLabel(c.path))}</span><span class="tag">${esc(c.status)}</span>${c.disposition ? `<span class="tag">${esc(c.disposition)}</span>` : ''}</div>
@@ -53,6 +53,7 @@ export async function renderReturn(host, claimId, me, onSaved) {
     if (a === 'records') h += `${field('receivedDate', c.disposition === 'Destruction authorized' ? 'Destruction completed on' : 'Product received on', 'date', today, 'required')}${field('recordsDate', 'All records received on', 'date', today, 'required')}${note('records', 'Records / evidence received', '', 'required')}`;
     if (a === 'payment') h += `<label for="method">Settle by</label><select id="method" name="method">${option('check', 'Check', c.paymentPreference !== 'credit')}${option('credit', 'Credit on the next order', c.paymentPreference === 'credit')}</select>${field('paymentDate', 'Check issued / credit approved on', 'date', today, 'required')}${field('paidCents', 'Amount ($)', 'number', c.approvedCents == null ? '' : (c.approvedCents / 100).toFixed(2), 'required min="0" step="0.01"')}${field('paymentReference', 'Check number (checks only)', 'text', '')}`;
     if (a === 'credit-applied') h += `${field('orderNumber', 'Cultivera order the credit went on', 'text', '', 'required placeholder="55001"')}${field('appliedDate', 'Applied on', 'date', today, 'required')}`;
+    if (a === 'credit-to-check') h += `<p class="meta">Open credit of ${money(c.approvedCents)} since ${date(c.creditApprovedDate)}. Use this when the store hasn't ordered within the check deadline, or asks for a check instead.</p>${field('paymentReference', 'Check number', 'text', '', 'required')}${field('paymentDate', 'Check date', 'date', today, 'required')}`;
     if (a === 'outcome') h += `<p class="meta">${c.paymentDate ? `The store is told: we issued ${money(c.approvedCents)} on ${date(c.paymentDate)}.` : 'The store is told this return was not approved.'}</p>${check('orderingResumed', 'Store resumed ordering', c.orderingResumed)}`;
     if (['note', 'audit'].includes(a)) h += note('note', a === 'audit' ? 'Audit finding' : 'Internal note', a === 'note' ? c.internalNote : '');
     $('#rp-fields').innerHTML = h; if ($('#method')) $('#method').onchange = fields;

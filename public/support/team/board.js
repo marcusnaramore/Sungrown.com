@@ -55,7 +55,7 @@ function signin(msg) {
 }
 
 /* ---------- routing ---------- */
-const TABS = [['board', 'Board'], ['mine', 'My tickets'], ['credits', 'Credits to apply'], ['archive', 'Archive'], ['dashboard', 'Dashboard']];
+const TABS = [['board', 'Board'], ['mine', 'My tickets'], ['credits', 'Credits ledger'], ['archive', 'Archive'], ['dashboard', 'Dashboard']];
 window.addEventListener('hashchange', () => { if (me) hashRoute(); });
 // #return/<claim id> comes from old workspace links and return emails: open that return's ticket.
 async function hashRoute() {
@@ -196,14 +196,24 @@ async function archive() {
   $('#aq').oninput = () => { clearTimeout(run.t); run.t = setTimeout(run, 300); }; $('#af').onchange = run; run();
 }
 
-/* ---------- credits to apply (Finance, reps) ---------- */
+/* ---------- credits ledger (Finance, Sales, Returns, leadership) ---------- */
+let ledgerFilter = 'outstanding';
 async function credits() {
-  app.innerHTML = `<div class="work"><div class="page" style="flex:999 1 560px"><h2>Credits to apply</h2><p class="meta">Approved return credits waiting for the store's next order. Reps: use these to get an order in. Finance: put each one on the next Cultivera invoice as one line, then open the ticket and record “credit applied” with the order number. The buyer is emailed both times.</p><div id="cres"><p class="meta">Loading…</p></div></div><aside class="pane" id="cpane"><p class="meta pad">Pick a credit to open its return.</p></aside></div>`;
-  const {credits: list} = await rapi('admin/credits'); const open = list.filter(c => c.status !== 'Applied');
-  const fmt = n => '$' + (Number(n || 0) / 100).toFixed(2);
-  $('#cres').innerHTML = `<div class="stats" style="margin-top:0"><div class="stat"><span class="meta">Waiting on an order</span><br><b class="big">${open.length}</b></div><div class="stat"><span class="meta">Total pending</span><br><b class="big">${fmt(open.reduce((n, c) => n + (c.cents || 0), 0))}</b></div></div>
-    <table class="table"><thead><tr><th>Store</th><th>Return</th><th>Amount</th><th>Status</th><th>Rep</th><th>Applied to</th></tr></thead><tbody>${list.map(c => `<tr class="click" data-claim="${esc(c.id)}"><td>${esc(c.store)}</td><td>${esc(c.ref)}</td><td>${fmt(c.cents)}</td><td>${esc(c.status)}</td><td>${esc(c.rep || '—')}</td><td>${c.appliedOrder ? esc(c.appliedOrder) + ' · ' + esc(shortDay(c.appliedOn)) : '—'}</td></tr>`).join('') || '<tr><td colspan="6">No credits yet.</td></tr>'}</tbody></table>`;
-  app.querySelectorAll('tr[data-claim]').forEach(tr => tr.onclick = guard(async () => { const {id} = await api('by-source/return/' + encodeURIComponent(tr.dataset.claim)); openPane(id, '#cpane'); }));
+  app.innerHTML = `<div class="work"><div class="page" style="flex:999 1 560px"><h2>Credits ledger</h2><p class="meta">Every return credit from the moment it's approved. Open credits come off the store's next Cultivera invoice as one line; Finance then records “credit applied” with the order number. A credit still unused after the check deadline is paid by check (“Finance: pay unused credit by check”). The buyer is emailed at each step.</p><div id="cres"><p class="meta">Loading…</p></div></div><aside class="pane" id="cpane"><p class="meta pad">Pick a credit to open its return.</p></aside></div>`;
+  const {credits: all, checkDays} = await rapi('admin/credits');
+  const fmt = n => '$' + (Number(n || 0) / 100).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const out = all.filter(c => ['setup', 'open', 'due'].includes(c.state)), due = all.filter(c => c.state === 'due');
+  const sum = l => l.reduce((n, c) => n + (c.cents || 0), 0);
+  const groups = {outstanding: ['Outstanding', out], due: ['Check due', due], closed: ['Used or paid', all.filter(c => ['applied', 'check'].includes(c.state))], all: ['All', all]};
+  const draw = () => {
+    const list = groups[ledgerFilter][1];
+    $('#cres').innerHTML = `<div class="stats" style="margin-top:0"><div class="stat"><span class="meta">Outstanding credits (owed to stores)</span><br><b class="big">${fmt(sum(out))}</b><br><span class="meta">${out.length} credit${out.length === 1 ? '' : 's'}</span></div><div class="stat"><span class="meta">Check due (unused ${checkDays}+ days)</span><br><b class="big">${fmt(sum(due))}</b><br><span class="meta">${due.length} credit${due.length === 1 ? '' : 's'}</span></div></div>
+      <div class="toolbar" style="padding:16px 0 0"><div class="filters">${Object.entries(groups).map(([k, [l, g]]) => `<button class="pill${k === ledgerFilter ? ' on' : ''}" data-lf="${k}">${l} (${g.length})</button>`).join('')}</div><a class="btn" href="/api/returns/admin/credits?format=csv" download>Export for accounting (.csv)</a></div>
+      <table class="table"><thead><tr><th>Store</th><th>Return</th><th>Amount</th><th>Status</th><th>Approved</th><th>Days open</th><th>Check due</th><th>Applied / paid</th><th>Rep</th></tr></thead><tbody>${list.map(c => `<tr class="click" data-claim="${esc(c.id)}"><td>${esc(c.store)}</td><td>${esc(c.ref)}</td><td>${fmt(c.cents)}</td><td>${c.state === 'due' ? '<span class="tag p-Super-High">Check due</span>' : esc(c.status)}</td><td>${esc(shortDay(c.approvedOn) || '—')}</td><td>${c.daysOpen ?? '—'}</td><td>${esc(shortDay(c.checkDueOn) || '—')}</td><td>${c.appliedOrder ? esc(c.appliedOrder) + ' · ' + esc(shortDay(c.appliedOn)) : c.checkNumber ? 'Check ' + esc(c.checkNumber) + ' · ' + esc(shortDay(c.checkOn)) : '—'}</td><td>${esc(c.rep || '—')}</td></tr>`).join('') || '<tr><td colspan="9">Nothing here.</td></tr>'}</tbody></table>`;
+    app.querySelectorAll('[data-lf]').forEach(b => b.onclick = () => { ledgerFilter = b.dataset.lf; draw(); });
+    app.querySelectorAll('tr[data-claim]').forEach(tr => tr.onclick = guard(async () => { const {id} = await api('by-source/return/' + encodeURIComponent(tr.dataset.claim)); openPane(id, '#cpane'); }));
+  };
+  draw();
 }
 
 /* ---------- dashboard ---------- */
