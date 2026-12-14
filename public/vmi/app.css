@@ -154,3 +154,7 @@ tr.go{cursor:pointer}tr.go:hover td{background:var(--hi)}
 .edit{background:var(--hi);border-radius:10px;padding:14px;margin-top:8px}
 .edit input[type=text],.edit input[type=email],.edit select{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:#fff;width:100%;max-width:340px}
 .perm td,.perm th{font-size:14px;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.btn.sm{padding:2px 8px;font-size:12px;margin-left:6px;vertical-align:middle}
+/* No Order Assistant data on this order: hide the empty sell-rate, on-hand and recommended columns */
+.norec .ln .v.x{display:none}
+@media(min-width:821px){.norec .ln{grid-template-columns:minmax(0,2.3fr) minmax(0,.6fr) 252px}}

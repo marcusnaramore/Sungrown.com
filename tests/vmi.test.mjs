@@ -3,7 +3,7 @@ import {handle as returns} from '../returns/core.mjs'; import {handle as vmi, we
 import {parsePO, parsePOStrings, splitProduct, matchRecommendation} from '../vmi/po.mjs'; import {buildMessage} from '../vmi/mail.mjs';
 // Fictional stores, buyers and POs only. Real VMI data lives in the private database.
 
-const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql'];
+const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql', '0010_vmi_contacts.sql'];
 const migrations = await Promise.all(migrationNames.map(n => readFile(new URL('../migrations/' + n, import.meta.url), 'utf8')));
 function setup(extra = {}) {
   const db = new DatabaseSync(':memory:'); for (const m of migrations) db.exec(m);
@@ -193,4 +193,45 @@ test('reads the newer Cultivera PO layout (glyph codes through ToUnicode)', asyn
   assert.equal(po.lines[0].product, 'Full Spec - Cadet - Cartridge - 1g - (H) Fictional Kush');
   assert.deepEqual([po.lines[1].units, po.lines[1].unit, po.lines[1].listUnit], [10, 11, 12]);
   assert.equal(po.total, 20 * 7.5 + 10 * 11 + 5 * 7);
+});
+
+import {parseContactsCsv, matchContact} from '../vmi/contacts.mjs';
+const CONTACTS = `Store Name,Email Notes,Response Fields,cc fields,Last Updated
+Pretend Pines - All,Robin,"robin@pines.example, buying@pines.example","rep@sungrown.example,,lead@sungrown.example",7-21
+Make Belive Market,Casey,casey@market.example,rep@sungrown.example,
+No Email Store,Pat,,,`;
+
+test('buyer emails come from the Master Sheet contact tab, matched forgivingly', async () => {
+  const {contacts, problems} = parseContactsCsv(CONTACTS);
+  assert.equal(contacts.length, 2); assert.match(problems[0], /No Email Store/);
+  assert.deepEqual(contacts[0].cc, ['rep@sungrown.example', 'lead@sungrown.example']);
+  assert.equal(matchContact('Pretend Pines - North', contacts).how, 'chain');
+  assert.equal(matchContact('Make Believe Market', contacts).how, 'close');
+  assert.equal(matchContact('Somewhere Else', contacts), null);
+
+  const t = setup(), auth = await t.login('vmi'), week = weekOf();
+  await t.vmi('assign', {week, rows: [{store: 'Pretend Pines - North'}, {store: 'Make Believe Market'}]}, auth);
+  const sync = await t.vmi('contacts/sync', {csv: CONTACTS}, auth); assert.equal(sync.status, 200, JSON.stringify(sync.body));
+  assert.equal(sync.body.count, 2); assert.ok(sync.body.matches.every(m => m.contact));
+  const board = (await t.vmi('week?w=' + week, undefined, auth)).body.orders;
+  const pines = (await t.vmi('order/' + board.find(o => o.store === 'Pretend Pines - North').id, undefined, auth)).body.order;
+  assert.deepEqual(pines.buyers, ['robin@pines.example', 'buying@pines.example']); assert.equal(pines.buyerName, 'Robin'); assert.equal(pines.contact.how, 'chain');
+  // a typed address wins and stays
+  const edited = await t.vmi(`order/${pines.id}/edit`, {updated: pines.updated, buyers: 'someone@pines.example'}, auth);
+  assert.equal(edited.status, 200, JSON.stringify(edited.body)); assert.deepEqual(edited.body.order.buyers, ['someone@pines.example']); assert.equal(edited.body.order.contact, null);
+  assert.deepEqual((await t.vmi('order/' + pines.id, undefined, auth)).body.order.buyers, ['someone@pines.example']);
+});
+
+test('Send it myself: records the send and hands back the email, Gmail-ready', async () => {
+  const t = setup(), auth = await t.login('vmi'), week = weekOf();
+  await t.vmi('assign', {week, rows: [{store: 'Pretend Pines - North'}]}, auth);
+  await t.vmi('contacts/sync', {csv: CONTACTS}, auth);
+  let ready = (await t.vmi('week?w=' + week, undefined, auth)).body.orders[0];
+  const up = await t.vmi(`order/${ready.id}/po`, {updated: ready.updated, fileName: 'po.pdf', pdf: fakePO(LINES).toString('base64')}, auth); assert.equal(up.status, 200, JSON.stringify(up.body));
+  const r = await t.vmi(`order/${ready.id}/send`, {manual: true}, auth);
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.emailed, false);
+  assert.equal(r.body.order.status, 'sent'); assert.equal(r.body.order.sent.email, 'sent manually');
+  assert.ok(r.body.draft.subject && r.body.draft.html.includes(r.body.link)); assert.deepEqual(r.body.draft.to, ['robin@pines.example', 'buying@pines.example']); assert.equal(r.body.draft.attachment.name, 'po.pdf');
+  assert.equal((await t.vmi(`order/${ready.id}/send`, {manual: true}, auth)).status, 409, 'a second send needs resend');
+  const again = await t.vmi(`order/${ready.id}/send`, {manual: true, resend: true}, auth); assert.notEqual(again.body.link, r.body.link);
 });
