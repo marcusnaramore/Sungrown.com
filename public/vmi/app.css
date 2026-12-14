@@ -158,3 +158,17 @@ tr.go{cursor:pointer}tr.go:hover td{background:var(--hi)}
 /* No Order Assistant data on this order: hide the empty sell-rate, on-hand and recommended columns */
 .norec .ln .v.x{display:none}
 @media(min-width:821px){.norec .ln{grid-template-columns:minmax(0,2.3fr) minmax(0,.6fr) 252px}}
+/* VMI stages (chips and the order page tracker) */
+.chip.st-build{background:var(--hi);color:var(--meta)}
+.chip.st-built{background:var(--amb2);color:var(--amb)}
+.chip.st-sent,.chip.st-received{background:var(--blu2);color:var(--blu)}
+.chip.st-inputted,.chip.st-confirmed{background:var(--ok2);color:var(--ok)}
+.chip.st-cancelled{background:var(--red2);color:var(--red)}
+.stages{list-style:none;padding:0;margin:8px 0 0;display:grid;gap:6px}
+.stages li{display:flex;gap:10px;align-items:center;font-size:14px;color:var(--meta)}
+.stages li i{font-style:normal;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;background:var(--hi);color:var(--meta);flex:none}
+.stages li.done{color:var(--ink)}.stages li.done i{background:var(--ok2);color:var(--ok)}
+.stages li.now{color:var(--ink);font-weight:700}.stages li.now i{background:var(--orange);color:#fff}
+.hidden{display:none!important}
+.staffbar{background:#FFF3DF;border-bottom:1px solid #F0D3A2;font-size:14px;padding:10px 0}.staffbar a{margin-left:8px}
+.btn.sm{white-space:nowrap}

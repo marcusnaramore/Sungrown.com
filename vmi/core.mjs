@@ -116,12 +116,32 @@ export function reminderEmail(o, link, kind) {
 }
 
 /* ---------- views ---------- */
+/* ---------- the six stages the team works in ----------
+   1 Ready to build -> 2 Order built -> 3 Order sent -> 4 Approval / edits received
+   -> 5 Approval / edits input to Cultivera -> 6 Marked approved on Cultivera. Or Cancelled, with a reason.
+   Stored as status (assigned, ready, sent, viewed, approved, cancelled) plus the keyed and confirmed marks.
+   Older orders may say skipped or no-response: both read as Cancelled. */
+export const CANCEL_REASONS = {'no-response': "Buyer didn't respond", 'no-need': 'Buyer does not see a need to replenish', 'no-budget': 'Buyer does not have current budget', other: 'Other'};
+export function stageOf(o) {
+  if (['cancelled', 'skipped', 'no-response'].includes(o.status)) return 'cancelled';
+  if (o.confirmed) return 'confirmed';
+  if (o.status === 'approved') return o.keyed ? 'inputted' : 'received';
+  if (['sent', 'viewed'].includes(o.status)) return 'sent';
+  return o.status === 'ready' ? 'built' : 'build';
+}
+function cancelOrder(o, code, note, by) {
+  if (!CANCEL_REASONS[code]) fail('Choose a reason for cancelling.');
+  note = clean(note, 300); if (code === 'other' && !note) fail('Add a note for "Other".');
+  o.status = 'cancelled'; o.skip = {at: now(), code, reason: CANCEL_REASONS[code] + (note ? ': ' + note : ''), note, by};
+  return o;
+}
+
 function staffView(o) {
   const a = applyDecisions(o);
   return {id: o.id, week: o.week, store: o.store, status: o.status, specialist: o.specialist, rep: o.rep, buyerName: o.buyerName, buyers: o.buyers || [], cc: o.cc || [], note: o.note || '', auto: !!o.auto,
     rec: o.rec ? {lines: o.rec.lines.length, selected: o.rec.lines.filter(l => l.rec > 0).length, units: o.rec.lines.reduce((x, l) => x + (l.rec || 0), 0), at: o.rec.at, by: o.rec.by, asOf: o.rec.asOf || ''} : null,
     po: o.po ? {orderNo: o.po.orderNo, store: o.po.store, lines: o.po.lines.length, units: o.po.units, total: o.po.total, discount: o.po.discount, file: o.po.fileName, at: o.po.at, by: o.po.by} : null,
-    lead: o.lead || null, contact: o.contact || null, sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, skip: o.skip || null, viewed: o.viewed || null,
+    lead: o.lead || null, contact: o.contact || null, sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, confirmed: o.confirmed || null, skip: o.skip || null, viewed: o.viewed || null, stage: stageOf(o),
     total: o.po ? o.po.total : null, changes: a.changed.length, lastBuyer: o.lastBuyer || null, updated: o._updated};
 }
 function buyerView(o, evs) {
@@ -236,7 +256,7 @@ async function demoSeed(env, me) {
     po.units = po.lines.reduce((a, l) => a + l.units, 0); po.total = po.subtotal = po.lines.reduce((a, l) => a + l.total, 0);
     const rec = {lines: lines.map(([product, units, , upd, oh], k) => ({product, rec: k === 5 ? 25 : k === 3 ? 10 : units, upd, oh, status: 'Selected for Restock'})).concat([{product: 'Full Spec - Cadet - Cartridge - 1g - (H) Candy Apple', rec: 0, upd: 1, oh: 21, status: 'Fully Stocked'}]), targetDays: 14, asOf: 'fictional data', at: now(), by: po.by};
     const o = {specialist: {email: spec[0], name: spec[1].name || spec[0]}, rep: 'Sam · Sales rep', buyerName: 'Jamie Fictional', buyers: ['buyer@demo.example'], cc: [], rec, po: status === 'assigned' ? null : po, decisions: {}, rules: 'Fictional rule: deliveries Mon–Thu 8 AM–3 PM\nFictional rule: no Thrills',
-      sent: ['sent', 'viewed', 'approved'].includes(status) ? {at: now(), by: po.by} : null, approval: status === 'approved' ? {at: now(), as: 'As-is', by: 'Jamie Fictional'} : null, keyed: status === 'approved' ? {at: now(), by: 'Closed automatically'} : null, skip: status === 'skipped' ? {reason: 'Below the order minimum (fictional)', at: now()} : null};
+      sent: ['sent', 'viewed', 'approved'].includes(status) ? {at: now(), by: po.by} : null, approval: status === 'approved' ? {at: now(), as: 'As-is', by: 'Jamie Fictional'} : null, keyed: status === 'approved' ? {at: now(), by: 'Nothing to input (approved as proposed)'} : null, skip: status === 'skipped' ? {reason: 'Below the order minimum (fictional)', at: now()} : null};
     await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), week, store, status, null, JSON.stringify(o), now(), now()).run();
   }
 }
@@ -253,45 +273,59 @@ export async function handle(req, env) {
 
     /* ----- buyer side: private link ----- */
     if (path.startsWith('buyer')) {
-      const tok = clean(req.headers.get('x-vmi-link') || '', 100);
-      if (!/^[a-f0-9]{48}$/.test(tok)) fail('This order link is not valid.', 404);
-      const r = await q(env, 'SELECT id FROM vmi_orders WHERE link_hash=?', await sha(tok)).first();
-      if (!r) fail('This order link is not valid or has been replaced. Ask your Sungrown contact for a new one.', 404);
-      let o = await load(env, r.id);
-      if (o.linkExpires && Date.parse(o.linkExpires) < Date.now()) fail('This order link has expired. Ask your Sungrown contact for a new one.', 410);
-      const locked = () => { if (o.approval || o.skip || o.status === 'cancelled') fail('This order is already closed.', 409); };
+      let o, staffer = null;
+      const asOrder = clean(req.headers.get('x-vmi-order') || '', 40);
+      if (asOrder) {
+        // A Sungrown staffer on the buyer page (Board -> Buyer page): signed in, acting for the buyer.
+        const s = await staffSession(req, env);
+        if (!rolesOf(s).some(r => WORK_ROLES.includes(r))) fail('View only: ask an Admin to add you to the VMI Specialist team.', 403);
+        if (!/^[0-9a-f-]{36}$/.test(asOrder)) fail('Order not found.', 404);
+        o = await load(env, asOrder); staffer = {name: s.name || s.email, email: s.email};
+      } else {
+        const tok = clean(req.headers.get('x-vmi-link') || '', 100);
+        if (!/^[a-f0-9]{48}$/.test(tok)) fail('This order link is not valid.', 404);
+        const r = await q(env, 'SELECT id FROM vmi_orders WHERE link_hash=?', await sha(tok)).first();
+        if (!r) fail('This order link is not valid or has been replaced. Ask your Sungrown contact for a new one.', 404);
+        o = await load(env, r.id);
+        if (o.linkExpires && Date.parse(o.linkExpires) < Date.now()) fail('This order link has expired. Ask your Sungrown contact for a new one.', 410);
+      }
+      const side = staffer ? 'staff' : 'buyer';
+      const locked = () => { if (o.approval || o.skip || stageOf(o) === 'cancelled') fail('This order is already closed.', 409); };
       if (path === 'buyer' && req.method === 'GET') {
-        if (o.status === 'sent') { o.status = 'viewed'; o.viewed = now(); o.lastBuyer = now(); o = await save(env, o); }
-        return json({order: buyerView(o, await events(env, o.id))});
+        if (!staffer && o.status === 'sent') { o.status = 'viewed'; o.viewed = now(); o.lastBuyer = now(); o = await save(env, o); }
+        return json({order: buyerView(o, await events(env, o.id)), staff: staffer, reasons: CANCEL_REASONS});
       }
       if (path === 'buyer/po' && req.method === 'GET') {
         const f = o.po?.fileId && await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first(); if (!f) fail('No PO file is attached.', 404);
         return new Response(Uint8Array.from(atob(f.data), c => c.charCodeAt(0)), {headers: {'content-type': 'application/pdf', 'content-disposition': `inline; filename="${f.name.replace(/"/g, '')}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff'}});
       }
-      const b = await body(); const who = clean(b.name, 80) || o.buyerName || 'Buyer';
+      const b = await body(); const who = staffer ? `${staffer.name} (for ${o.buyerName || 'the buyer'})` : clean(b.name, 80) || o.buyerName || 'Buyer';
+      if (!staffer) o.lastBuyer = now();
       if (path === 'buyer/decide' && req.method === 'POST') {
         locked(); const n = proposalLines(o).length; const d = {};
         for (const [k, v] of Object.entries(b.decisions || {})) { const i = Number(k); if (!Number.isInteger(i) || i < 0 || i >= n || !['ok', 'adj', 'rm', ''].includes(v?.dec)) continue; d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj)))) : null, note: clean(v.note, 300)}; if (v.dec === 'adj' && !Number.isFinite(d[i].adj)) d[i].adj = baseUnits(o, i); }
-        o.decisions = d; o.lastBuyer = now(); o = await save(env, o); return json({order: buyerView(o, await events(env, o.id))});
+        o.decisions = d; o = await save(env, o); return json({order: buyerView(o, await events(env, o.id))});
       }
       if (path === 'buyer/approve' && req.method === 'POST') {
         locked(); const n = proposalLines(o).length; if (!n) fail('There is nothing to approve yet.');
         const d = {}; for (const [k, v] of Object.entries(b.decisions || o.decisions || {})) { const i = Number(k); if (Number.isInteger(i) && i >= 0 && i < n && ['ok', 'adj', 'rm'].includes(v?.dec)) d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj) || 0))) : null, note: clean(v.note, 300)}; }
         for (let i = 0; i < n; i++) if (!d[i]) d[i] = {dec: 'ok', adj: null, note: ''};
         o.decisions = d; const a = applyDecisions(o);
-        o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: who, future: !!b.future, units: a.units, total: a.total}; o.status = 'approved'; o.lastBuyer = now();
-        if (!a.changed.length) o.keyed = {at: now(), by: 'Closed automatically'};
-        o = await save(env, o); await event(env, o.id, who, 'buyer', 'approved', a.changed.length ? `Approved with ${a.changed.length} change${a.changed.length > 1 ? 's' : ''}` : 'Approved as proposed');
+        o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: who, future: !!b.future, units: a.units, total: a.total, entered: staffer ? staffer.name : null}; o.status = 'approved';
+        if (!a.changed.length) o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'};
+        o = await save(env, o); await event(env, o.id, who, side, 'approved', a.changed.length ? `Approved with ${a.changed.length} change${a.changed.length > 1 ? 's' : ''}` : 'Approved as proposed');
         return json({order: buyerView(o, await events(env, o.id))});
       }
-      if (path === 'buyer/skip' && req.method === 'POST') {
-        locked(); const reason = clean(b.reason, 300); if (!reason) fail('Tell us why you are skipping this cycle.');
-        o.skip = {at: now(), reason, by: who}; o.status = 'skipped'; o.lastBuyer = now(); o = await save(env, o); await event(env, o.id, who, 'buyer', 'skipped', reason);
+      if ((path === 'buyer/cancel' || path === 'buyer/skip') && req.method === 'POST') {
+        locked();
+        // older pages send a free-text reason; treat it as "Other"
+        const code = CANCEL_REASONS[b.code] && (staffer || b.code !== 'no-response') ? b.code : 'other', note = b.code ? b.note : (b.note || b.reason);
+        cancelOrder(o, code, note, who); o = await save(env, o); await event(env, o.id, who, side, 'cancelled', o.skip.reason);
         return json({order: buyerView(o, await events(env, o.id))});
       }
       if (path === 'buyer/comment' && req.method === 'POST') {
         const text = clean(b.text, 2000); if (!text) fail('Write a comment first.');
-        await event(env, o.id, who, 'buyer', 'comment', text); o.lastBuyer = now(); o = await save(env, o);
+        await event(env, o.id, who, side, 'comment', text); o = await save(env, o);
         return json({order: buyerView(o, await events(env, o.id))});
       }
       fail('Not found.', 404);
@@ -304,7 +338,7 @@ export async function handle(req, env) {
     const me = {email: s.email, name: s.name || s.email, roles, csrf: s.csrf, can};
     if (!['GET', 'HEAD'].includes(req.method) && path !== 'demo-seed') {
       const act = (path.match(/^order\/[0-9a-f-]{36}\/([a-z-]+)$/) || [])[1];
-      const need = act === 'comment' ? null : act === 'keyed' ? 'key' : 'work';
+      const need = act === 'comment' ? null : ['keyed', 'confirmed'].includes(act) ? 'key' : 'work';
       if (need && !can[need]) fail(need === 'key' ? 'Your team cannot mark orders as keyed in.' : 'View only: you can see orders and comment. An Admin can add you to the VMI Specialist team on the Users page.', 403);
     }
     if (path === 'me') return json({staff: me, email: emailEnabled(env), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live'});
@@ -420,21 +454,22 @@ export async function handle(req, env) {
       await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
       o = await withContact(env, await load(env, o.id));
       o.sent = {at: now(), by: me.name, email: result.sent ? 'emailed' : 'sent manually', manual: !result.sent, resend: !!b.resend}; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
-      if (o.auto) { o.status = 'approved'; o.approval = {at: now(), as: 'As-is', by: 'Auto-approved'}; o.keyed = {at: now(), by: 'Closed automatically'}; } else if (['assigned', 'ready', 'sent', 'viewed'].includes(o.status)) o.status = 'sent';
+      if (o.auto) { o.status = 'approved'; o.approval = {at: now(), as: 'As-is', by: 'Auto-approved'}; o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'}; } else if (['assigned', 'ready', 'sent', 'viewed'].includes(o.status)) o.status = 'sent';
       o = await save(env, o); await event(env, o.id, me.name, 'staff', 'history', result.sent ? `Proposal emailed to ${addresses(o.buyers).join(', ')}` : `Proposal ${b.resend ? 'resent' : 'sent'} manually by ${me.name} (new buyer link created)`);
       const res = await reply(); const data = await res.json();
       const draft = result.sent ? null : {to: addresses(o.buyers), cc: addresses(o.cc || []), subject: mail.subject, text: mail.text, html: mail.html, attachment: file ? {name: file.name, base64: file.data} : null};
       return json({...data, link, emailed: !!result.sent, draft});
     }
     if (action === 'comment') { const text = clean(b.text, 2000); if (!text) fail('Write a comment first.'); await event(env, o.id, me.name, 'staff', 'comment', text); return reply(); }
-    if (action === 'keyed') { if (!o.approval) fail('The buyer has not approved yet.'); o.keyed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Keyed into Cultivera'); return reply(); }
+    if (action === 'confirmed') { if (!o.keyed) fail('Input the approval or edits into Cultivera first.'); o.confirmed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Marked approved on Cultivera'); return reply(); }
+    if (action === 'keyed') { if (!o.approval) fail('The buyer has not approved yet.'); o.keyed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Approval / edits input to Cultivera'); return reply(); }
     if (action === 'status') {
       const to = String(b.to || ''); const reason = clean(b.reason, 300);
-      if (to === 'skipped') { o.skip = {at: now(), reason: reason || 'Skipped by Sungrown', by: me.name}; o.status = 'skipped'; }
-      else if (to === 'cancelled') { o.status = 'cancelled'; o.skip = {at: now(), reason: reason || 'Cancelled', by: me.name}; }
-      else if (to === 'no-response') { o.status = 'no-response'; }
-      else if (to === 'approved') { const a = applyDecisions(o); o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: me.name + ' (for buyer)', units: a.units, total: a.total}; o.status = 'approved'; if (!a.changed.length) o.keyed = {at: now(), by: 'Closed automatically'}; }
-      else if (to === 'reopen') { o.approval = null; o.skip = null; o.keyed = null; o.status = o.sent ? 'sent' : o.po ? 'ready' : 'assigned'; }
+      if (to === 'cancelled') cancelOrder(o, b.code || 'other', b.note ?? reason, me.name);
+      else if (to === 'skipped') cancelOrder(o, 'no-need', reason, me.name);
+      else if (to === 'no-response') cancelOrder(o, 'no-response', '', me.name);
+      else if (to === 'approved') { const a = applyDecisions(o); o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: me.name + ' (for buyer)', units: a.units, total: a.total}; o.status = 'approved'; if (!a.changed.length) o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'}; }
+      else if (to === 'reopen') { o.approval = null; o.skip = null; o.keyed = null; o.confirmed = null; o.status = o.sent ? 'sent' : o.po ? 'ready' : 'assigned'; }
       else fail('Unknown status.');
       o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', `Status: ${to}${reason ? ' (' + reason + ')' : ''}`); return reply();
     }

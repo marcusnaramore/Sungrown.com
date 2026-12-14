@@ -100,7 +100,7 @@ test('approve all closes automatically; reminders reach only open orders; skip n
   const A = (s, p, b) => t.vmi(p, b, null, {'x-vmi-link': links[s]});
   let r = await A('Alpha Fictional', 'buyer/approve', {}); assert.equal(r.body.order.approval.as, 'As-is');
   assert.equal((await A('Beta Fictional', 'buyer/skip', {reason: ''})).status, 400);
-  r = await A('Beta Fictional', 'buyer/skip', {reason: 'Holiday week'}); assert.equal(r.body.order.skip.reason, 'Holiday week');
+  r = await A('Beta Fictional', 'buyer/skip', {reason: 'Holiday week'}); assert.equal(r.body.order.skip.reason, 'Other: Holiday week');
   const wk = (await t.vmi('week?w=' + week, undefined, staff)).body.orders;
   assert.ok(wk.find(o => o.store === 'Alpha Fictional').keyed, 'as-is approval needs no keying');
   const pre = await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff);
@@ -234,4 +234,29 @@ test('Send it myself: records the send and hands back the email, Gmail-ready', a
   assert.ok(r.body.draft.subject && r.body.draft.html.includes(r.body.link)); assert.deepEqual(r.body.draft.to, ['robin@pines.example', 'buying@pines.example']); assert.equal(r.body.draft.attachment.name, 'po.pdf');
   assert.equal((await t.vmi(`order/${ready.id}/send`, {manual: true}, auth)).status, 409, 'a second send needs resend');
   const again = await t.vmi(`order/${ready.id}/send`, {manual: true, resend: true}, auth); assert.notEqual(again.body.link, r.body.link);
+});
+
+test('six stages, cancel reasons, and staff entering the buyer\'s answer on the buyer page', async () => {
+  const t = setup(), auth = await t.login('vmi'), mk = await t.login('marketing'), ful = await t.login('fulfillment'), week = weekOf();
+  await t.vmi('assign', {week, rows: [{store: 'Stage Store - Fictional'}, {store: 'Cancel Store - Fictional'}]}, auth);
+  let [a, c] = (await t.vmi('week?w=' + week, undefined, auth)).body.orders.sort((x, y) => x.store.localeCompare(y.store)).reverse();
+  assert.equal(a.stage, 'build');
+  a = (await t.vmi(`order/${a.id}/po`, {updated: a.updated, fileName: 'po.pdf', pdf: fakePO(LINES).toString('base64')}, auth)).body.order; assert.equal(a.stage, 'built');
+  a = (await t.vmi(`order/${a.id}/send`, {manual: true}, auth)).body.order; assert.equal(a.stage, 'sent');
+  // staff opens the buyer page from the board (no link needed) and enters the buyer's edits
+  const asStaff = (path, body, who = auth) => t.vmi(path, body, who, {'x-vmi-order': a.id});
+  const page = await asStaff('buyer'); assert.equal(page.status, 200); assert.ok(page.body.staff); assert.equal(page.body.order.status, 'sent', 'staff viewing does not count as the buyer opening it');
+  assert.equal((await asStaff('buyer', undefined, mk)).status, 403);
+  const ap = await asStaff('buyer/approve', {decisions: {0: {dec: 'adj', adj: 12}}}); assert.equal(ap.status, 200, JSON.stringify(ap.body));
+  a = (await t.vmi('order/' + a.id, undefined, auth)).body.order; assert.equal(a.stage, 'received'); assert.match(a.approval.by, /for /);
+  assert.equal((await t.vmi(`order/${a.id}/confirmed`, {updated: a.updated}, ful)).status, 400, 'input to Cultivera comes first');
+  a = (await t.vmi(`order/${a.id}/keyed`, {updated: a.updated}, ful)).body.order; assert.equal(a.stage, 'inputted');
+  assert.equal((await t.vmi(`order/${a.id}/confirmed`, {updated: a.updated}, mk)).status, 403);
+  a = (await t.vmi(`order/${a.id}/confirmed`, {updated: a.updated}, ful)).body.order; assert.equal(a.stage, 'confirmed');
+  // cancelling needs a reason; Other needs a note
+  assert.equal((await t.vmi(`order/${c.id}/status`, {updated: c.updated, to: 'cancelled', code: 'other'}, auth)).status, 400);
+  assert.equal((await t.vmi(`order/${c.id}/status`, {updated: c.updated, to: 'cancelled', code: 'nonsense'}, auth)).status, 400);
+  c = (await t.vmi(`order/${c.id}/status`, {updated: c.updated, to: 'cancelled', code: 'no-budget'}, auth)).body.order;
+  assert.equal(c.stage, 'cancelled'); assert.equal(c.skip.code, 'no-budget'); assert.equal(c.skip.reason, 'Buyer does not have current budget');
+  c = (await t.vmi(`order/${c.id}/status`, {updated: c.updated, to: 'reopen'}, auth)).body.order; assert.equal(c.stage, 'build');
 });

@@ -116,3 +116,12 @@ Matching is forgiving: exact name, chain rows ("Apex Cannabis - All" covers ever
 3. An Admin opens VMI → Accounts → **Connect vmi@sungrown.com**, signs in to Google *as vmi@sungrown.com*, and allows sending. The permission is stored encrypted (`configuration` key `google_mail_vmi`). Then **Send me a test email**.
 4. Set `VMI_EMAIL_ENABLED=true` and redeploy. Proposals and Wednesday/Thursday reminders then send from vmi@ (sent copies land in its Sent folder; replies go to vmi@).
 Optional: `VMI_MAILBOX` (default vmi@sungrown.com), `VMI_FROM`, `VMI_REPLY_TO`.
+
+## The six stages (December 14, 2026)
+
+1 Ready to build (no PO yet) → 2 Order built (PO uploaded) → 3 Order sent (" · opened" once the buyer views it) → 4 Approval / edits received → 5 Approval / edits input to Cultivera → 6 Marked approved on Cultivera. Or **Cancelled** with a reason: buyer didn't respond, buyer does not see a need to replenish, buyer does not have current budget, or other (note required). Stored as `status` plus the `keyed` and `confirmed` marks; `stageOf()` in `vmi/core.mjs` turns them into the stage. Older "skipped" and "no response" orders read as Cancelled.
+
+- Orders approved as proposed have nothing to input, so they go straight to step 5 and wait for step 6.
+- **Buyer page** (Board and order page) opens `/vmi/order/#staff=<order id>`: the real buyer page, for a signed-in specialist, to enter an answer the buyer gave by phone or text. Approvals, edits, cancels and comments are recorded as "<specialist> (for <buyer>)". Viewing it doesn't count as the buyer opening it.
+- "Approved by phone", "Skip cycle" and "No response" buttons are gone: use the buyer page, or Cancel with a reason.
+- The **Cultivera** tab (was "To key in") lists step 4 orders to input (with the line changes) and step 5 orders to mark approved. Fulfillment can do both.

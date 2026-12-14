@@ -5,12 +5,17 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const money = n => n === null || n === undefined ? '' : '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 const when = iso => new Date(iso).toLocaleString('en-US', {timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 const link = location.hash.slice(1);
+// Sungrown staff open this page from the VMI Board (#staff=<order id>) to enter a buyer's answer they got
+// by phone or text. They're signed in; everything they do is recorded as entered by them for the buyer.
+const staffOrder = (link.match(/^staff=([0-9a-f-]{36})$/) || [])[1] || null;
+let staffCsrf = '', staffMe = null, reasons = {};
 const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles'}).format(new Date());
 let o = null, dec = {}, saveT = null, myName = '';
 try { myName = localStorage.getItem('vmi-name') || ''; } catch {}
 
+const headers = () => staffOrder ? {'x-vmi-order': staffOrder, 'x-csrf-token': staffCsrf} : {'x-vmi-link': link};
 async function api(path, body) {
-  const init = {headers: {'x-vmi-link': link}};
+  const init = {headers: headers(), credentials: 'same-origin'};
   if (body !== undefined) { init.method = 'POST'; init.headers['content-type'] = 'application/json'; init.body = JSON.stringify(body); }
   const r = await fetch('/api/vmi/' + path, init); let d = {}; try { d = await r.json(); } catch {}
   if (!r.ok) throw Object.assign(new Error(d.error || 'Something went wrong. Try again.'), {status: r.status});
@@ -40,10 +45,10 @@ function row(r) {
 function render() {
   const t = totals(), ch = changes();
   const groups = [...new Set(o.rows.map(r => r.brand + ' · ' + r.line))];
-  app.innerHTML = `<section class="bhead"><div class="wrap bhead-in"><div>
+  app.innerHTML = `${staffOrder ? `<div class="staffbar"><div class="wrap"><b>Sungrown view.</b> You're signed in as ${esc(staffMe?.name || '')}. Anything you approve, change or cancel here is recorded as entered by you for the buyer. <a href="/vmi/team/#order/${staffOrder}">Back to the order</a></div></div>` : ''}<section class="bhead"><div class="wrap bhead-in"><div>
     <p style="margin:0">Sungrown VMI · Week of ${esc(new Date(o.week + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'}))}${o.orderNo ? ' · Order #' + esc(o.orderNo) : ''}</p>
     <h1>${esc(o.store)}</h1>
-    ${o.approval ? `<span class="done">Approved ${o.approval.as === 'As-is' ? 'as proposed' : 'with ' + ch + ' change' + (ch === 1 ? '' : 's')} · ${esc(when(o.approval.at))}</span>` : o.skip ? `<span class="done">Skipped this cycle: ${esc(o.skip.reason)}</span>` : `<p>Approve by ${esc(o.deadline)}${today() > o.lateAfter ? ' (now late: approve today to avoid cuts)' : ''}. Last-minute changes close ${esc(o.lastCall)}. Inventory is held once you approve.</p><p><button class="btn pri" id="all" ${o.rows.length ? '' : 'disabled'} style="margin-top:6px">${ch ? `Approve all · keep my ${ch} change${ch === 1 ? '' : 's'}` : 'Approve all'}</button></p>`}
+    ${o.approval ? `<span class="done">Approved ${o.approval.as === 'As-is' ? 'as proposed' : 'with ' + ch + ' change' + (ch === 1 ? '' : 's')} · ${esc(when(o.approval.at))}</span>` : o.skip ? `<span class="done">Cancelled: ${esc(o.skip.reason)}</span>` : `<p>Approve by ${esc(o.deadline)}${today() > o.lateAfter ? ' (now late: approve today to avoid cuts)' : ''}. Last-minute changes close ${esc(o.lastCall)}. Inventory is held once you approve.</p><p><button class="btn pri" id="all" ${o.rows.length ? '' : 'disabled'} style="margin-top:6px">${ch ? `Approve all · keep my ${ch} change${ch === 1 ? '' : 's'}` : 'Approve all'}</button></p>`}
    </div><div class="tot"><b>${o.hasPO ? money(t.dollars) : t.units + ' units'}</b>${o.hasPO ? t.units + ' units' : ''}${ch ? ' · ' + ch + ' change' + (ch === 1 ? '' : 's') : ''}</div></div></section>
    ${o.summary.length ? `<section class="why"><div class="wrap"><h2>Why these quantities</h2><ul>${o.summary.map(s => `<li>${esc(s)}</li>`).join('')}</ul>${o.hasPO ? '<p class="meta" style="margin:8px 0 0"><a href="#" id="pdf">Open the Cultivera PO (PDF)</a></p>' : ''}</div></section>` : ''}
    <main class="wrap">
@@ -53,10 +58,10 @@ function render() {
     <div class="closing">
      <section><h2>Comments</h2>${o.comments.map(c => `<div class="cmt ${c.side}"><b>${esc(c.who)}</b><small>${esc(when(c.at))}</small><div>${esc(c.text)}</div></div>`).join('') || '<p class="meta">Questions or context for the Sungrown team? Leave them here.</p>'}
       <form id="cm"><div class="cmtform"><input type="text" id="ct" placeholder="Add a comment for the Sungrown team" aria-label="Comment"><button class="btn quiet">Post</button></div><input type="text" id="nm" placeholder="Your name" value="${esc(myName)}" aria-label="Your name" style="margin-top:8px;max-width:260px"></form></section>
-     <section>${closed() ? `<h2>${o.approval ? 'Thank you' : 'Skipped'}</h2><p class="meta">${o.approval ? 'Your order is approved. Sungrown will confirm delivery.' : 'We will pick up again next cycle.'}</p>` : `<h2>Ready?</h2>
+     <section>${closed() ? `<h2>${o.approval ? (staffOrder ? 'Recorded' : 'Thank you') : 'Cancelled'}</h2><p class="meta">${o.approval ? (staffOrder ? 'The approval is recorded for the buyer. It now shows as step 4 on the Board.' : 'Your order is approved. Sungrown will confirm delivery.') : 'We will pick up again next cycle.'}</p>` : `<h2>Ready?</h2>
       <p class="meta">${o.rows.filter(r => !(dec[r.i]?.dec)).length} lines untouched. Approve all accepts them as proposed.</p>
       <label class="meta" style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="fut" checked style="width:20px;height:20px"> Use my adjustments for future proposals too</label>
-      <div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn pri" id="all2" ${o.rows.length ? '' : 'disabled'}>Approve all${o.hasPO ? ' · ' + money(t.dollars) : ''}</button><button class="btn quiet" id="skip">Skip this cycle…</button></div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn pri" id="all2" ${o.rows.length ? '' : 'disabled'}>Approve all${o.hasPO ? ' · ' + money(t.dollars) : ''}</button><button class="btn quiet" id="skip">Cancel this order…</button></div>
       <div id="skipbox"></div>`}
       ${o.rules.length ? `<p class="meta" style="margin-top:16px">On file for your store: ${o.rules.map(esc).join(' · ')}</p>` : ''}
       <p class="meta">Questions? ${esc(o.specialist)} (VMI)${o.rep ? ' or ' + esc(o.rep) + ' (your rep)' : ''}.</p></section>
@@ -73,14 +78,24 @@ function bind() {
   });
   const approve = guard(async () => { clearTimeout(saveT); const r = await api('buyer/approve', {decisions: dec, future: $('#fut')?.checked ?? true, name: myName}); o = r.order; load(); flash('Approved. Thank you!'); scrollTo({top: 0}); });
   $('#all') && ($('#all').onclick = approve); $('#all2') && ($('#all2').onclick = approve);
-  $('#skip') && ($('#skip').onclick = () => { $('#skipbox').innerHTML = `<form id="sk" style="margin-top:12px"><label class="f" for="sr">Why skip this cycle?</label><input id="sr" type="text" placeholder="Holiday week, still stocked, intake backlog…" required><div class="actions"><button class="btn">Skip this cycle</button></div></form>`; $('#sr').focus(); $('#sk').onsubmit = guard(async e => { e.preventDefault(); const r = await api('buyer/skip', {reason: $('#sr').value, name: myName}); o = r.order; load(); }); });
+  $('#skip') && ($('#skip').onclick = () => {
+    const opts = Object.entries(reasons).filter(([k]) => staffOrder || k !== 'no-response');
+    $('#skipbox').innerHTML = `<form id="sk" style="margin-top:12px"><label class="f">${staffOrder ? 'Why is this order cancelled?' : 'Why not this time?'}</label>
+      <div style="display:grid;gap:6px;margin:6px 0">${opts.map(([k, l]) => `<label style="display:flex;gap:8px;align-items:center"><input type="radio" name="why" value="${k}"> ${esc(k === 'other' ? 'Other (add a note)' : staffOrder ? l : l.replace(/^Buyer does not/, 'We don’t').replace('see a need', 'need').replace('have current budget', 'have budget right now'))}</label>`).join('')}</div>
+      <input id="sr" type="text" placeholder="Note (needed for Other)"><div class="actions"><button class="btn">Cancel this order</button></div></form>`;
+    $('#sk').onsubmit = guard(async e => { e.preventDefault(); const code = (document.querySelector('input[name=why]:checked') || {}).value; if (!code) throw Error('Choose a reason.'); const r = await api('buyer/cancel', {code, note: $('#sr').value, name: myName}); o = r.order; load(); });
+  });
   $('#cm').onsubmit = guard(async e => { e.preventDefault(); const text = $('#ct').value.trim(); if (!text) return; myName = $('#nm').value.trim(); try { localStorage.setItem('vmi-name', myName); } catch {} const r = await api('buyer/comment', {text, name: myName}); o = r.order; load(); });
-  $('#pdf') && ($('#pdf').onclick = guard(async e => { e.preventDefault(); const w = window.open('', '_blank'); const r = await fetch('/api/vmi/buyer/po', {headers: {'x-vmi-link': link}}); if (!r.ok) { w?.close(); throw Error('The PO is not available.'); } const url = URL.createObjectURL(await r.blob()); if (w) w.location = url; else location.href = url; }));
+  $('#pdf') && ($('#pdf').onclick = guard(async e => { e.preventDefault(); const w = window.open('', '_blank'); const r = await fetch('/api/vmi/buyer/po', {headers: headers(), credentials: 'same-origin'}); if (!r.ok) { w?.close(); throw Error('The PO is not available.'); } const url = URL.createObjectURL(await r.blob()); if (w) w.location = url; else location.href = url; }));
 }
 function load() { dec = {}; for (const r of o.rows) if (r.dec) dec[r.i] = {dec: r.dec, adj: r.adj, note: r.note}; render(); }
 
 (async () => {
-  if (!/^[a-f0-9]{48}$/.test(link)) { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>This link is incomplete</h1><p class="lede">Open the order from the most recent Sungrown VMI email, or ask your Sungrown contact for a new link.</p></main>`; return; }
-  try { o = (await api('buyer')).order; load(); }
+  if (staffOrder) {
+    try { const m = await fetch('/api/vmi/me', {credentials: 'same-origin'}); if (!m.ok) throw Error(); const d = await m.json(); staffMe = d.staff; staffCsrf = staffMe.csrf; }
+    catch { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>Sign in first</h1><p class="lede">Open the VMI Team page, sign in, then use Buyer page again.</p><p><a class="btn pri" href="/vmi/team/">VMI Team</a></p></main>`; return; }
+  }
+  else if (!/^[a-f0-9]{48}$/.test(link)) { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>This link is incomplete</h1><p class="lede">Open the order from the most recent Sungrown VMI email, or ask your Sungrown contact for a new link.</p></main>`; return; }
+  try { const r = await api('buyer'); o = r.order; reasons = r.reasons || {}; load(); }
   catch (e) { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>We couldn't open this order</h1><p class="lede">${esc(e.message)}</p></main>`; }
 })();
