@@ -73,6 +73,8 @@ New tools should check permissions with these names and add a row here.
 - **Email:** `GOOGLE_MAIL_REFRESH_TOKEN`, `RETURNS_FROM`, `RETURNS_REPLY_TO`, `VMI_FROM`, `VMI_REPLY_TO`, `VMI_EMAIL_ENABLED`.
 - **Google service account** (Drive and Sheets reading): `GOOGLE_SA_KEY`. Used by the brand asset portal and, unless `VMI_PLAN_SERVICE_ACCOUNT` is set, by the VMI plan import. Share a sheet with its email to let the site read it.
 - **VMI plan import:** `VMI_PLAN_SHEET_ID`, `VMI_PLAN_TAB` (default: the lead engine sheet's "VMI Plan" tab), or `VMI_PLAN_CSV_URL`.
+- **VMI buyer contacts:** `VMI_CONTACTS_SHEET_ID`, `VMI_CONTACTS_TAB` (default: the Master Store & Product Data Sheet's "VMI Contact Database" tab).
+- **VMI sender:** `RETURNS_MAIL_KEY` (encrypts stored mailbox permissions), `VMI_MAILBOX` (default vmi@sungrown.com). An Admin connects vmi@ under VMI → Accounts.
 - **Brand assets:** `ASSETS_BUCKET`, `ASSETS_PASSWORD`, `ASSETS_ADMIN_PASSWORD`, `ASSETS_SESSION_KEY`, `ASSETS_DRIVE_FOLDER_ID`, `ASSETS_SHEET_ID`.
 - **Mode:** `RETURNS_MODE=preview` turns on demo data and turns off real sign-in. Never set it in production.
 
@@ -95,6 +97,7 @@ Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 14, 2026:** VMI: reads Cultivera's new PO PDF layout; Order Assistant step hidden for now; "Send it myself" (Gmail-ready email); buyer emails from the Master Sheet's VMI Contact Database tab; vmi@sungrown.com can be connected as the sender (Accounts tab, Admins).
 - **Dec 10, 2026:** Brand asset portal moved to `/brandassets/`; old `/brand-assets/` links redirect.
 - **Dec 10, 2026:** VMI plan import from the lead engine.
 - **Dec 9, 2026:** Users page with teams and levels, Sungrown domain sign-in, `_routes.json` fix for the VMI and Users APIs.
