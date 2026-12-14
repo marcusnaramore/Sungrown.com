@@ -97,3 +97,22 @@ Connect the sheet with one of these Cloudflare variables:
 - `VMI_PLAN_SERVICE_ACCOUNT` (secret): the JSON key of a Google service account; share the sheet with its email as Viewer. Private.
 - `VMI_PLAN_CSV_URL`: File → Share → Publish to web → VMI Plan → CSV. Anyone with that link can read the tab.
 Without either, specialists can upload the tab as a CSV on the same screen.
+
+## Sending proposals (December 2026)
+
+- **Send it myself** (always available): creates the buyer link, records the proposal as sent, and shows the email ready for Gmail: Open Gmail (To, Cc, Subject filled), Copy email (keeps formatting), Download PO to attach. "Resend myself" issues a new link.
+- **Send proposal** (shown when `VMI_EMAIL_ENABLED=true`): the site emails the buyer from vmi@sungrown.com with the PO attached.
+- The Order Assistant upload step is hidden for now (`SHOW_RECOMMENDATION` in `public/vmi/team/team.js`); the code and data model stay.
+
+## Buyer emails from the Master Sheet
+
+Accounts → **Buyer emails from the Master Sheet** loads the `VMI Contact Database` tab of the Master Store & Product Data Sheet (`VMI_CONTACTS_SHEET_ID`, `VMI_CONTACTS_TAB`; defaults to that sheet). Headers: Store Name, Email Notes (greeting), Response Fields (buyer emails), cc fields. "Update from the sheet" reads it with the site's Google service account (share the sheet with its email as Viewer); "Upload the tab as CSV" works without it.
+Matching is forgiving: exact name, chain rows ("Apex Cannabis - All" covers every Apex store), a shared beginning ("Better Hashtag" for "Better Hashtag - Fremont"), or a close spelling, which is flagged. Emails typed on an order or under a store in Accounts always win. The panel lists stores on the board with no contact row.
+
+## Sending from vmi@sungrown.com
+
+1. Cloudflare: `RETURNS_MAIL_KEY` (64 hex characters) must be set; it encrypts the stored permission. `GOOGLE_CLIENT_ID`/`SECRET` are the same as sign-in.
+2. Google Cloud, same OAuth client as sign-in: the consent screen must include the `gmail.send` scope and the Gmail API must be enabled. Redirect URI is unchanged (`/api/returns/auth/callback`).
+3. An Admin opens VMI → Accounts → **Connect vmi@sungrown.com**, signs in to Google *as vmi@sungrown.com*, and allows sending. The permission is stored encrypted (`configuration` key `google_mail_vmi`). Then **Send me a test email**.
+4. Set `VMI_EMAIL_ENABLED=true` and redeploy. Proposals and Wednesday/Thursday reminders then send from vmi@ (sent copies land in its Sent folder; replies go to vmi@).
+Optional: `VMI_MAILBOX` (default vmi@sungrown.com), `VMI_FROM`, `VMI_REPLY_TO`.

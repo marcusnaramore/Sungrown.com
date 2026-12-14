@@ -3,7 +3,9 @@
 // Buyer side (/vmi/order/#<link>) uses a private per-order link; only its hash is stored.
 // This repository is public: store names, buyer emails, POs and prices live only in D1.
 import {staffSession, staffDirectory, rolesOf} from '../returns/core.mjs';
-import {csvRows as planCsv, parsePlan, readPlan, planSource, matchSpecialist} from './plan.mjs';
+import {mailConnection} from '../returns/mail-authorization.mjs';
+import {csvRows as planCsv, parsePlan, readPlan, planSource, matchSpecialist, readSheetTab} from './plan.mjs';
+import {parseContacts, matchContact, CONTACTS_SHEET, CONTACTS_TAB} from './contacts.mjs';
 import {parsePO, splitProduct, matchRecommendation} from './po.mjs';
 import {sendMail, emailEnabled, addresses} from './mail.mjs';
 
@@ -26,7 +28,8 @@ export const KEY_ROLES = [...WORK_ROLES, 'fulfillment'];
 const OPEN = ['sent', 'viewed'];
 const LINK_DAYS = 21;
 
-export const SCHEMA = `CREATE TABLE IF NOT EXISTS vmi_orders(id TEXT PRIMARY KEY,week TEXT NOT NULL,store TEXT NOT NULL,status TEXT NOT NULL,link_hash TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
+export const SCHEMA = `CREATE TABLE IF NOT EXISTS vmi_contacts(name TEXT PRIMARY KEY,data TEXT NOT NULL,at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vmi_orders(id TEXT PRIMARY KEY,week TEXT NOT NULL,store TEXT NOT NULL,status TEXT NOT NULL,link_hash TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS vmi_orders_week ON vmi_orders(week);
 CREATE UNIQUE INDEX IF NOT EXISTS vmi_orders_link ON vmi_orders(link_hash);
 CREATE TABLE IF NOT EXISTS vmi_events(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,at TEXT NOT NULL,who TEXT NOT NULL,side TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL);
@@ -118,7 +121,7 @@ function staffView(o) {
   return {id: o.id, week: o.week, store: o.store, status: o.status, specialist: o.specialist, rep: o.rep, buyerName: o.buyerName, buyers: o.buyers || [], cc: o.cc || [], note: o.note || '', auto: !!o.auto,
     rec: o.rec ? {lines: o.rec.lines.length, selected: o.rec.lines.filter(l => l.rec > 0).length, units: o.rec.lines.reduce((x, l) => x + (l.rec || 0), 0), at: o.rec.at, by: o.rec.by, asOf: o.rec.asOf || ''} : null,
     po: o.po ? {orderNo: o.po.orderNo, store: o.po.store, lines: o.po.lines.length, units: o.po.units, total: o.po.total, discount: o.po.discount, file: o.po.fileName, at: o.po.at, by: o.po.by} : null,
-    lead: o.lead || null, sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, skip: o.skip || null, viewed: o.viewed || null,
+    lead: o.lead || null, contact: o.contact || null, sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, skip: o.skip || null, viewed: o.viewed || null,
     total: o.po ? o.po.total : null, changes: a.changed.length, lastBuyer: o.lastBuyer || null, updated: o._updated};
 }
 function buyerView(o, evs) {
@@ -127,6 +130,45 @@ function buyerView(o, evs) {
     summary: summary(o), rows: a.rows.map(({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note}) => ({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note})),
     discount: o.po?.discount || 0, poTotal: o.po?.total ?? null, approval: o.approval || null, skip: o.skip || null, rules: (o.rules || '').split('\n').filter(Boolean),
     comments: evs.filter(e => e.kind === 'comment').map(e => ({at: e.at, who: e.who, side: e.side, text: e.text}))};
+}
+
+/* ---------- buyer emails from the Master Sheet (VMI Contact Database) ---------- */
+let contactCache = null;
+async function contacts(env) {
+  if (contactCache && contactCache.at > Date.now() - 30000) return contactCache.list;
+  const list = (await q(env, "SELECT data FROM vmi_contacts WHERE name<>'__meta'").all()).results.map(r => JSON.parse(r.data));
+  contactCache = {at: Date.now(), list}; return list;
+}
+// Fill buyers, cc and greeting from the sheet when the order has none yet, or when they came from the sheet
+// before (so sheet updates flow through). Addresses typed on the order or under Accounts are never replaced.
+async function withContact(env, o) {
+  if (o.buyers?.length && !o.contact) return o;
+  const c = matchContact(o.store, await contacts(env));
+  if (!c) return o;
+  const next = {buyers: c.buyers, cc: c.cc, buyerName: (!o.buyerName || o.contact) ? (c.greet || o.buyerName || '') : o.buyerName, contact: {name: c.name, how: c.how}};
+  if (JSON.stringify([o.buyers, o.cc, o.buyerName, o.contact]) === JSON.stringify([next.buyers, next.cc, next.buyerName, next.contact])) return o;
+  return Object.assign(o, next); // saved with the order's next change; recomputed on every read until then
+}
+async function syncContacts(env, me, b) {
+  let table, source;
+  if (typeof b.csv === 'string' && b.csv.trim()) { table = planCsv(b.csv.slice(0, 3000000)); source = 'upload'; }
+  else { table = await readSheetTab(env, env.VMI_CONTACTS_SHEET_ID || CONTACTS_SHEET, env.VMI_CONTACTS_TAB || CONTACTS_TAB, 'Master Store & Product Data Sheet'); source = 'sheet'; }
+  if (!table) fail('The Master Sheet is not connected yet. Upload the VMI Contact Database tab as a CSV.', 409);
+  const {contacts: list, problems} = parseContacts(table);
+  if (!list.length) fail(problems[0] || 'No contacts found in that tab.');
+  const t = now();
+  await env.RETURNS_DB.batch([env.RETURNS_DB.prepare('DELETE FROM vmi_contacts'), ...list.map(c => env.RETURNS_DB.prepare('INSERT OR REPLACE INTO vmi_contacts VALUES(?,?,?)').bind(c.name, JSON.stringify(c), t))]);
+  await q(env, "INSERT OR REPLACE INTO vmi_contacts VALUES('__meta',?,?)", JSON.stringify({at: t, by: me.name, source, count: list.length}), t).run();
+  contactCache = null;
+  return contactStatus(env, problems);
+}
+async function contactStatus(env, problems = []) {
+  const list = await contacts(env);
+  const meta = await q(env, "SELECT data FROM vmi_contacts WHERE name='__meta'").first();
+  const week = weekOf();
+  const stores = [...new Set((await q(env, "SELECT store FROM vmi_orders WHERE week>=? AND status IN ('assigned','ready','sent','viewed')", addDays(week, -7)).all()).results.map(r => r.store))].sort();
+  const matches = stores.map(s => { const c = matchContact(s, list); return {store: s, contact: c?.name || null, how: c?.how || null, buyers: c?.buyers || []}; });
+  return {count: list.length, last: meta ? JSON.parse(meta.data) : null, problems: problems.slice(0, 30), matches};
 }
 
 /* ---------- import the VMI Plan from the lead engine sheet ---------- */
@@ -298,6 +340,17 @@ export async function handle(req, env) {
       return json({added, week});
     }
 
+    if (path === 'mail' && req.method === 'GET') return json({...(await mailConnection(env, 'vmi')), enabled: emailEnabled(env), from: env.VMI_FROM || 'Sungrown VMI Team <vmi@sungrown.com>', admin: roles.includes('lead'), canConnect: env.RETURNS_MODE !== 'preview' && /^[a-f0-9]{64}$/.test(env.RETURNS_MAIL_KEY || '')});
+    if (path === 'mail/test' && req.method === 'POST') {
+      if (!roles.includes('lead')) fail('Only Admins can test the VMI sender.', 403);
+      if (env.RETURNS_MODE === 'preview') fail('Testing only works on the live site.', 403);
+      try {
+        const r = await sendMail(env, {to: [me.email], cc: [], subject: 'Sungrown VMI · sender test', text: `This is a test from the VMI tool. Proposals and reminders will come from ${env.VMI_FROM || 'Sungrown VMI Team <vmi@sungrown.com>'}, and replies go to ${env.VMI_REPLY_TO || 'vmi@sungrown.com'}. No order was changed.`, messageId: (await sha('vmi-test|' + me.email + '|' + Date.now())).slice(0, 32)});
+        return json({ok: true, id: r.id, to: me.email});
+      } catch (e) { fail(e.message || 'The test email did not send.', 502); }
+    }
+    if (path === 'contacts' && req.method === 'GET') return json(await contactStatus(env));
+    if (path === 'contacts/sync' && req.method === 'POST') return json(await syncContacts(env, me, await body()));
     if ((path === 'plan/preview' || path === 'plan/import') && req.method === 'POST') return json(await importPlan(env, me, await body(), path === 'plan/import'));
 
     if (path === 'account' && req.method === 'POST') {
@@ -311,7 +364,7 @@ export async function handle(req, env) {
 
     const m = path.match(/^order\/([0-9a-f-]{36})(?:\/([a-z-]+))?$/);
     if (!m) fail('Not found.', 404);
-    let o = await load(env, m[1]); const action = m[2] || '';
+    let o = await withContact(env, await load(env, m[1])); const action = m[2] || '';
     if (!action && req.method === 'GET') {
       const evs = await events(env, o.id);
       return json({order: staffView(o), detail: {rows: applyDecisions(o).rows, summary: summary(o), rules: o.rules || '', events: evs, recLines: o.rec?.lines || [], poLines: o.po?.lines || []}});
@@ -324,8 +377,8 @@ export async function handle(req, env) {
       if (b.specialist) o.specialist = {email: clean(b.specialist, 254), name: clean(b.specialistName, 120) || clean(b.specialist, 120)};
       if (b.rep !== undefined) o.rep = clean(b.rep, 120);
       if (b.note !== undefined) o.note = clean(b.note, 600);
-      if (b.buyers !== undefined) o.buyers = addresses(b.buyers);
-      if (b.cc !== undefined) o.cc = addresses(b.cc);
+      if (b.buyers !== undefined) { const nb = addresses(b.buyers); if (nb.join() !== (o.buyers || []).join()) o.contact = null; o.buyers = nb; }
+      if (b.cc !== undefined) { const nc = addresses(b.cc); if (nc.join() !== (o.cc || []).join()) o.contact = null; o.cc = nc; }
       if (b.buyerName !== undefined) o.buyerName = clean(b.buyerName, 120);
       o = await save(env, o, b.updated); return reply();
     }
@@ -357,17 +410,21 @@ export async function handle(req, env) {
       if (action === 'send' && o.sent && !b.resend) fail('This proposal was already sent. Use Resend to issue a new link.', 409);
       const tok = linkToken(); const base = (env.VMI_PUBLIC_ORIGIN || url.origin).replace(/\/$/, '');
       const link = `${base}/vmi/order/#${tok}`; const mail = proposalEmail(o, action === 'compose' ? `${base}/vmi/order/#…` : link, o.specialist?.name || me.name);
-      const file = await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first();
+      const file = o.po.fileId ? await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first() : null;
       if (action === 'compose') return json({to: o.buyers || [], cc: [...(o.cc || [])], subject: mail.subject, text: mail.text, html: mail.html, attachment: file?.name || '', email: emailEnabled(env)});
       const message = {to: o.buyers, cc: o.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: file ? [{name: file.name, base64: file.data}] : [], messageId: (await sha(o.id + '|proposal|' + Date.now())).slice(0, 32)};
+      // manual: the specialist sends it from their own Gmail; we create the link and hand back the email to paste.
+      const manual = b.manual === true || !emailEnabled(env);
       let result = {sent: false};
-      if (emailEnabled(env)) result = await sendMail(env, message); else if (!addresses(o.buyers).length) fail('This store has no buyer email on file. Add one under Accounts.');
+      if (!manual) { if (!addresses(o.buyers).length) fail('This store has no buyer email on file. Add one under Accounts, or use Send it myself.'); result = await sendMail(env, message); }
       await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
-      o = await load(env, o.id);
-      o.sent = {at: now(), by: me.name, email: result.sent ? 'sent' : 'saved (email off)', resend: !!b.resend}; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
+      o = await withContact(env, await load(env, o.id));
+      o.sent = {at: now(), by: me.name, email: result.sent ? 'emailed' : 'sent manually', manual: !result.sent, resend: !!b.resend}; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
       if (o.auto) { o.status = 'approved'; o.approval = {at: now(), as: 'As-is', by: 'Auto-approved'}; o.keyed = {at: now(), by: 'Closed automatically'}; } else if (['assigned', 'ready', 'sent', 'viewed'].includes(o.status)) o.status = 'sent';
-      o = await save(env, o); await event(env, o.id, me.name, 'staff', 'history', result.sent ? `Proposal emailed to ${addresses(o.buyers).join(', ')}` : 'Proposal recorded as sent (email is off; send the link yourself)');
-      const res = await reply(); const data = await res.json(); return json({...data, link, emailed: !!result.sent});
+      o = await save(env, o); await event(env, o.id, me.name, 'staff', 'history', result.sent ? `Proposal emailed to ${addresses(o.buyers).join(', ')}` : `Proposal ${b.resend ? 'resent' : 'sent'} manually by ${me.name} (new buyer link created)`);
+      const res = await reply(); const data = await res.json();
+      const draft = result.sent ? null : {to: addresses(o.buyers), cc: addresses(o.cc || []), subject: mail.subject, text: mail.text, html: mail.html, attachment: file ? {name: file.name, base64: file.data} : null};
+      return json({...data, link, emailed: !!result.sent, draft});
     }
     if (action === 'comment') { const text = clean(b.text, 2000); if (!text) fail('Write a comment first.'); await event(env, o.id, me.name, 'staff', 'comment', text); return reply(); }
     if (action === 'keyed') { if (!o.approval) fail('The buyer has not approved yet.'); o.keyed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Keyed into Cultivera'); return reply(); }
@@ -384,6 +441,7 @@ export async function handle(req, env) {
     if (action === 'remove') { if (o.sent) fail('This proposal was already sent. Cancel it instead.', 409); await q(env, 'DELETE FROM vmi_orders WHERE id=?', o.id).run(); await q(env, 'DELETE FROM vmi_files WHERE order_id=?', o.id).run(); return json({removed: true}); }
     fail('Not found.', 404);
   } catch (e) {
+    if (!e.status) console.error('VMI unexpected error', e);
     return json({error: e.status ? e.message : 'Something went wrong. Try again.'}, e.status || 500);
   }
 }
@@ -399,6 +457,7 @@ async function reminders(env, url, s, b) {
   const done = [], failed = [];
   for (let o of orders) {
     try {
+      o = await withContact(env, o);
       if (!addresses(o.buyers).length) throw Error('No buyer email on file');
       const tok = linkToken(); const mail = reminderEmail(o, `${base}/vmi/order/#${tok}`, kind);
       let result = {sent: false};

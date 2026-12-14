@@ -95,17 +95,20 @@ export function planSource(env) {
   return null;
 }
 
+// One tab of a Google Sheet as rows, read with the site's service account. null if no key is set.
+export async function readSheetTab(env, sheetId, tab, label) {
+  const key = env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY; if (!key) return null;
+  let sa; try { sa = JSON.parse(key); } catch { throw Object.assign(new Error('The Google service account key is not valid JSON.'), {status: 500}); }
+  const token = await serviceToken(sa);
+  const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`'${tab}'`)}?valueRenderOption=FORMATTED_VALUE`, {headers: {authorization: 'Bearer ' + token}});
+  if (r.status === 403 || r.status === 404) throw Object.assign(new Error(`The ${label} isn't shared with ${sa.client_email}. Share it (Viewer) and try again.`), {status: 502});
+  if (!r.ok) throw Object.assign(new Error(`Could not read the ${label}.`), {status: 502});
+  return (await r.json()).values || [];
+}
+
 export async function readPlan(env) {
   const source = planSource(env);
-  if (source === 'service-account') {
-    let sa; try { sa = JSON.parse(env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY); } catch { throw Object.assign(new Error('The Google service account key is not valid JSON.'), {status: 500}); }
-    const token = await serviceToken(sa);
-    const range = encodeURIComponent(`'${env.VMI_PLAN_TAB || PLAN_TAB}'`);
-    const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.VMI_PLAN_SHEET_ID || PLAN_SHEET}/values/${range}?valueRenderOption=FORMATTED_VALUE`, {headers: {authorization: 'Bearer ' + token}});
-    if (r.status === 403 || r.status === 404) throw Object.assign(new Error(`The lead engine sheet isn't shared with ${sa.client_email}. Share it (Viewer) and try again.`), {status: 502});
-    if (!r.ok) throw Object.assign(new Error('Could not read the lead engine sheet.'), {status: 502});
-    return {source, table: (await r.json()).values || []};
-  }
+  if (source === 'service-account') return {source, table: await readSheetTab(env, env.VMI_PLAN_SHEET_ID || PLAN_SHEET, env.VMI_PLAN_TAB || PLAN_TAB, 'lead engine sheet')};
   if (source === 'csv-link') {
     const r = await fetch(env.VMI_PLAN_CSV_URL, {redirect: 'follow'});
     const text = r.ok ? await r.text() : '';

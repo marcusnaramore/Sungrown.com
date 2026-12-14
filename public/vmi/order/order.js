@@ -30,7 +30,7 @@ function row(r) {
   const st = d.dec === 'ok' ? ['ok', 'Approved'] : d.dec === 'adj' ? ['adj', 'Adjusted'] : d.dec === 'rm' ? ['rm', 'Removed'] : null;
   return `<div class="ln ${d.dec === 'rm' ? 'rmd' : ''}" data-i="${r.i}">
    <div class="nm"><b>${esc(r.strain)}</b><small>${r.unit ? money(r.unit) + ' each' : ''}${r.listUnit ? ` <s>${money(r.listUnit)}</s>` : ''}${st ? ` · <span class="state ${st[0]}">${st[1]}</span>` : ''}</small></div>
-   <div class="v">${r.upd !== null && r.upd !== undefined ? r.upd + '/day' : '–'}</div><div class="v">${r.oh ?? '–'}</div><div class="v">${r.rec ?? '–'}</div>
+   <div class="v x">${r.upd !== null && r.upd !== undefined ? r.upd + '/day' : '–'}</div><div class="v x">${r.oh ?? '–'}</div><div class="v x">${r.rec ?? '–'}</div>
    <div class="v po">${b}${r.rec !== null && r.rec !== undefined && r.rec !== b ? `<small>recommended ${r.rec}</small>` : ''}</div>
    <div class="dec">${['ok', 'adj', 'rm'].map(k => `<button class="ab ${k} ${d.dec === k ? 'on' : ''}" data-a="${k}" ${closed() ? 'disabled' : ''} aria-pressed="${d.dec === k}">${{ok: 'Approve', adj: 'Adjust', rm: 'Remove'}[k]}</button>`).join('')}</div>
    ${d.dec === 'adj' ? `<div class="sub"><label for="a${r.i}">Adjusted units</label><input type="number" min="0" id="a${r.i}" value="${Number.isFinite(d.adj) ? d.adj : b}" ${closed() ? 'disabled' : ''}><span class="meta">Proposed ${b} stays on record${cover !== null ? ` · about ${cover} days of cover` : ''}</span><input type="text" id="n${r.i}" placeholder="Note (strain swap, timing…)" value="${esc(d.note || '')}" ${closed() ? 'disabled' : ''}></div>` : ''}
@@ -48,7 +48,7 @@ function render() {
    ${o.summary.length ? `<section class="why"><div class="wrap"><h2>Why these quantities</h2><ul>${o.summary.map(s => `<li>${esc(s)}</li>`).join('')}</ul>${o.hasPO ? '<p class="meta" style="margin:8px 0 0"><a href="#" id="pdf">Open the Cultivera PO (PDF)</a></p>' : ''}</div></section>` : ''}
    <main class="wrap">
     ${o.rows.length ? `<p class="meta" style="margin-top:18px">Nothing needs editing: Approve all accepts every line as proposed. Use Adjust or Remove only where you want a change.</p>
-    <div class="lines"><div class="ln hd"><div>Product</div><div class="v">Sells</div><div class="v">On hand</div><div class="v">Recommended</div><div class="v">${o.hasPO ? 'On your PO' : 'Proposed'}</div><div style="text-align:right">Your call (optional)</div></div>
+    <div class="lines ${o.rows.some(r => r.rec != null || r.upd != null || r.oh != null) ? '' : 'norec'}"><div class="ln hd"><div>Product</div><div class="v x">Sells</div><div class="v x">On hand</div><div class="v x">Recommended</div><div class="v">${o.hasPO ? 'On your PO' : 'Proposed'}</div><div style="text-align:right">Your call (optional)</div></div>
     ${groups.map(g => { const rs = o.rows.filter(r => r.brand + ' · ' + r.line === g); return `<div class="grp">${esc(g)}<span>${rs.reduce((a, r) => a + final(r), 0)} units</span></div>${rs.map(row).join('')}`; }).join('')}</div>` : '<p class="lede" style="margin-top:24px">Your order is still being prepared. Check back soon.</p>'}
     <div class="closing">
      <section><h2>Comments</h2>${o.comments.map(c => `<div class="cmt ${c.side}"><b>${esc(c.who)}</b><small>${esc(when(c.at))}</small><div>${esc(c.text)}</div></div>`).join('') || '<p class="meta">Questions or context for the Sungrown team? Leave them here.</p>'}

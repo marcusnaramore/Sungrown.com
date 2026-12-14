@@ -167,27 +167,35 @@ function readRecommendation(text) {
   return rows.slice(hi + 1).filter(r => r[P]?.trim() && !/^(total|order \d)/i.test(r[P])).map(r => ({product: r[P].trim(), rec: n(r[R]) || 0, upd: U >= 0 ? n(r[U]) : null, oh: S >= 0 ? n(r[S]) : null, rop: O >= 0 ? n(r[O]) : null, status: T >= 0 ? r[T] : ''}));
 }
 const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 8192) s += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(s); };
+// The Order Assistant step stays in the code but is hidden until the dashboard side is fully built.
+// Set to true to bring it back; orders that already have a recommendation still use it.
+const SHOW_RECOMMENDATION = false;
+
 async function orderView(id) {
+  let n = 0; const step = () => ++n;
   const {order: o, detail: d} = await api('order/' + id);
   const sent = !!o.sent, closed = ['approved', 'skipped', 'cancelled'].includes(o.status);
   const rows = d.rows;
   app.innerHTML = `<p><a href="#board">← Week of ${label(o.week)}</a></p>
    <div class="head"><div><h1>${esc(o.store)}</h1><p class="meta" style="margin-top:6px">${esc(o.specialist?.name || '')}${o.rep ? ' · rep ' + esc(o.rep) : ''}${o.po?.orderNo ? ' · Cultivera #' + esc(o.po.orderNo) : ''}</p></div><div>${chip(o)}</div></div>
    <div class="cols"><div>
-    <section class="step"><h3><em>1</em>Order Assistant recommendation ${o.rec ? `<span class="done">${o.rec.selected} products · ${o.rec.units} units</span>` : ''}</h3>
+    ${SHOW_RECOMMENDATION ? `<section class="step"><h3><em>${step()}</em>Order Assistant recommendation ${o.rec ? `<span class="done">${o.rec.selected} products · ${o.rec.units} units</span>` : ''}</h3>
      <p class="meta">Optional, but it's what gives buyers the "why". In the dashboard's Order Assistant, pick the store and use Download CSV.</p>
-     <div class="actions"><label class="btn quiet" for="rec">${o.rec ? 'Replace CSV' : 'Upload Order Assistant CSV'}</label><input type="file" id="rec" accept=".csv,text/csv" hidden>${o.rec ? `<span class="meta">${esc(o.rec.by)}, ${esc(when(o.rec.at))}</span>` : ''}</div></section>
-    <section class="step"><h3><em>2</em>Cultivera PO ${o.po ? `<span class="done">${o.po.lines} lines · ${o.po.units} units · ${money(o.po.total)}</span>` : ''}</h3>
+     <div class="actions"><label class="btn quiet" for="rec">${o.rec ? 'Replace CSV' : 'Upload Order Assistant CSV'}</label><input type="file" id="rec" accept=".csv,text/csv" hidden>${o.rec ? `<span class="meta">${esc(o.rec.by)}, ${esc(when(o.rec.at))}</span>` : ''}</div></section>` : ''}
+    <section class="step"><h3><em>${step()}</em>Cultivera PO ${o.po ? `<span class="done">${o.po.lines} lines · ${o.po.units} units · ${money(o.po.total)}</span>` : ''}</h3>
      <p class="meta">Build the order in Cultivera, download the purchase order PDF and upload it here. The buyer sees exactly what's on it.</p>
      <div class="actions"><label class="btn ${o.po ? 'quiet' : 'pri'}" for="po">${o.po ? 'Replace PO' : 'Upload Cultivera PO (PDF)'}</label><input type="file" id="po" accept="application/pdf,.pdf" hidden>${o.po ? `<span class="meta">${esc(o.po.file)} · ${esc(o.po.by)}, ${esc(when(o.po.at))}</span>` : ''}</div>
      <div id="powarn"></div>
      ${rows.length ? `<div class="scroll" style="margin-top:12px"><table><thead><tr><th>Product</th><th class="n">Rec.</th><th class="n">${o.po ? 'PO' : 'Proposed'}</th><th>Buyer</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.strain)}<div class="meta">${esc(r.brand)} · ${esc(r.line)}</div></td><td class="n">${r.rec ?? '–'}</td><td class="n"><b>${r.units}</b>${r.rec !== null && r.rec !== r.units ? '<div class="meta">differs</div>' : ''}</td><td>${r.dec === 'adj' ? `<span class="state adj">Adjusted to ${r.adj}</span>` : r.dec === 'rm' ? '<span class="state rm">Removed</span>' : r.dec === 'ok' ? '<span class="state ok">Approved</span>' : '<span class="meta">–</span>'}${r.note ? `<div class="meta">“${esc(r.note)}”</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>
-    <section class="step"><h3><em>3</em>Buyer and note</h3>
+    <section class="step"><h3><em>${step()}</em>Buyer and note</h3>
      <form id="who2"><div class="row2"><div><label class="f" for="bn">Buyer name</label><input id="bn" type="text" value="${esc(o.buyerName)}"></div><div><label class="f" for="be">Buyer emails</label><input id="be" type="text" value="${esc(o.buyers.join(', '))}" placeholder="buyer@store.com"></div></div>
      <div class="row2" style="margin-top:10px"><div><label class="f" for="cc">Cc</label><input id="cc" type="text" value="${esc(o.cc.join(', '))}" placeholder="rep, fulfillment"></div><div><label class="f" for="nt">Note in the email (optional)</label><input id="nt" type="text" value="${esc(o.note)}" placeholder="e.g. CBD Drops are low this week"></div></div>
-     <div class="actions"><button class="btn quiet" type="submit">Save</button><span class="meta">Change the defaults for this store under Accounts.</span></div></form></section>
-    <section class="step"><h3><em>4</em>${sent ? 'Sent' : 'Preview and send'} ${sent ? `<span class="done">${esc(o.sent.by)}, ${esc(when(o.sent.at))} · ${esc(o.sent.email)}</span>` : ''}</h3>
-     <div class="actions"><button class="btn quiet" id="preview" ${o.po ? '' : 'disabled'}>Preview email</button>${!sent ? `<button class="btn pri" id="send" ${o.po ? '' : 'disabled'}>Send proposal</button>` : closed ? '' : `<button class="btn quiet" id="resend">Resend with a new link</button>`}</div>
+     <div class="actions"><button class="btn quiet" type="submit">Save</button><span class="meta">${o.contact ? `From the Master Sheet (${esc(o.contact.name)}${o.contact.how === 'close' ? ', close spelling: check it' : ''}). Editing here keeps your version for this order.` : 'Change the defaults for this store under Accounts.'}</span></div></form></section>
+    <section class="step"><h3><em>${step()}</em>${sent ? 'Sent' : 'Preview and send'} ${sent ? `<span class="done">${esc(o.sent.by)}, ${esc(when(o.sent.at))} · ${esc(o.sent.email)}</span>` : ''}</h3>
+     <div class="actions"><button class="btn quiet" id="preview" ${o.po ? '' : 'disabled'}>Preview email</button>${!sent
+       ? `${cfg.email ? `<button class="btn pri" id="send" ${o.po ? '' : 'disabled'}>Send proposal</button>` : ''}<button class="btn ${cfg.email ? 'quiet' : 'pri'}" id="manual" ${o.po ? '' : 'disabled'}>Send it myself</button>`
+       : closed ? '' : `${cfg.email ? '<button class="btn quiet" id="resend">Resend with a new link</button>' : ''}<button class="btn quiet" id="remanual">Resend myself with a new link</button>`}</div>
+     ${!sent && o.po ? `<p class="meta">${cfg.email ? '<b>Send proposal</b> emails the buyer from Sungrown. ' : ''}<b>Send it myself</b> creates the buyer link and gives you the email, ready to paste into Gmail with the PO attached.</p>` : ''}
      <div id="mail"></div><div id="link"></div></section>
    </div><div>
     ${d.rules ? `<section class="step"><h3>Store rules</h3><ul class="meta" style="padding-left:18px;margin:6px 0 0">${d.rules.split('\n').filter(Boolean).map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>` : ''}
@@ -200,13 +208,38 @@ async function orderView(id) {
      <form id="cm" class="cmtform"><input type="text" id="ct" placeholder="Comment for the buyer and team"><button class="btn quiet">Post</button></form></section>
    </div></div>`;
   const reload = () => orderView(id);
-  $('#rec').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; const lines = readRecommendation(await f.text()); await api(`order/${id}/recommendation`, {updated: o.updated, lines, fileName: f.name, targetDays: 14}); flash(`Recommendation added: ${lines.filter(l => l.rec > 0).length} products.`); reload(); });
+  if ($('#rec')) $('#rec').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; const lines = readRecommendation(await f.text()); await api(`order/${id}/recommendation`, {updated: o.updated, lines, fileName: f.name, targetDays: 14}); flash(`Recommendation added: ${lines.filter(l => l.rec > 0).length} products.`); reload(); });
   $('#po').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; if (f.size > 1800000) throw Error('That PDF is over 1.8 MB.'); flash('Reading the PO…'); const r = await api(`order/${id}/po`, {updated: o.updated, fileName: f.name, pdf: b64(await f.arrayBuffer())}); await reload(); if (r.warning) $('#powarn').innerHTML = `<p class="warnbox">${esc(r.warning)}</p>`; flash(`PO #${r.order.po.orderNo} read: ${r.order.po.lines} lines, ${money(r.order.po.total)}.`); });
   $('#who2').onsubmit = guard(async e => { e.preventDefault(); await api(`order/${id}/edit`, {updated: o.updated, buyerName: $('#bn').value, buyers: $('#be').value, cc: $('#cc').value, note: $('#nt').value}); flash('Saved.'); reload(); });
   $('#preview').onclick = guard(async () => { const m = await api(`order/${id}/compose`, {}); $('#mail').innerHTML = `<div class="mail"><div class="mh"><span>To</span><div>${esc(m.to.join(', ') || 'No buyer email yet')}</div>${m.cc.length ? `<span>Cc</span><div>${esc(m.cc.join(', '))}</div>` : ''}<span>Subject</span><div><b>${esc(m.subject)}</b></div>${m.attachment ? `<span>Attached</span><div>${esc(m.attachment)}</div>` : ''}</div><div class="mb">${m.html}</div></div>`; });
   const send = async resend => { const r = await api(`order/${id}/send`, {resend}); await reload(); $('#link').innerHTML = `<p class="meta" style="margin-top:12px">${r.emailed ? 'Emailed. ' : 'Email is off, so nothing was emailed. '}Buyer link (private, replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(r.link).then(() => flash('Link copied.'), () => { $('#lk').select(); }); flash(r.order.status === 'approved' ? 'Sent and auto-approved.' : 'Proposal sent.'); };
   $('#send') && ($('#send').onclick = guard(() => send(false)));
+  $('#manual') && ($('#manual').onclick = guard(() => sendManual(false)));
+  $('#remanual') && ($('#remanual').onclick = guard(() => sendManual(true)));
   $('#resend') && ($('#resend').onclick = guard(() => send(true)));
+  // Manual send: the link is created and recorded as sent; the specialist pastes the email into their own Gmail.
+  const sendManual = async resend => {
+    const r = await api(`order/${id}/send`, {resend, manual: true}); await reload();
+    const m = r.draft, pdf = m.attachment ? URL.createObjectURL(new Blob([Uint8Array.from(atob(m.attachment.base64), c => c.charCodeAt(0))], {type: 'application/pdf'})) : '';
+    const gmail = 'https://mail.google.com/mail/?view=cm&fs=1&' + new URLSearchParams({to: m.to.join(','), cc: m.cc.join(','), su: m.subject}).toString();
+    $('#mail').innerHTML = `<div class="mail"><div class="mh">
+       <span>To</span><div>${esc(m.to.join(', ') || 'No buyer email on file: add one under Accounts')} ${m.to.length ? '<button class="btn quiet sm" data-copy="to">Copy</button>' : ''}</div>
+       ${m.cc.length ? `<span>Cc</span><div>${esc(m.cc.join(', '))} <button class="btn quiet sm" data-copy="cc">Copy</button></div>` : ''}
+       <span>Subject</span><div><b>${esc(m.subject)}</b> <button class="btn quiet sm" data-copy="su">Copy</button></div>
+       ${m.attachment ? `<span>Attach</span><div><a href="${pdf}" download="${esc(m.attachment.name)}">${esc(m.attachment.name)}</a> (download, then attach)</div>` : ''}</div>
+       <div class="mb" id="mbody">${m.html}</div></div>
+     <ol class="meta" style="margin:12px 0 0 18px;padding:0"><li>Click <b>Open Gmail</b> (To, Cc and Subject are filled in).</li><li>Click <b>Copy email</b> and paste it into the message.</li><li>Download the PO and attach it, then send.</li></ol>
+     <div class="actions"><a class="btn pri" href="${esc(gmail)}" target="_blank" rel="noopener">Open Gmail</a><button class="btn" id="cpmail">Copy email</button>${m.attachment ? `<a class="btn quiet" href="${pdf}" download="${esc(m.attachment.name)}">Download PO</a>` : ''}</div>`;
+    const copy = (s, what) => navigator.clipboard.writeText(s).then(() => flash(what + ' copied.'), () => flash('Copy did not work: select the text and copy it.', true));
+    app.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => copy({to: m.to.join(', '), cc: m.cc.join(', '), su: m.subject}[b.dataset.copy], {to: 'To', cc: 'Cc', su: 'Subject'}[b.dataset.copy]));
+    $('#cpmail').onclick = async () => {
+      try { await navigator.clipboard.write([new ClipboardItem({'text/html': new Blob([m.html], {type: 'text/html'}), 'text/plain': new Blob([m.text], {type: 'text/plain'})})]); flash('Email copied. Paste it into Gmail.'); }
+      catch { copy(m.text, 'Email'); }
+    };
+    $('#link').innerHTML = `<p class="meta" style="margin-top:12px">The buyer link is in the email. On its own (private; replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`;
+    $('#cp').onclick = () => copy(r.link, 'Link');
+    flash(r.order.status === 'approved' ? 'Recorded and auto-approved.' : 'Recorded as sent. Now send the email from Gmail.');
+  };
   $('#keyed') && ($('#keyed').onclick = guard(async () => { await api(`order/${id}/keyed`, {updated: o.updated}); flash('Marked as keyed.'); reload(); }));
   app.querySelectorAll('[data-st]').forEach(b => b.onclick = guard(async () => { const to = b.dataset.st; let reason = ''; if (['skipped', 'cancelled'].includes(to)) { reason = window.prompt ? (prompt('Reason (the team sees this):') ?? null) : ''; if (reason === null) return; } await api(`order/${id}/status`, {updated: o.updated, to, reason}); reload(); }));
   $('#remove') && ($('#remove').onclick = guard(async () => { await api(`order/${id}/remove`, {}); flash('Removed from this week.'); location.hash = '#board'; }));
@@ -263,10 +296,46 @@ function accounts() {
    <div style="margin-top:10px"><label class="f" for="rl">Store rules (one per line; shown to the buyer and the specialist)</label><textarea id="rl">${esc(a.rules || '')}</textarea></div>
    <div class="actions"><button class="btn pri">Save store</button></div></form>`;
   app.innerHTML = `<div class="head"><h1>Store accounts</h1></div><p class="lede">Buyer contacts, Cc lists, pauses, auto-approval and store rules. New proposals pick these up automatically.</p>
+   ${(me.roles || []).includes('lead') ? '<section class="step" id="sender"><h3>Sending from vmi@sungrown.com</h3><p class="meta">Loading…</p></section>' : ''}
+   <section class="step" id="contacts"><h3>Buyer emails from the Master Sheet</h3><p class="meta">Loading…</p></section>
    <div class="cols"><div><div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Buyers</th><th>Settings</th></tr></thead><tbody>${accts.map((a, i) => `<tr class="go" data-i="${i}"><td data-l="Store"><b>${esc(a.store)}</b></td><td data-l="Buyers" class="meta">${esc((a.buyers || []).join(', '))}</td><td data-l="Settings" class="meta">${[a.auto ? 'Auto-approve' : '', a.pauseUntil ? 'Paused until ' + label(a.pauseUntil) : ''].filter(Boolean).join(' · ')}</td></tr>`).join('') || '<tr><td class="meta">No store settings yet.</td></tr>'}</tbody></table></div></div><div id="ed">${edit()}</div></div>`;
   const bind = () => { $('#acct').onsubmit = guard(async e => { e.preventDefault(); await api('account', {store: $('#as').value, rep: $('#ar').value, buyerName: $('#an').value, buyers: $('#ab').value, cc: $('#ac').value, pauseUntil: $('#ap').value, auto: $('#au').checked, rules: $('#rl').value}); people = await api('people'); flash('Saved.'); accounts(); }); };
   bind();
   app.querySelectorAll('tr.go').forEach(r => r.onclick = () => { $('#ed').innerHTML = edit(accts[+r.dataset.i]); bind(); });
+  contactsPanel(); senderPanel();
+}
+
+// Admins connect vmi@sungrown.com once (Google sign-in as that mailbox), then send themselves a test.
+async function senderPanel() {
+  const box = $('#sender'); if (!box) return;
+  const m = await api('mail').catch(e => ({error: e.message}));
+  if (m.error) { box.innerHTML = `<h3>Sending from vmi@sungrown.com</h3><p class="warnbox">${esc(m.error)}</p>`; return; }
+  box.innerHTML = `<h3>Sending from ${esc(m.mailbox)} ${m.connected ? '<span class="done">Connected</span>' : ''}</h3>
+   <p class="meta">${m.connected ? `Connected${m.connectedAt ? ' ' + esc(when(m.connectedAt)) : ''}${m.connectedBy ? ' by ' + esc(m.connectedBy) : ''}. ` : `Not connected yet. Click Connect, then sign in to Google as <b>${esc(m.mailbox)}</b> (not your own account) and allow sending. `}
+   Emailing from the tool is <b>${m.enabled ? 'on' : 'off'}</b>${m.enabled ? '' : ' (until then, specialists use Send it myself)'}. Proposals come from ${esc(m.from)}.</p>
+   <div class="actions">${m.canConnect ? `<button class="btn ${m.connected ? 'quiet' : 'pri'}" id="mconnect">${m.connected ? 'Reconnect' : 'Connect ' + esc(m.mailbox)}</button>` : '<span class="meta">Connecting needs the live site and the RETURNS_MAIL_KEY setting.</span>'}${m.connected ? '<button class="btn quiet" id="mtest">Send me a test email</button>' : ''}</div>`;
+  $('#mconnect') && ($('#mconnect').onclick = guard(async () => {
+    const r = await fetch('/api/returns/auth/mail?box=vmi', {method: 'POST', credentials: 'same-origin', headers: {'x-csrf-token': me.csrf}}); const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.url) throw Error(d.error || 'Could not start the connection.'); location.href = d.url;
+  }));
+  $('#mtest') && ($('#mtest').onclick = guard(async () => { const r = await api('mail/test', {}); flash(`Test sent to ${r.to}. Check that inbox.`); }));
+}
+
+// Buyer emails come from the Master Store & Product Data Sheet (tab "VMI Contact Database").
+// Emails typed here under a store, or on an order, win over the sheet.
+async function contactsPanel(res) {
+  const box = $('#contacts'); if (!box) return;
+  const r = res || await api('contacts').catch(e => ({error: e.message}));
+  if (r.error) { box.innerHTML = `<h3>Buyer emails from the Master Sheet</h3><p class="warnbox">${esc(r.error)}</p>`; return; }
+  const missing = r.matches.filter(m => !m.contact), how = {exact: '', chain: 'chain row', prefix: 'name starts the same', close: 'close spelling: check'};
+  box.innerHTML = `<h3>Buyer emails from the Master Sheet ${r.count ? `<span class="done">${r.count} contacts</span>` : ''}</h3>
+   <p class="meta">${r.last ? `Last updated ${esc(when(r.last.at))} by ${esc(r.last.by)}${r.last.source === 'upload' ? ' (CSV upload)' : ''}.` : 'Not loaded yet.'} Orders with no buyer email of their own use the matching row from the <b>VMI Contact Database</b> tab: buyer emails, Cc and who to greet.</p>
+   <div class="actions"><button class="btn" id="csync">Update from the sheet</button><label class="btn quiet" for="ccsv">Upload the tab as CSV</label><input type="file" id="ccsv" accept=".csv,text/csv" hidden></div>
+   ${r.problems.length ? `<p class="meta">Skipped: ${esc(r.problems.join(' · '))}</p>` : ''}
+   ${r.matches.length ? `<details ${missing.length ? 'open' : ''} style="margin-top:10px"><summary class="meta">${missing.length ? `<b>${missing.length} store${missing.length === 1 ? '' : 's'} on the board with no contact row</b>` : 'Every store on the board has a contact row'} (this week and next)</summary>
+     <table class="stack" style="margin-top:8px"><tbody>${r.matches.map(m => `<tr><td data-l="Store">${esc(m.store)}</td><td data-l="Contact row" class="meta">${m.contact ? esc(m.contact) + (how[m.how] ? ` <i>(${how[m.how]})</i>` : '') : '<b style="color:var(--remove,#B23A2E)">Missing: add it to the sheet or set emails below</b>'}</td></tr>`).join('')}</tbody></table></details>` : ''}`;
+  $('#csync').onclick = guard(async () => { $('#csync').disabled = true; try { const x = await api('contacts/sync', {}); flash(`Loaded ${x.count} contacts.`); contactsPanel(x); } catch (e) { $('#csync').disabled = false; if (e.status === 409) flash('The sheet is not connected yet: download the VMI Contact Database tab as CSV and upload it here.', true); else throw e; } });
+  $('#ccsv').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; const x = await api('contacts/sync', {csv: await f.text()}); flash(`Loaded ${x.count} contacts.`); contactsPanel(x); });
 }
 
 start();

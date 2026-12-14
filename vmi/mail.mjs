@@ -1,5 +1,5 @@
 // Gmail delivery for VMI proposals and reminders, with Cc, Reply-To and a PDF attachment.
-// Uses the same authorized sender as the returns workspace (returns/mail-authorization.mjs).
+// Sends as vmi@sungrown.com, connected once by an Admin under Accounts (returns/mail-authorization.mjs, box 'vmi').
 import {mailAuthorization} from '../returns/mail-authorization.mjs';
 
 const b64 = bytes => {let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return btoa(s);};
@@ -42,9 +42,9 @@ export function buildMessage(env, m) {
 export async function sendMail(env, m) {
   if (!list(m.to).length) throw Error('This store has no buyer email on file. Add one under Accounts.');
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw Error('Google mail is not configured.');
-  const refresh = await mailAuthorization(env);
+  const refresh = await mailAuthorization(env, 'vmi');
   const ex = await fetch('https://oauth2.googleapis.com/token', {method: 'POST', headers: {'content-type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: refresh, grant_type: 'refresh_token'})});
-  if (!ex.ok) throw Error('Google mail authorization failed (' + ex.status + '). Reconnect the sender mailbox in the returns workspace.');
+  if (!ex.ok) throw Error('Google mail authorization failed (' + ex.status + '). Reconnect vmi@sungrown.com under Accounts.');
   const {access_token} = await ex.json();
   const raw = utf8(buildMessage(env, m)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
   let r;
