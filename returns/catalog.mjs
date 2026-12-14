@@ -231,12 +231,12 @@ export async function createRepRequest(h, env, req, body) {
   const data = { kind, storeKey: store?.key || null, store: storeName, rep: store?.rep || null, currentWindow: store?.return_window || null, contact, email: mail, note, orderNumber: orderNumber || null, status: 'New', created, recipient, history: [] };
   await h.q(env, 'INSERT OR IGNORE INTO rep_requests(id,idempotency,data) VALUES(?,?,?)', id, idem, JSON.stringify(data)).run();
   const origin = new URL(req.url).origin;
-  const text = `${REQUEST_KINDS[kind]}\n\nStore: ${storeName}\n${orderNumber ? `Order: ${orderNumber}\n` : ''}Contact: ${contact} <${mail}>\nAssigned rep: ${store?.rep || 'None on file'}\n${kind === 'discuss' || kind === 'extended_window' ? `Current return window: ${store?.return_window || '90'} days\n` : ''}\n${note || '(No note)'}\n\nReply to the buyer directly, then mark it handled: ${origin}/admin/returns/?view=requests`;
+  const text = `${REQUEST_KINDS[kind]}\n\nStore: ${storeName}\n${orderNumber ? `Order: ${orderNumber}\n` : ''}Contact: ${contact} <${mail}>\nAssigned rep: ${store?.rep || 'None on file'}\n${kind === 'discuss' || kind === 'extended_window' ? `Current return window: ${store?.return_window || '90'} days\n` : ''}\n${note || '(No note)'}\n\nReply to the buyer directly, then update the ticket: ${origin}/support/team/`;
   for (const [n, to] of recipients.entries()) {
   const eventKey = 'rep-request-' + id + (n ? '-' + n : '');
   await h.q(env, 'INSERT OR IGNORE INTO outbox(id,claim_id,event_key,recipient,payload) VALUES(?,?,?,?,?)', h.uid(), 'rep-request:' + id, eventKey, to,
-    JSON.stringify({ subject: `${storeName}${orderNumber ? ' · order ' + orderNumber : ''} · ${REQUEST_KINDS[kind]}`, text, link: `${origin}/admin/returns/?view=requests`,
-      html: `<h2>${h.html(REQUEST_KINDS[kind])}</h2><p><b>Store:</b> ${h.html(storeName)}<br>${orderNumber ? `<b>Order:</b> ${h.html(orderNumber)}<br>` : ''}<b>Contact:</b> ${h.html(contact)} &lt;${h.html(mail)}&gt;<br><b>Assigned rep:</b> ${h.html(store?.rep || 'None on file')}</p><p>${h.html(note || '(No note)')}</p><p><a href="${origin}/admin/returns/?view=requests">Open rep requests</a></p>` })).run();
+    JSON.stringify({ subject: `${storeName}${orderNumber ? ' · order ' + orderNumber : ''} · ${REQUEST_KINDS[kind]}`, text, link: `${origin}/support/team/`,
+      html: `<h2>${h.html(REQUEST_KINDS[kind])}</h2><p><b>Store:</b> ${h.html(storeName)}<br>${orderNumber ? `<b>Order:</b> ${h.html(orderNumber)}<br>` : ''}<b>Contact:</b> ${h.html(contact)} &lt;${h.html(mail)}&gt;<br><b>Assigned rep:</b> ${h.html(store?.rep || 'None on file')}</p><p>${h.html(note || '(No note)')}</p><p><a href="${origin}/support/team/">Open the Customer Service board</a></p>` })).run();
   const mailRow = await h.q(env, 'SELECT id FROM outbox WHERE event_key=?', eventKey).first();
   await h.deliver(env, mailRow.id);
   }
@@ -283,7 +283,7 @@ export async function notifyLargeReturn(h, env, req, c, p) {
   const repEmails = await config(h, env, 'rep_emails');
   const lead = repFallback(env);
   const rep = env.RETURNS_MODE === 'preview' ? 'rep@demo.example' : (c.rep && repEmails[c.rep]) || null;
-  const origin = new URL(req.url).origin, link = `${origin}/admin/returns/?claim=${c.id}`;
+  const origin = new URL(req.url).origin, link = `${origin}/support/team/#return/${c.id}`;
   const amount = '$' + ((c.relatedTotal ?? c.requestedCents ?? 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 });
   const subject = `${c.store} · ${c.ref} · ${amount} return needs leadership approval`;
   const text = `${c.store} submitted ${c.ref}: ${amount} (over the $${(limit / 100).toLocaleString('en-US')} approval line, counting this store's last 30 days).\n\nLeadership approves this one, with the store's rep in the conversation before the buyer hears a decision.\nRep: ${c.rep || 'none on file'}\nBuyer: ${c.email}\n\nItems:\n${c.product}\n\nOpen it: ${link}`;

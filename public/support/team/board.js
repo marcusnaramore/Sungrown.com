@@ -1,5 +1,8 @@
 // Sungrown customer service board (/support/team/). Talks to /api/support/*; sign-in is the shared staff session.
 import {readSheetFile} from '/returns/sheet-reader.js';
+import {renderReturn} from '/support/team/return-panel.js';
+import {api as rapi, setStaff} from '/returns/shared.js';
+const RETURN_ROLES = ['owner', 'rep', 'finance', 'lead', 'fulfillment', 'manager'];
 const $ = s => document.querySelector(s);
 const app = $('#app'), tabs = $('#tabs'), who = $('#who'), notice = $('#notice');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -33,8 +36,11 @@ async function start() {
   who.innerHTML = `<span>${esc(me.name)}${me.viewOnly ? ' · view only' : ''}</span><button id="out">Sign out</button>`;
   $('#out').onclick = guard(async () => { await fetch('/api/returns/logout', {method: 'POST', headers: {'x-csrf-token': me.csrf}, credentials: 'same-origin'}); me = null; start(); });
   $('#import-link').classList.toggle('hidden', !me.lead);
-  tab = (location.hash.slice(1) || 'board').split('/')[0];
-  route();
+  $('#settings-link').classList.toggle('hidden', !me.lead);
+  $('#credits-link').classList.toggle('hidden', !me.roles.some(r => RETURN_ROLES.includes(r)));
+  $('#assisted-link').classList.toggle('hidden', !me.roles.some(r => ['rep', 'owner', 'lead'].includes(r)));
+  setStaff({...me, role: me.roles[0]});
+  await hashRoute();
 }
 function signin(msg) {
   tabs.innerHTML = ''; who.innerHTML = '';
@@ -49,15 +55,22 @@ function signin(msg) {
 }
 
 /* ---------- routing ---------- */
-const TABS = [['board', 'Board'], ['mine', 'My tickets'], ['archive', 'Archive'], ['dashboard', 'Dashboard']];
-window.addEventListener('hashchange', () => { if (!me) return; tab = location.hash.slice(1).split('/')[0] || 'board'; route(); });
+const TABS = [['board', 'Board'], ['mine', 'My tickets'], ['credits', 'Credits to apply'], ['archive', 'Archive'], ['dashboard', 'Dashboard']];
+window.addEventListener('hashchange', () => { if (me) hashRoute(); });
+// #return/<claim id> comes from old workspace links and return emails: open that return's ticket.
+async function hashRoute() {
+  const [t, arg] = location.hash.slice(1).split('/');
+  if (t === 'return' && arg) { try { sel = (await api('by-source/return/' + encodeURIComponent(arg))).id; } catch (e) { flash(e.message, true); } history.replaceState(null, '', '#board'); tab = 'board'; return route(); }
+  tab = t || 'board'; route();
+}
 async function route() {
-  const list = me.lead ? [...TABS, ['import', 'Import from Asana']] : TABS;
+  const list = [...TABS.filter(([k]) => k !== 'credits' || me.roles.some(r => RETURN_ROLES.includes(r))), ...me.lead ? [['import', 'Import from Asana']] : []];
   if (!list.some(([k]) => k === tab)) tab = 'board';
   tabs.innerHTML = list.map(([k, l]) => `<a href="#${k}" class="${k === tab ? 'on' : ''}">${l}</a>`).join('');
   document.querySelectorAll('.side-link[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
   if (tab === 'board' || tab === 'mine') return board();
   if (tab === 'archive') return archive();
+  if (tab === 'credits') return credits();
   if (tab === 'dashboard') return dashboard();
   if (tab === 'import') return importer();
 }
@@ -69,7 +82,7 @@ function cardHtml(c) {
   const dueTxt = c.stage === 'resolved' ? (c.closed ? 'Done ' + shortDay(c.closed) : 'Done') : c.due ? (c.due === today() ? 'Today' : shortDay(c.due)) : '';
   return `<button class="card${c.id === sel ? ' sel' : ''}" data-id="${c.id}" draggable="${mayMove(c)}">
     <span class="t"><span class="chk${c.stage === 'resolved' ? ' done' : ''}" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg></span><span>${esc(c.title)}</span></span>
-    <span class="tags">${c.priority && c.priority !== 'Medium' ? `<span class="tag p-${esc(c.priority)}">${esc(c.priority)}</span>` : ''}<span class="tag f-${esc(c.family)}">${esc(c.family)}</span>${c.source === 'request' ? '<span class="tag">From support page</span>' : c.source === 'return' ? '<span class="tag">Returns portal</span>' : ''}</span>
+    <span class="tags">${c.priority && c.priority !== 'Medium' ? `<span class="tag p-${esc(c.priority)}">${esc(c.priority)}</span>` : ''}<span class="tag f-${esc(c.family)}">${esc(c.family)}</span>${c.source === 'request' ? '<span class="tag">From support page</span>' : c.source === 'return' ? `<span class="tag">${esc(c.returnStatus || 'Return')}</span>` : ''}</span>
     <span class="foot">${avatar(c.owner)}<span class="${due}">${esc(dueTxt)}</span><span class="cnt">${c.suggestions ? `<span title="Suggested next steps">↳ ${c.suggestions}</span>` : ''}<span title="Comments"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg> ${c.comments}</span></span></span>
   </button>`;
 }
@@ -106,16 +119,17 @@ async function openPane(id, host = '#pane') {
   const {ticket: t, events, history, storeTotal, canMove} = detail;
   const next = t.stage === 'new' ? 'progress' : t.stage === 'progress' ? 'resolved' : 'progress';
   const people = data?.people || [];
-  const ed = canMove && !me.viewOnly;
+  const isReturn = t.source === 'return';
+  const ed = canMove && !me.viewOnly, edMove = ed && !isReturn, edOwner = ed && !isReturn;
   const sugs = events.filter(e => e.kind === 'suggestion');
   const talk = events.filter(e => e.kind === 'comment');
   const sys = events.filter(e => !['comment', 'suggestion'].includes(e.kind));
   pane.innerHTML = `<div class="pane-bar">
-      ${ed ? `<button class="btn" id="mv"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>${t.stage === 'resolved' ? 'Reopen' : 'Move to ' + STAGES.find(s => s[0] === next)[1]}</button>` : `<span class="meta">${t.owner ? 'Only ' + esc(t.owner.name) + ' or a manager can move this ticket' : 'View only'}</span>`}
+      ${isReturn ? '<span class="meta">Moves on its own as the return is worked below</span>' : edMove ? `<button class="btn" id="mv"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>${t.stage === 'resolved' ? 'Reopen' : 'Move to ' + STAGES.find(s => s[0] === next)[1]}</button>` : `<span class="meta">${t.owner ? 'Only ' + esc(t.owner.name) + ' or a manager can move this ticket' : 'View only'}</span>`}
       <span class="ref">${esc(t.ref)}${t.source === 'asana' ? ' · from Asana' : ''}</span></div>
     <div class="pane-body"><h2>${esc(t.title)}</h2>
       <div class="fields">
-        <span>Owner</span><span>${ed ? `<select id="own"><option value="">No owner yet</option>${people.map(p => `<option value="${esc(p.email)}"${t.owner?.email === p.email ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.owner && !people.some(p => p.email === t.owner.email) ? `<option value="${esc(t.owner.email)}" selected>${esc(t.owner.name)}</option>` : ''}</select>` : `<span style="display:inline-flex;gap:8px;align-items:center">${avatar(t.owner)}${esc(t.owner?.name || 'No owner yet')}</span>`}</span>
+        <span>Owner</span><span>${edOwner ? `<select id="own"><option value="">No owner yet</option>${people.map(p => `<option value="${esc(p.email)}"${t.owner?.email === p.email ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.owner && !people.some(p => p.email === t.owner.email) ? `<option value="${esc(t.owner.email)}" selected>${esc(t.owner.name)}</option>` : ''}</select>` : `<span style="display:inline-flex;gap:8px;align-items:center">${avatar(t.owner)}${esc(t.owner?.name || 'No owner yet')}</span>`}</span>
         <span>Due date</span><span>${ed ? `<input type="date" id="due" value="${esc(t.due || '')}">` : esc(shortDay(t.due) || '—')}</span>
         <span>Stage</span><span>Customer Service · ${esc(STAGES.find(s => s[0] === t.stage)[1])}${t.closed ? ' · ' + esc(shortDay(t.closed)) : ''}</span>
         <span>Priority</span><span>${ed ? `<select id="pri">${PRIORITIES.map(p => `<option${p === t.priority ? ' selected' : ''}>${p}</option>`).join('')}</select>` : `<span class="tag p-${esc(t.priority)}">${esc(t.priority)}</span>`}</span>
@@ -124,8 +138,9 @@ async function openPane(id, host = '#pane') {
         <span>Order</span><span>${esc(t.order || '—')}</span>
       </div>
       ${t.contact?.email ? `<div class="email-box"><b>From the support page</b><br>${esc(t.contact.name)} · <a href="mailto:${esc(t.contact.email)}">${esc(t.contact.email)}</a></div>` : ''}
-      ${t.source === 'return' ? `<div class="email-box"><b>Return status: ${esc(t.returnStatus || 'Submitted')}</b><br>Approvals, pickup and payment happen in the Returns workspace. This ticket follows it. <a class="link-out" href="${esc(t.link)}">Open the return</a></div>` : ''}
-      <div class="sec"><h3>Description</h3><div class="desc">${ed ? `<label class="meta" for="iss">Issue</label><textarea id="iss">${esc(t.issue || '')}</textarea><label class="meta" for="res">Resolution</label><textarea id="res">${esc(t.resolution || '')}</textarea><button class="btn sm" id="save-desc">Save</button>` : `<b>Issue:</b> ${esc(t.issue || '—')}\n\n<b>Resolution:</b> ${esc(t.resolution || '—')}`}${t.notes && t.notes !== t.issue ? `<details style="margin-top:8px"><summary class="meta">Original Asana notes</summary>${esc(t.notes)}</details>` : ''}</div></div>
+      ${isReturn ? '<div class="sec"><h3>Return</h3><div id="rp-host" class="rp-host"><p class="meta">Loading the return…</p></div></div>' : ''}
+      ${me.lead && t.source === 'request' && /talk with their rep|180-day/.test(t.type || '') ? '<div class="email-box"><b>Asking for a longer return window?</b><br>Approving sets this store to 180 days on the returns page. <button class="btn sm" id="win180">Approve 180-day window</button></div>' : ''}
+      <div class="sec"><h3>${isReturn ? 'Notes' : 'Description'}</h3><div class="desc">${ed && !isReturn ? `<label class="meta" for="iss">Issue</label><textarea id="iss">${esc(t.issue || '')}</textarea><label class="meta" for="res">Resolution</label><textarea id="res">${esc(t.resolution || '')}</textarea><button class="btn sm" id="save-desc">Save</button>` : `<b>Issue:</b> ${esc(t.issue || '—')}\n\n<b>Resolution:</b> ${esc(t.resolution || '—')}`}${t.notes && t.notes !== t.issue ? `<details style="margin-top:8px"><summary class="meta">Original Asana notes</summary>${esc(t.notes)}</details>` : ''}</div></div>
       <div class="sec"><h3>Suggested next steps</h3>${sugs.map(s => `<div class="sug${s.data?.state !== 'open' ? ' done' : ''}"><span class="chk${s.data?.state === 'accepted' ? ' done' : ''}" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg></span><div style="flex:1">${esc(s.text)}<div class="who">${esc(s.who)} · ${esc(when(s.at))}${s.data?.state !== 'open' ? ' · ' + esc(s.data.state) : ''}</div></div>${ed && s.data?.state === 'open' ? `<span class="filters"><button class="btn sm pri" data-acc="${s.id}">Accept</button><button class="btn sm" data-dis="${s.id}">Dismiss</button></span>` : ''}</div>`).join('') || '<p class="meta">None yet.</p>'}
         <input class="inline-in" id="sug" placeholder="+ Suggest a next step and press Enter" aria-label="Suggest a next step"></div>
       ${history.length ? `<div class="sec hist"><h3>This store's history <span class="meta">(${storeTotal} tickets)</span></h3>${history.map(h => `<a href="#" data-open="${h.id}"><span class="tag f-${esc(h.family)}">${esc(h.family)}</span> ${esc(h.title)} <span class="meta">· ${esc(shortDay(h.created))}</span></a>`).join('')}</div>` : ''}
@@ -135,6 +150,8 @@ async function openPane(id, host = '#pane') {
     </div>`;
   const reload = async msg => { if (msg) flash(msg); if (tab === 'board' || tab === 'mine') { await loadBoard(); await board(false); } else openPane(id, host); };
   const edit = async (patch, msg) => { await api(`tickets/${t.id}/edit`, {...patch, version: t.updated}); await reload(msg); };
+  if (isReturn) renderReturn($('#rp-host'), t.sourceId, me, async msg => { await reload(msg); });
+  if ($('#win180')) $('#win180').onclick = guard(async () => { const list = (await rapi('admin/rep-requests')).requests; const r = list.find(x => x.id === t.sourceId); if (!r) throw Error('Request not found.'); await rapi('admin/rep-requests/' + r.id, {action: 'approve', version: r.version}); await api(`tickets/${t.id}/comment`, {text: '180-day return window approved.'}); await reload('180-day window approved for this store'); });
   if ($('#mv')) $('#mv').onclick = guard(async () => { await api(`tickets/${t.id}/move`, {stage: t.stage === 'resolved' ? 'progress' : next, version: t.updated}); await reload('Moved'); });
   if ($('#own')) $('#own').onchange = guard(async e => { if (!e.target.value) return; await api(`tickets/${t.id}/owner`, {email: e.target.value, version: t.updated}); await reload('Owner updated'); });
   if ($('#due')) $('#due').onchange = guard(e => edit({due: e.target.value}, 'Due date saved'));
@@ -177,6 +194,16 @@ async function archive() {
     $('#ares').innerHTML = r.cards.length ? `<table class="table"><thead><tr><th>Ticket</th><th>Store</th><th>Type</th><th>Closed</th><th>Owner</th></tr></thead><tbody>${r.cards.map(c => `<tr class="click" data-id="${c.id}"><td>${esc(c.title)} <span class="meta">${esc(c.ref)}</span></td><td>${esc(c.store)}</td><td><span class="tag f-${esc(c.family)}">${esc(c.family)}</span></td><td>${esc(shortDay(c.closed || c.created))}</td><td>${esc(c.owner?.name || '')}</td></tr>`).join('')}</tbody></table>${r.cards.length === 200 ? '<p class="meta">Showing the newest 200. Search to narrow it down.</p>' : ''}` : '<p class="meta" style="margin-top:12px">Nothing matches.</p>';
     app.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => openPane(tr.dataset.id, '#apane')); });
   $('#aq').oninput = () => { clearTimeout(run.t); run.t = setTimeout(run, 300); }; $('#af').onchange = run; run();
+}
+
+/* ---------- credits to apply (Finance, reps) ---------- */
+async function credits() {
+  app.innerHTML = `<div class="work"><div class="page" style="flex:999 1 560px"><h2>Credits to apply</h2><p class="meta">Approved return credits waiting for the store's next order. Reps: use these to get an order in. Finance: put each one on the next Cultivera invoice as one line, then open the ticket and record “credit applied” with the order number. The buyer is emailed both times.</p><div id="cres"><p class="meta">Loading…</p></div></div><aside class="pane" id="cpane"><p class="meta pad">Pick a credit to open its return.</p></aside></div>`;
+  const {credits: list} = await rapi('admin/credits'); const open = list.filter(c => c.status !== 'Applied');
+  const fmt = n => '$' + (Number(n || 0) / 100).toFixed(2);
+  $('#cres').innerHTML = `<div class="stats" style="margin-top:0"><div class="stat"><span class="meta">Waiting on an order</span><br><b class="big">${open.length}</b></div><div class="stat"><span class="meta">Total pending</span><br><b class="big">${fmt(open.reduce((n, c) => n + (c.cents || 0), 0))}</b></div></div>
+    <table class="table"><thead><tr><th>Store</th><th>Return</th><th>Amount</th><th>Status</th><th>Rep</th><th>Applied to</th></tr></thead><tbody>${list.map(c => `<tr class="click" data-claim="${esc(c.id)}"><td>${esc(c.store)}</td><td>${esc(c.ref)}</td><td>${fmt(c.cents)}</td><td>${esc(c.status)}</td><td>${esc(c.rep || '—')}</td><td>${c.appliedOrder ? esc(c.appliedOrder) + ' · ' + esc(shortDay(c.appliedOn)) : '—'}</td></tr>`).join('') || '<tr><td colspan="6">No credits yet.</td></tr>'}</tbody></table>`;
+  app.querySelectorAll('tr[data-claim]').forEach(tr => tr.onclick = guard(async () => { const {id} = await api('by-source/return/' + encodeURIComponent(tr.dataset.claim)); openPane(id, '#cpane'); }));
 }
 
 /* ---------- dashboard ---------- */
