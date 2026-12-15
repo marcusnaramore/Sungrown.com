@@ -2,7 +2,7 @@
 
 The central file for every chat and person building on sungrown.com. It covers what exists today, how it fits together, and the rules every build follows. Read it before starting work. Update it in the same change whenever you add or rename a tool.
 
-Last updated: December 10, 2026.
+Last updated: December 14, 2026.
 
 ## What sungrown.com is
 
@@ -24,9 +24,10 @@ There are two halves on one site and in one codebase:
 | Support hub | `/support/` | Retail partners. Returns is built in. | `public/support/` | (none yet) |
 | Returns (partner side) | `/returns/` | Retail partners filing returns | `public/returns/`, `returns/` | `README.md`, `returns/LAUNCH.md` |
 | Returns (staff side) | `/admin/returns/` | Sales, Returns Team, Fulfillment, Finance, Admins | `public/admin/returns/`, `returns/core.mjs` | `README.md` |
+| Customer service board | `/support/team/` | Everyone signed in. Replaces the Asana CSL log. | `support/`, `public/support/team/` | `support/README.md` |
 | Brand asset portal | `/brandassets/` (old `/brand-assets/` redirects) | Retail partners (shared password) | `brand-assets/`, `public/brandassets/` | `README.md` |
 | Academy | `/academy/` | Sales reps (learners), managers | `academy/`, `public/academy/` | `academy/README.md` |
-| VMI team | `/vmi/team/` | VMI Specialists, everyone can view | `vmi/`, `public/vmi/team/` | `vmi/README.md` |
+| VMI team | `/vmi/team/` | VMI Specialists, everyone can view | `vmi/`, `public/vmi/team/` | `vmi/README.md`; how-to: `public/vmi/team/help.md` (Help tab) |
 | VMI buyer page | `/vmi/order/` (private link per order) | Store buyers approving VMI orders | `public/vmi/order/` | `vmi/README.md` |
 | Users | `/admin/users/` | Admins | `staff/`, `public/admin/users/` | `vmi/README.md` (Users section) |
 
@@ -34,7 +35,7 @@ Every staff tool's server code answers under `/api/<tool>/...` (`functions/api/<
 
 ## Sign-in, people and permissions
 
-- **One Google sign-in for all staff tools**, shared by Returns, Academy, VMI and Users (code in `returns/core.mjs`). Allowed return paths after sign-in: `/admin/returns/`, `/academy/`, `/vmi/team/`, `/admin/users/`. Add new tools to `SIGNIN_DESTINATIONS`.
+- **One Google sign-in for all staff tools**, shared by Returns, Academy, VMI, Users and the customer service board (code in `returns/core.mjs`). Allowed return paths after sign-in: `/admin/returns/`, `/academy/`, `/vmi/team/`, `/admin/users/`, `/support/team/`. Add new tools to `SIGNIN_DESTINATIONS`.
 - **Who can sign in:**
   1. Anyone with a verified Sungrown Google account (`@sungrown.com`, checked against Google's workspace domain) gets in as **View only**.
   2. People added on the **Users page** get teams and a level.
@@ -47,13 +48,15 @@ Every staff tool's server code answers under `/api/<tool>/...` (`functions/api/<
 |---|---|---|---|---|
 | Sales Team | `rep` | see claims, log returns, credits | full VMI work | learner |
 | Marketing Team | `marketing` | none | view + comment | |
-| Fulfillment Team | `fulfillment` | view claims | view, comment, mark keyed in | |
+| Fulfillment Team | `fulfillment` | view claims | view, comment, Cultivera steps 5 and 6 | |
 | Returns Team | `owner` | owns claims and pickups | view + comment | |
 | VMI Specialist | `vmi` | none | full VMI work | |
 | Finance | `finance` | payments, credits, reports | view + comment | |
 | Manager / Director | `manager` | (team's access) | full VMI work | team progress |
 | Admin | `lead` | everything | everything | everything, plus Users page |
 | View only | `view` | none | view + comment | |
+
+**Customer service board:** everyone signed in sees every ticket and can comment and suggest next steps. A ticket's owner moves and edits it; anyone except View only can pick up a ticket with no owner. `manager` and `lead` can reassign and move anything. Only `lead` can run the Asana import.
 
 New tools should check permissions with these names and add a row here.
 
@@ -80,25 +83,26 @@ New tools should check permissions with these names and add a row here.
 
 ## Connected systems
 
-- **Cultivera:** no API. Specialists upload the PO PDF to each VMI order. Approved orders are keyed in by hand ("To key in" tab).
-- **Sungrown Dashboard** (Order Assistant, developer Calvin): source of the recommended quantities. Its CSV export is uploaded to each VMI order. Plan: port it onto sungrown.com.
+- **Cultivera:** no API. Specialists upload the PO PDF to each VMI order. Approved orders are put into Cultivera by hand and then marked approved there (VMI "Cultivera" tab, steps 5 and 6).
+- **Sungrown Dashboard** (Order Assistant, developer Calvin): source of the recommended quantities. Its CSV upload step on VMI orders is hidden until the January integration. Plan: port it onto sungrown.com.
 - **Lead engine** (Google Sheet, "VMI Plan" tab): weekly VMI assignments and lead values. Imported from the VMI Board.
 - **Headset:** inventory feed behind the Dashboard.
+- **Asana CSL log:** imported into the customer service board (Admins: Import from Asana; safe to re-run). Comments and attachments stay in Asana because its export doesn't include them.
 - **Pipedrive, Asana:** still in use. They are what the OS is replacing.
-
-- **VMI how-to:** `public/vmi/team/help.md`, shown in the VMI tool under **Help** and linked from sign-in. Edit that file to update it.
 
 ## Documentation plan
 
 Each tool gets three levels of docs, all kept in the codebase next to the tool:
 1. **Technical README:** setup, settings, data, rules. For developers.
-2. **How to use it:** written for the person doing the job, shown in the app under a **?** in the header, from a Markdown file.
-3. **First sign-in walkthrough:** a short guided tour that can be replayed from Help. The VMI team also gets a "You used to… now you…" guide.
+2. **How to use it:** written for the person doing the job, shown in the app under **Help**, from a Markdown file. VMI's is done: `public/vmi/team/help.md`.
+3. **First sign-in walkthrough:** a short guided tour that can be replayed from Help. The VMI team also gets a "You used to… now you…" guide (in its Help page).
 
 Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 14, 2026:** VMI six stages (Ready to build → Order built → Order sent → Approval / edits received → Input to Cultivera → Approved on Cultivera) plus Cancelled with a reason; "Buyer page" button lets specialists enter a buyer's answer; "To key in" tab renamed Cultivera; Help tab from `help.md`.
+- **Dec 14, 2026:** Customer service board at `/support/team/`: Asana-style board, one owner per ticket, support-page requests and returns become tickets automatically, Archive, Dashboard, Asana CSL import. Tables `support_tickets` and `support_events`; API `/api/support/*`.
 - **Dec 14, 2026:** VMI: reads Cultivera's new PO PDF layout; Order Assistant step hidden for now; "Send it myself" (Gmail-ready email); buyer emails from the Master Sheet's VMI Contact Database tab; vmi@sungrown.com can be connected as the sender (Accounts tab, Admins).
 - **Dec 10, 2026:** Brand asset portal moved to `/brandassets/`; old `/brand-assets/` links redirect.
 - **Dec 10, 2026:** VMI plan import from the lead engine.
