@@ -86,6 +86,8 @@ New tools should check permissions with these names and add a row here.
 - **Headset:** inventory feed behind the Dashboard.
 - **Pipedrive, Asana:** still in use. They are what the OS is replacing.
 
+- **VMI how-to:** `public/vmi/team/help.md`, shown in the VMI tool under **Help** and linked from sign-in. Edit that file to update it.
+
 ## Documentation plan
 
 Each tool gets three levels of docs, all kept in the codebase next to the tool:

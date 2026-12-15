@@ -172,3 +172,9 @@ tr.go{cursor:pointer}tr.go:hover td{background:var(--hi)}
 .hidden{display:none!important}
 .staffbar{background:#FFF3DF;border-bottom:1px solid #F0D3A2;font-size:14px;padding:10px 0}.staffbar a{margin-left:8px}
 .btn.sm{white-space:nowrap}
+/* Help (/vmi/team/#help, from help.md) */
+.help{max-width:860px;padding:8px 0 40px}
+.help h2{margin:6px 0 10px}.help h3{font-size:22px;margin:34px 0 10px;padding-top:18px;border-top:1px solid var(--line)}
+.help p{color:var(--body);margin:0 0 12px}
+.help .help-list{padding-left:22px;margin:0 0 14px;color:var(--body)}.help .help-list li{margin:6px 0}.help .help-list ul{padding-left:20px;margin:4px 0}
+.help table.perm{margin:4px 0 14px;width:100%;border-collapse:collapse}.help table.perm th{background:var(--band)}
