@@ -125,3 +125,9 @@ Optional: `VMI_MAILBOX` (default vmi@sungrown.com), `VMI_FROM`, `VMI_REPLY_TO`.
 - **Buyer page** (Board and order page) opens `/vmi/order/#staff=<order id>`: the real buyer page, for a signed-in specialist, to enter an answer the buyer gave by phone or text. Approvals, edits, cancels and comments are recorded as "<specialist> (for <buyer>)". Viewing it doesn't count as the buyer opening it.
 - "Approved by phone", "Skip cycle" and "No response" buttons are gone: use the buyer page, or Cancel with a reason.
 - The **Cultivera** tab (was "To key in") lists step 4 orders to input (with the line changes) and step 5 orders to mark approved. Fulfillment can do both.
+
+## Buyer sign-off, line notes, line totals (December 16, 2026)
+
+- Approving on the buyer page needs a **signature**: typed full name (two words or more) and "I'm authorized to approve this order for <store>". Stored on `approval.signature` with time, IP (`cf-connecting-ip`), device, the addresses the link was sent to, order number, units, total and a fingerprint (SHA-256 of store, order number, final lines, signer and time). Staff see it on the order page; the buyer page shows only name and time. Staff entering an answer through **Buyer page** don't sign; it's recorded as entered by them.
+- Any line can carry a note ("+ Add a note"), not just adjusted or removed lines. Approvals with notes stop at step 4 so someone reads them; notes show on the Cultivera tab.
+- Each line shows its line total, with the original struck through when the buyer changes units. Adjust takes more or fewer units (up to 9,999), and increases show as "+N more".

@@ -28,7 +28,8 @@ This is the home base for VMI: assignments, order status, sending orders to buye
    - **Send it myself:** creates the buyer's private link and gives you the email ready for Gmail: **Open Gmail**, **Copy email**, **Download PO** to attach. Use this until emailing from the tool is switched on.
    - **Send proposal:** once switched on, the tool emails the buyer from vmi@sungrown.com with the PO attached.
    - Buyer emails, Cc and the greeting come from the Master Sheet's **VMI Contact Database**. If a store has none, add it there or type it on the order.
-6. **Buyers review, adjust and approve** on their order page: **Approve all**, or per line **Approve**, **Adjust** (new units, original stays shown) or **Remove**, plus notes and comments.
+6. **Buyers review, adjust and approve** on their order page. Each line shows units and a line total. Per line they can **Approve**, **Adjust** (more *or* fewer units, the original stays shown) or **Remove**, and **add a note** on any line. To finish they **sign**: type their full name and confirm they're authorized. Approve all accepts every untouched line as proposed.
+   - The order page shows who signed, when, where the link was sent and a record number, so there's proof the buyer approved it.
    - **Got the answer by phone or text?** Click **Buyer page** on the Board and enter it there. It's recorded as entered by you for the buyer.
 7. **Put it into Cultivera.** The **Cultivera** tab lists every approved order and the exact line changes to make. Click **Approval / edits input to Cultivera** when done.
 8. **Mark it approved on Cultivera** (also on the Cultivera tab) once the order is approved there. That's the last step.
@@ -45,7 +46,7 @@ This is the home base for VMI: assignments, order status, sending orders to buye
 | 5 | **Input to Cultivera** | Changes are in Cultivera | Mark approved on Cultivera |
 | 6 | **Approved on Cultivera** | Done | |
 
-Orders the buyer approves **as proposed** have nothing to input, so they go straight to 5.
+Orders the buyer approves **as proposed**, with no line notes, have nothing to input, so they go straight to 5.
 
 **Cancelled** needs a reason: buyer didn't respond, buyer doesn't see a need to replenish, buyer doesn't have budget, or other (with a note). Buyers can cancel from their page too. **Reopen** on the order page undoes a cancel or an approval.
 

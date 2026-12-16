@@ -81,7 +81,11 @@ test('full cycle: assign, account, recommendation, PO, send, buyer adjusts and a
   bo = await B('buyer/decide', {decisions: {0: {dec: 'ok'}, 1: {dec: 'adj', adj: 5, note: 'Plan is 5'}, 2: {dec: 'rm', note: 'Overstocked'}}});
   assert.equal(bo.status, 200); assert.equal(bo.body.order.rows[1].adj, 5);
   bo = await B('buyer/comment', {text: 'Thanks!', name: 'Pat'}); assert.equal(bo.body.order.comments.at(-1).text, 'Thanks!');
-  bo = await B('buyer/approve', {future: true}); assert.equal(bo.status, 200); assert.equal(bo.body.order.approval.as, 'With edits');
+  assert.equal((await B('buyer/approve', {future: true})).status, 400, 'a buyer has to sign');
+  assert.equal((await B('buyer/approve', {future: true, signature: {name: 'Pat', agree: true}})).status, 400, 'full name');
+  assert.equal((await B('buyer/approve', {future: true, signature: {name: 'Pat Fictional', agree: false}})).status, 400, 'must confirm authority');
+  bo = await B('buyer/approve', {future: true, signature: {name: 'Pat Fictional', agree: true}}); assert.equal(bo.status, 200); assert.equal(bo.body.order.approval.as, 'With edits');
+  assert.deepEqual(Object.keys(bo.body.order.approval.signature), ['name', 'at'], 'the buyer sees their signature, not the audit details');
   assert.equal((await B('buyer/approve', {})).status, 409);
   wk = await t.vmi('week?w=' + week, undefined, staff); const o = wk.body.orders[0];
   assert.equal(o.status, 'approved'); assert.equal(o.changes, 2); assert.equal(o.keyed, null); assert.equal(o.approval.total, 150 + 55);
@@ -98,7 +102,7 @@ test('approve all closes automatically; reminders reach only open orders; skip n
     r = await t.vmi(`order/${o.id}/send`, {}, staff); links[o.store] = r.body.link.split('#')[1];
   }
   const A = (s, p, b) => t.vmi(p, b, null, {'x-vmi-link': links[s]});
-  let r = await A('Alpha Fictional', 'buyer/approve', {}); assert.equal(r.body.order.approval.as, 'As-is');
+  let r = await A('Alpha Fictional', 'buyer/approve', {signature: {name: 'Robin Fictional', agree: true}}); assert.equal(r.body.order.approval.as, 'As-is');
   assert.equal((await A('Beta Fictional', 'buyer/skip', {reason: ''})).status, 400);
   r = await A('Beta Fictional', 'buyer/skip', {reason: 'Holiday week'}); assert.equal(r.body.order.skip.reason, 'Other: Holiday week');
   const wk = (await t.vmi('week?w=' + week, undefined, staff)).body.orders;

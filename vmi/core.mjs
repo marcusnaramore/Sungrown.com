@@ -148,7 +148,7 @@ function buyerView(o, evs) {
   const a = applyDecisions(o);
   return {store: o.store, week: o.week, deadline: deadline(o.week), lastCall: lastCall(o.week), lateAfter: lateAfter(o.week), status: o.status, orderNo: o.po?.orderNo || '', specialist: o.specialist?.name || 'Sungrown VMI', rep: o.rep || '', hasPO: !!o.po, hasRec: !!o.rec,
     summary: summary(o), rows: a.rows.map(({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note}) => ({i, brand, line, strain, product, units, unit, listUnit, rec, upd, oh, dec, adj, note})),
-    discount: o.po?.discount || 0, poTotal: o.po?.total ?? null, approval: o.approval || null, skip: o.skip || null, rules: (o.rules || '').split('\n').filter(Boolean),
+    discount: o.po?.discount || 0, poTotal: o.po?.total ?? null, approval: o.approval ? {at: o.approval.at, as: o.approval.as, by: o.approval.by, signature: o.approval.signature ? {name: o.approval.signature.name, at: o.approval.signature.at} : null} : null, skip: o.skip || null, rules: (o.rules || '').split('\n').filter(Boolean),
     comments: evs.filter(e => e.kind === 'comment').map(e => ({at: e.at, who: e.who, side: e.side, text: e.text}))};
 }
 
@@ -308,12 +308,25 @@ export async function handle(req, env) {
       }
       if (path === 'buyer/approve' && req.method === 'POST') {
         locked(); const n = proposalLines(o).length; if (!n) fail('There is nothing to approve yet.');
-        const d = {}; for (const [k, v] of Object.entries(b.decisions || o.decisions || {})) { const i = Number(k); if (Number.isInteger(i) && i >= 0 && i < n && ['ok', 'adj', 'rm'].includes(v?.dec)) d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj) || 0))) : null, note: clean(v.note, 300)}; }
+        // A buyer signs: typed full name + "I'm authorized". Staff recording a phone/text answer don't sign; it's logged as theirs.
+        let signature = null;
+        if (!staffer) {
+          const sn = clean(b.signature?.name, 120);
+          if (b.signature?.agree !== true || sn.split(' ').length < 2 || sn.length < 4) fail('To approve, type your full name and confirm you are authorized to approve this order.');
+          signature = {name: sn, at: now(), ip: clean(req.headers.get('cf-connecting-ip') || '', 64), device: clean(req.headers.get('user-agent') || '', 160), sentTo: addresses(o.buyers || []), linkSent: o.sent?.at || null};
+        }
+        const d = {}; for (const [k, v] of Object.entries(b.decisions || o.decisions || {})) { const i = Number(k); if (Number.isInteger(i) && i >= 0 && i < n && v?.dec === '' && clean(v.note, 300)) v.dec = 'ok'; if (Number.isInteger(i) && i >= 0 && i < n && ['ok', 'adj', 'rm'].includes(v?.dec)) d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj) || 0))) : null, note: clean(v.note, 300)}; }
         for (let i = 0; i < n; i++) if (!d[i]) d[i] = {dec: 'ok', adj: null, note: ''};
         o.decisions = d; const a = applyDecisions(o);
-        o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: who, future: !!b.future, units: a.units, total: a.total, entered: staffer ? staffer.name : null}; o.status = 'approved';
-        if (!a.changed.length) o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'};
-        o = await save(env, o); await event(env, o.id, who, side, 'approved', a.changed.length ? `Approved with ${a.changed.length} change${a.changed.length > 1 ? 's' : ''}` : 'Approved as proposed');
+        o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: signature ? signature.name : who, future: !!b.future, units: a.units, total: a.total, entered: staffer ? staffer.name : null};
+        if (signature) { // fingerprint of exactly what was approved, so the record can be checked later
+          signature.orderNo = o.po?.orderNo || ''; signature.units = a.units; signature.total = a.total;
+          signature.fingerprint = (await sha(JSON.stringify({store: o.store, orderNo: signature.orderNo, lines: a.rows.map(r => [r.product, r.final]), by: signature.name, at: signature.at}))).slice(0, 16);
+          o.approval.signature = signature;
+        }
+        o.status = 'approved';
+        if (!a.changed.length && !a.rows.some(r => r.note)) o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'}; // line notes still get a look at step 4
+        o = await save(env, o); await event(env, o.id, who, side, 'approved', (a.changed.length ? `Approved with ${a.changed.length} change${a.changed.length > 1 ? 's' : ''}` : 'Approved as proposed') + (signature ? ` · signed by ${signature.name}` : ''));
         return json({order: buyerView(o, await events(env, o.id))});
       }
       if ((path === 'buyer/cancel' || path === 'buyer/skip') && req.method === 'POST') {
