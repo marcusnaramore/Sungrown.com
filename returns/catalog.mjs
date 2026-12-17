@@ -26,6 +26,7 @@ const DDL = [
   'CREATE TABLE IF NOT EXISTS shipments(id TEXT PRIMARY KEY,license TEXT NOT NULL,client TEXT,tsid TEXT NOT NULL,order_number TEXT,product TEXT,units REAL,unit_cents INTEGER,status TEXT,delivered TEXT NOT NULL,imported TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS shipments_tsid ON shipments(tsid)',
   'CREATE INDEX IF NOT EXISTS shipments_delivered ON shipments(delivered)',
+  'CREATE INDEX IF NOT EXISTS shipments_license ON shipments(license, delivered)',
   'CREATE TABLE IF NOT EXISTS rep_requests(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,idempotency TEXT UNIQUE NOT NULL,data TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1)',
   "INSERT OR IGNORE INTO configuration VALUES('rep_emails','{}')",
   "INSERT OR IGNORE INTO configuration VALUES('catalog','{}')",
@@ -102,13 +103,21 @@ export async function importStores(h, env, body, s) {
   return { saved: statements.length, removed };
 }
 
+// The shipment totals scan the whole table (100,000+ rows), so they are worked out once per upload and kept.
 export async function catalogSummary(h, env) {
   const c = await config(h, env, 'catalog');
-  const ship = await h.q(env, 'SELECT COUNT(*) n, MIN(delivered) first, MAX(delivered) last, COUNT(DISTINCT license) stores FROM shipments').first();
+  const cached = await config(h, env, 'catalog_summary');
   const stores = await h.q(env, 'SELECT COUNT(*) n, SUM(CASE WHEN license IS NULL THEN 1 ELSE 0 END) unlicensed FROM stores').first();
   const { results: exceptions } = await h.q(env, "SELECT key,name,license,return_window FROM stores WHERE return_window<>'90' ORDER BY name").all();
   const { results: reps } = await h.q(env, "SELECT COALESCE(rep,'(no rep)') rep, COUNT(*) n FROM stores GROUP BY COALESCE(rep,'(no rep)') ORDER BY n DESC").all();
-  const { results: unmatched } = await h.q(env, "SELECT license, MAX(client) client, COUNT(*) n FROM shipments WHERE license NOT IN (SELECT license FROM stores WHERE license IS NOT NULL) GROUP BY license ORDER BY client").all();
+  const stamp = [c.shipments?.importedAt, c.stores?.importedAt].join('|');
+  let ship, unmatched;
+  if (cached.stamp === stamp && cached.ship) ({ ship, unmatched } = cached);
+  else {
+    ship = await h.q(env, 'SELECT COUNT(*) n, MIN(delivered) first, MAX(delivered) last, COUNT(DISTINCT license) stores FROM shipments').first();
+    ({ results: unmatched } = await h.q(env, "SELECT license, MAX(client) client, COUNT(*) n FROM shipments WHERE license NOT IN (SELECT license FROM stores WHERE license IS NOT NULL) GROUP BY license ORDER BY client").all());
+    await saveConfig(h, env, 'catalog_summary', { stamp, ship, unmatched });
+  }
   return { imports: c, shipments: ship, stores, exceptions, reps, repEmails: await config(h, env, 'rep_emails'), unmatched, fallback: repFallback(env) };
 }
 
