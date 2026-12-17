@@ -25,11 +25,17 @@ CREATE INDEX IF NOT EXISTS support_store ON support_tickets(store);
 CREATE TABLE IF NOT EXISTS support_events(id TEXT PRIMARY KEY,ticket_id TEXT NOT NULL,at TEXT NOT NULL,who TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL,data TEXT);
 CREATE INDEX IF NOT EXISTS support_events_ticket ON support_events(ticket_id,at)`;
 const ready = new WeakSet();
-async function ensure(env) { if (ready.has(env)) return; for (const sql of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(env, sql).run(); ready.add(env); }
+async function ensure(env) {
+  if (ready.has(env)) return;
+  for (const sql of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(env, sql).run();
+  // Dec 2026: returns moved onto the board; drop the old pointer to the retired workspace.
+  await q(env, "UPDATE support_events SET text='Return submitted on sungrown.com/returns.' WHERE kind='created' AND text LIKE '%stay in the Returns workspace%'").run();
+  ready.add(env);
+}
 
 /* ---------- records ---------- */
 const ref = seq => 'CS-' + (1000 + seq);
-function view(r) { const d = JSON.parse(r.data); return {id: r.id, ref: ref(r.seq), source: r.source, stage: r.stage, family: r.family, store: r.store || '', created: r.created, closed: r.closed, updated: r.updated, ...d}; }
+function view(r) { const d = JSON.parse(r.data); return {id: r.id, ref: ref(r.seq), source: r.source, sourceId: r.source_id, stage: r.stage, family: r.family, store: r.store || '', created: r.created, closed: r.closed, updated: r.updated, ...d}; }
 async function load(env, id) { const r = await q(env, 'SELECT * FROM support_tickets WHERE id=?', id).first(); if (!r) fail('Ticket not found.', 404); return view(r); }
 async function insert(env, t) {
   const {source, sourceId = null, stage = 'new', family = 'Other', store = '', created = now(), closed = null, ...data} = t;
@@ -38,7 +44,7 @@ async function insert(env, t) {
   return r.meta.changes ? id : null;
 }
 async function save(env, t, expected) {
-  const {id, ref: _r, source, stage, family, store, created, closed, updated, ...data} = t;
+  const {id, ref: _r, source, sourceId: _s, stage, family, store, created, closed, updated, ...data} = t;
   const at = now();
   const r = await q(env, 'UPDATE support_tickets SET stage=?,family=?,store=?,closed=?,data=?,updated=? WHERE id=? AND updated=?', stage, family, store || '', closed || null, JSON.stringify(data), at, id, expected ?? updated).run();
   if (!r.meta.changes) fail('Someone else just changed this ticket. Refresh and try again.', 409);
@@ -129,20 +135,20 @@ async function syncPortal(env) {
   for (const c of claims) {
     const d = JSON.parse(c.data), stage = /closed/i.test(d.status || '') ? 'resolved' : d.decision ? 'progress' : 'new';
     const existing = await q(env, "SELECT * FROM support_tickets WHERE source='return' AND source_id=?", c.id).first();
-    if (existing) { const t = view(existing); if (existing.stage !== stage || t.returnStatus !== d.status || (!t.owner && d.owner)) await save(env, {...t, stage, closed: stage === 'resolved' ? (t.closed || now()) : null, returnStatus: d.status, owner: t.owner || (d.owner ? {email: String(d.owner).toLowerCase(), name: d.ownerName || d.owner} : null)}, existing.updated); continue; }
+    if (existing) { const t = view(existing), owner = d.owner ? {email: String(d.owner).toLowerCase(), name: d.ownerName || d.owner} : null, cents = d.decision === 'approved' && Number.isFinite(d.approvedCents) ? d.approvedCents : d.requestedCents; if (existing.stage !== stage || t.returnStatus !== d.status || (t.owner?.email || null) !== (owner?.email || null) || t.resolution !== (d.nextAction || '') || t.cents !== cents) await save(env, {...t, stage, closed: stage === 'resolved' ? (t.closed || now()) : null, returnStatus: d.status, owner, resolution: d.nextAction || '', cents, title: `${d.store || 'Store'} · return SG-${1000 + c.seq}${Number.isFinite(cents) ? ' · $' + (cents / 100).toFixed(2) : ''}`}, existing.updated); continue; }
     const cents = d.decision === 'approved' && Number.isFinite(d.approvedCents) ? d.approvedCents : d.requestedCents;
     const id = await insert(env, {source: 'return', sourceId: c.id, stage, family: 'Returns', store: d.store || '', created: d.created || now(), closed: stage === 'resolved' ? now() : null,
-      title: `${d.store || 'Store'} · return SG-${1000 + c.seq}${Number.isFinite(cents) ? ' · $' + (cents / 100).toFixed(2) : ''}`, type: 'Return', priority: d.path === 'large' ? 'High' : 'Medium',
+      title: `${d.store || 'Store'} · return SG-${1000 + c.seq}${Number.isFinite(cents) ? ' · $' + (cents / 100).toFixed(2) : ''}`, type: 'Return', cents, priority: d.path === 'large' ? 'High' : 'Medium',
       owner: d.owner ? {email: String(d.owner).toLowerCase(), name: d.ownerName || d.owner} : null, storeKey: d.storeKey || '', rep: d.rep || '', order: '',
-      issue: d.issue ? `${d.issue}${d.product ? '\n' + d.product : ''}` : (d.product || ''), resolution: d.nextAction || '', returnStatus: d.status, link: `/admin/returns/?claim=${c.id}`});
-    if (id) await event(env, id, 'Returns portal', 'created', 'Return submitted on sungrown.com/returns. Approvals, pickup and payment stay in the Returns workspace.');
+      issue: d.issue ? `${d.issue}${d.product ? '\n' + d.product : ''}` : (d.product || ''), resolution: d.nextAction || '', returnStatus: d.status});
+    if (id) await event(env, id, 'Returns portal', 'created', 'Return submitted on sungrown.com/returns.');
   }
 }
 
 /* ---------- board views ---------- */
 const OPEN_RESOLVED_DAYS = 30;
 function card(t, counts = {}) {
-  return {id: t.id, ref: t.ref, stage: t.stage, family: t.family, store: t.store || t.storeText || '', title: t.title, priority: t.priority, owner: t.owner, due: t.due || '', created: t.created, closed: t.closed, source: t.source, order: t.order || '', comments: counts[t.id]?.comments || 0, suggestions: counts[t.id]?.suggestions || 0};
+  return {id: t.id, ref: t.ref, returnStatus: t.returnStatus || '', sourceId: t.source === 'return' ? t.sourceId : undefined, stage: t.stage, family: t.family, store: t.store || t.storeText || '', title: t.title, priority: t.priority, owner: t.owner, due: t.due || '', created: t.created, closed: t.closed, source: t.source, order: t.order || '', comments: counts[t.id]?.comments || 0, suggestions: counts[t.id]?.suggestions || 0};
 }
 async function counts(env, ids) {
   const out = {}; if (!ids.length) return out;
@@ -216,6 +222,8 @@ export async function handle(req, env) {
       const days = (await q(env, "SELECT AVG(julianday(closed)-julianday(created)) d FROM support_tickets WHERE closed IS NOT NULL AND created>=?", new Date(Date.now() - 90 * 86400000).toISOString()).first()).d;
       return json({byFamily, byMonth, topStores, avgDaysToClose: days == null ? null : Math.round(days * 10) / 10});
     }
+    const bySource = path.match(/^by-source\/(return|request)\/([\w-]{1,64})$/);
+    if (bySource && req.method === 'GET') { await syncPortal(env); const r = await q(env, 'SELECT id FROM support_tickets WHERE source=? AND source_id=?', bySource[1], bySource[2]).first(); if (!r) fail('No ticket for that return yet.', 404); return json({id: r.id}); }
     const one = path.match(/^tickets\/([0-9a-f-]{36})(?:\/(\w+))?$/);
     if (one && req.method === 'GET' && !one[2]) {
       const t = await load(env, one[1]);
@@ -242,11 +250,12 @@ export async function handle(req, env) {
         if (b.version && b.version !== t.updated) fail('Someone else just changed this ticket. Refresh and try again.', 409);
         if (action === 'move') {
           if (!STAGES.includes(b.stage)) fail('Unknown stage.');
-          if (t.source === 'return' && b.stage === 'resolved' && !/closed/i.test(t.returnStatus || '')) fail('Close the return in the Returns workspace first; this ticket follows it.');
+          if (t.source === 'return') fail('This ticket follows its return. Use the return actions on the ticket to move it along.');
           const from = t.stage; t.stage = b.stage; t.closed = b.stage === 'resolved' ? now() : null; t.movedOnBoard = true;
           if (!t.owner) t.owner = {email: me.email, name: me.name};
           t = await save(env, t); await event(env, t.id, me.name, 'move', `${me.name} moved this from ${label(from)} to ${label(b.stage)}`);
         } else if (action === 'owner') {
+          if (t.source === 'return') fail('Assign a return’s owner with “Assign owner & next step” in the return actions.');
           const email = clean(b.email, 254).toLowerCase(); if (!email) fail('Choose an owner.');
           const people = await staffDirectory(env); const p = people[email];
           t.owner = {email, name: p?.name || clean(b.name, 120) || email}; t.movedOnBoard = true; t = await save(env, t);

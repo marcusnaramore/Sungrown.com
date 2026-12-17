@@ -181,7 +181,7 @@ test('credit settlement: pending on the next order, applied with an order number
   await act(owner, { action: 'review', requestedCents: 2400, purchaseValueCents: 2400, deliveryDate: c.deliveryDate, flags: [], checkProduct: true, checkQuantity: true, checkValue: true, checkTiming: true, checkDuplicates: true });
   await act(owner, { action: 'decision', decision: 'approved', approvedCents: 2400, message: 'Approved', nextUpdate: '2026-12-01' });
   await act(owner, { action: 'records', receivedDate: '2026-11-10', recordsDate: '2026-11-10', records: 'Fictional records' });
-  assert.equal((await t.request('admin/credits', undefined, finance)).body.credits[0].status, 'Approved · credit requested');
+  assert.equal((await t.request('admin/credits', undefined, finance)).body.credits[0].state, 'setup', 'on the ledger as soon as it is approved');
   await act(finance, { action: 'payment', method: 'credit', paymentDate: '2026-11-11', paidCents: 2400 });
   assert.equal(c.creditStatus, 'pending'); assert.equal(c.paymentDate, undefined); assert.match(c.nextAction, /pay the invoice total/);
   assert.equal((await t.request('admin/claims/' + c.id, { version: c.version, action: 'outcome' }, owner)).status, 400, 'cannot close before the credit is applied');
@@ -193,7 +193,7 @@ test('credit settlement: pending on the next order, applied with an order number
   const kinds = t.db.prepare('SELECT payload FROM outbox WHERE claim_id=? ORDER BY rowid').all(c.id).map(m => JSON.parse(m.payload).subject.split(' · ')[1]);
   assert.ok(kinds.includes('Credit approved') && kinds.includes('Credit applied'));
   const credits = (await t.request('admin/credits', undefined, lead)).body.credits;
-  assert.equal(credits[0].status, 'Applied'); assert.equal(credits[0].appliedOrder, 'ORD-55001');
+  assert.equal(credits[0].state, 'applied'); assert.equal(credits[0].appliedOrder, 'ORD-55001');
   const status = claim(t, ref);
   assert.equal(status.paymentReference, 'CREDIT-ORD-55001');
 });
@@ -316,4 +316,40 @@ test('buyers can find their own deliveries by product name', async () => {
   r = await t.request('product-search', { storeKey: JUNIPER, q: 'sunrise' });
   assert.ok(!r.body.matches.some(m => m.tsid === '9000000000000101'), 'never shows another store’s deliveries');
   assert.equal((await t.request('product-search', { storeKey: CEDAR, q: 'a' })).status, 400);
+});
+
+test('credits ledger: open credits age into "check due" after 90 days, pay out by check, and export to CSV', async () => {
+  const t = setup(), owner = await t.login('owner'), finance = await t.login('finance');
+  const ref = (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 1 }], { paymentPreference: 'credit' }))).body.ref;
+  let c = claim(t, ref);
+  const act = async (auth, b) => { const r = await t.request('admin/claims/' + c.id, { version: c.version, ...b }, auth); assert.equal(r.status, 200, JSON.stringify(r.body)); c = claim(t, ref); return r; };
+  await act(owner, { action: 'assign', owner: 'owner@demo.example', nextAction: 'Reviewing', nextUpdate: '2026-12-01' });
+  await act(owner, { action: 'review', requestedCents: 1200, purchaseValueCents: 1200, deliveryDate: c.deliveryDate, flags: [], checkProduct: true, checkQuantity: true, checkValue: true, checkTiming: true, checkDuplicates: true });
+  await act(owner, { action: 'decision', decision: 'approved', approvedCents: 1200, message: 'Approved', nextUpdate: '2026-12-01' });
+  await act(owner, { action: 'records', receivedDate: '2026-08-01', recordsDate: '2026-08-01', records: 'Fictional records' });
+  await act(finance, { action: 'payment', method: 'credit', paymentDate: '2026-08-02', paidCents: 1200 });
+  const row = l => l.find(x => x.ref === ref);
+  let led = (await t.request('admin/credits', undefined, finance)).body;
+  assert.equal(led.checkDays, 90);
+  assert.equal(row(led.credits).state, 'due', 'unused for 90+ days');
+  assert.equal(row(led.credits).checkDueOn, '2026-10-31');
+  assert.equal((await t.request('admin/claims/' + c.id, { version: c.version, action: 'credit-to-check', paymentReference: 'CHK-7001', paymentDate: '2026-11-20' }, owner)).status, 403, 'only Finance');
+  await act(finance, { action: 'credit-to-check', paymentReference: 'CHK-7001', paymentDate: '2026-11-20' });
+  assert.equal(c.creditStatus, 'converted'); assert.equal(c.paymentMethod, 'check'); assert.match(c.nextAction, /paid out as a check \(CHK-7001\)/);
+  led = (await t.request('admin/credits', undefined, finance)).body;
+  assert.equal(row(led.credits).state, 'check'); assert.equal(row(led.credits).checkNumber, 'CHK-7001');
+  assert.ok(t.db.prepare('SELECT payload FROM outbox WHERE claim_id=?').all(c.id).some(m => /Credit paid by check/.test(JSON.parse(m.payload).subject)));
+  const r = await handle(new Request('https://preview.example/api/returns/admin/credits?format=csv', { headers: { cookie: finance.cookie } }), t.env);
+  assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/csv/); assert.match(r.headers.get('content-disposition'), /credits-ledger/);
+  const csv = await r.text(); assert.match(csv, /^Return,Store,License,Rep,Amount,Status/); assert.match(csv, new RegExp(ref + ',.*,12\\.00,Paid by check,2026-08-02'));
+  await act(owner, { action: 'outcome' });
+  assert.equal(c.status, 'Closed');
+});
+
+test('store credits stay off in production until CREDITS_ENABLED=true', async () => {
+  const t = setup();
+  t.env.RETURNS_MODE = 'live'; t.env.INTAKE_ENABLED = 'true'; t.env.POLICY_APPROVED = 'true';
+  assert.equal((await t.request('config')).body.credits, false);
+  t.env.CREDITS_ENABLED = 'true';
+  assert.equal((await t.request('config')).body.credits, true);
 });

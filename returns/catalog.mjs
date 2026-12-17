@@ -231,12 +231,12 @@ export async function createRepRequest(h, env, req, body) {
   const data = { kind, storeKey: store?.key || null, store: storeName, rep: store?.rep || null, currentWindow: store?.return_window || null, contact, email: mail, note, orderNumber: orderNumber || null, status: 'New', created, recipient, history: [] };
   await h.q(env, 'INSERT OR IGNORE INTO rep_requests(id,idempotency,data) VALUES(?,?,?)', id, idem, JSON.stringify(data)).run();
   const origin = new URL(req.url).origin;
-  const text = `${REQUEST_KINDS[kind]}\n\nStore: ${storeName}\n${orderNumber ? `Order: ${orderNumber}\n` : ''}Contact: ${contact} <${mail}>\nAssigned rep: ${store?.rep || 'None on file'}\n${kind === 'discuss' || kind === 'extended_window' ? `Current return window: ${store?.return_window || '90'} days\n` : ''}\n${note || '(No note)'}\n\nReply to the buyer directly, then mark it handled: ${origin}/admin/returns/?view=requests`;
+  const text = `${REQUEST_KINDS[kind]}\n\nStore: ${storeName}\n${orderNumber ? `Order: ${orderNumber}\n` : ''}Contact: ${contact} <${mail}>\nAssigned rep: ${store?.rep || 'None on file'}\n${kind === 'discuss' || kind === 'extended_window' ? `Current return window: ${store?.return_window || '90'} days\n` : ''}\n${note || '(No note)'}\n\nReply to the buyer directly, then update the ticket: ${origin}/support/team/`;
   for (const [n, to] of recipients.entries()) {
   const eventKey = 'rep-request-' + id + (n ? '-' + n : '');
   await h.q(env, 'INSERT OR IGNORE INTO outbox(id,claim_id,event_key,recipient,payload) VALUES(?,?,?,?,?)', h.uid(), 'rep-request:' + id, eventKey, to,
-    JSON.stringify({ subject: `${storeName}${orderNumber ? ' · order ' + orderNumber : ''} · ${REQUEST_KINDS[kind]}`, text, link: `${origin}/admin/returns/?view=requests`,
-      html: `<h2>${h.html(REQUEST_KINDS[kind])}</h2><p><b>Store:</b> ${h.html(storeName)}<br>${orderNumber ? `<b>Order:</b> ${h.html(orderNumber)}<br>` : ''}<b>Contact:</b> ${h.html(contact)} &lt;${h.html(mail)}&gt;<br><b>Assigned rep:</b> ${h.html(store?.rep || 'None on file')}</p><p>${h.html(note || '(No note)')}</p><p><a href="${origin}/admin/returns/?view=requests">Open rep requests</a></p>` })).run();
+    JSON.stringify({ subject: `${storeName}${orderNumber ? ' · order ' + orderNumber : ''} · ${REQUEST_KINDS[kind]}`, text, link: `${origin}/support/team/`,
+      html: `<h2>${h.html(REQUEST_KINDS[kind])}</h2><p><b>Store:</b> ${h.html(storeName)}<br>${orderNumber ? `<b>Order:</b> ${h.html(orderNumber)}<br>` : ''}<b>Contact:</b> ${h.html(contact)} &lt;${h.html(mail)}&gt;<br><b>Assigned rep:</b> ${h.html(store?.rep || 'None on file')}</p><p>${h.html(note || '(No note)')}</p><p><a href="${origin}/support/team/">Open the Customer Service board</a></p>` })).run();
   const mailRow = await h.q(env, 'SELECT id FROM outbox WHERE event_key=?', eventKey).first();
   await h.deliver(env, mailRow.id);
   }
@@ -283,7 +283,7 @@ export async function notifyLargeReturn(h, env, req, c, p) {
   const repEmails = await config(h, env, 'rep_emails');
   const lead = repFallback(env);
   const rep = env.RETURNS_MODE === 'preview' ? 'rep@demo.example' : (c.rep && repEmails[c.rep]) || null;
-  const origin = new URL(req.url).origin, link = `${origin}/admin/returns/?claim=${c.id}`;
+  const origin = new URL(req.url).origin, link = `${origin}/support/team/#return/${c.id}`;
   const amount = '$' + ((c.relatedTotal ?? c.requestedCents ?? 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 });
   const subject = `${c.store} · ${c.ref} · ${amount} return needs leadership approval`;
   const text = `${c.store} submitted ${c.ref}: ${amount} (over the $${(limit / 100).toLocaleString('en-US')} approval line, counting this store's last 30 days).\n\nLeadership approves this one, with the store's rep in the conversation before the buyer hears a decision.\nRep: ${c.rep || 'none on file'}\nBuyer: ${c.email}\n\nItems:\n${c.product}\n\nOpen it: ${link}`;
@@ -299,11 +299,31 @@ export async function notifyLargeReturn(h, env, req, c, p) {
 
 // ---------- Pending credits ----------
 
-export function creditsFrom(claims) {
+// The credits ledger: every return credit from the moment it is approved until it is used or paid by check.
+// Unused credits are due as a check after CREDIT_CHECK_DAYS (leadership rule, Dec 2026).
+export const CREDIT_CHECK_DAYS = 90;
+export function creditsFrom(claims, today = new Date().toISOString().slice(0, 10)) {
+  const age = d => d ? Math.max(0, Math.floor((Date.parse(today) - Date.parse(d)) / DAY)) : null;
+  const plus = (d, n) => d ? new Date(Date.parse(d) + n * DAY).toISOString().slice(0, 10) : null;
   return claims
-    .filter(c => c.paymentMethod === 'credit' || (c.decision === 'approved' && c.paymentPreference === 'credit' && !c.paymentDate))
-    .map(c => ({ id: c.id, ref: c.ref, store: c.store, rep: c.rep || null, cents: c.creditCents ?? c.approvedCents, status: c.creditStatus === 'applied' ? 'Applied' : c.creditStatus === 'pending' ? 'Pending · next order' : 'Approved · credit requested', approvedOn: c.creditApprovedDate || null, appliedOrder: c.creditOrder || null, appliedOn: c.creditStatus === 'applied' ? c.paymentDate : null }))
-    .sort((a, b) => (a.status === 'Applied') - (b.status === 'Applied') || String(a.store).localeCompare(String(b.store)));
+    .filter(c => c.paymentMethod === 'credit' || c.creditStatus || (c.decision === 'approved' && c.paymentPreference === 'credit' && !c.paymentDate))
+    .map(c => {
+      const approvedOn = c.creditApprovedDate || null, open = c.creditStatus === 'pending', days = open ? age(approvedOn) : null;
+      const state = c.creditStatus === 'applied' ? 'applied' : c.creditStatus === 'converted' ? 'check' : open ? (days >= CREDIT_CHECK_DAYS ? 'due' : 'open') : 'setup';
+      return { id: c.id, ref: c.ref, store: c.store, license: c.license || null, rep: c.rep || null, cents: c.creditCents ?? c.approvedCents, state,
+        status: {applied: 'Applied to an order', check: 'Paid by check', due: 'Check due', open: 'Open · next order', setup: 'Approved · credit not recorded yet'}[state],
+        approvedOn, daysOpen: days, checkDueOn: open ? plus(approvedOn, CREDIT_CHECK_DAYS) : null,
+        appliedOrder: c.creditOrder || null, appliedOn: c.creditStatus === 'applied' ? c.paymentDate : null,
+        checkNumber: c.creditStatus === 'converted' ? c.paymentReference : null, checkOn: c.creditStatus === 'converted' ? c.paymentDate : null,
+        recordedBy: c.paymentRecordedBy || null };
+    })
+    .sort((a, b) => ['due', 'setup', 'open', 'applied', 'check'].indexOf(a.state) - ['due', 'setup', 'open', 'applied', 'check'].indexOf(b.state) || String(a.approvedOn || '').localeCompare(String(b.approvedOn || '')));
+}
+const csvCell = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? '"' + s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"' : s; };
+export function creditsCsv(rows) {
+  const head = ['Return', 'Store', 'License', 'Rep', 'Amount', 'Status', 'Approved on', 'Days open', 'Check due on', 'Applied to order', 'Applied on', 'Check number', 'Check date', 'Recorded by'];
+  const lines = rows.map(r => [r.ref, r.store, r.license, r.rep, (Number(r.cents || 0) / 100).toFixed(2), r.status, r.approvedOn, r.daysOpen, r.checkDueOn, r.appliedOrder, r.appliedOn, r.checkNumber, r.checkOn, r.recordedBy].map(csvCell).join(','));
+  return [head.join(','), ...lines].join('\r\n') + '\r\n';
 }
 
 // ---------- Fictional preview data ----------

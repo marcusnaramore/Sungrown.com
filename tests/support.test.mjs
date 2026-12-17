@@ -81,3 +81,22 @@ test('board: owners move tickets; everyone else comments and suggests; support-p
   assert.equal((await t.support('stats', undefined, rep)).status, 200);
   assert.equal((await t.support('board')).status, 401);
 });
+
+test('returns are worked from the board: the ticket follows the return and can be found from old links', async () => {
+  const t = setup();
+  const lead = await login(t, 'lead'), owner = await login(t, 'owner');
+  await t.returns('admin/claims', undefined, lead); // preview seeds fictional returns
+  const b = await t.support('board', undefined, lead);
+  const ret = b.body.cards.find(c => c.source === 'return');
+  assert.ok(ret, 'returns appear as tickets'); assert.ok(ret.returnStatus);
+  assert.equal((await t.support(`tickets/${ret.id}/move`, {stage: 'resolved'}, lead)).status, 400, 'stage follows the return');
+  assert.equal((await t.support(`tickets/${ret.id}/owner`, {email: 'owner@demo.example'}, lead)).status, 400, 'owner is set on the return');
+  assert.equal((await t.support('by-source/return/' + ret.sourceId, undefined, owner)).body.id, ret.id);
+  // Assigning the return's owner updates the ticket
+  const claim = (await t.returns('admin/claims/' + ret.sourceId, undefined, lead)).body.claim;
+  const r = await t.returns('admin/claims/' + ret.sourceId, {action: 'assign', owner: 'owner@demo.example', nextAction: 'Review the lines', nextUpdate: '2030-01-01', version: claim.version}, lead);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const after = (await t.support('board', undefined, lead)).body.cards.find(c => c.id === ret.id);
+  assert.equal(after.owner.email, 'owner@demo.example');
+  assert.equal((await t.support('tickets/' + ret.id, undefined, lead)).body.ticket.resolution, 'Review the lines');
+});
