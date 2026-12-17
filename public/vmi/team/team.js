@@ -56,21 +56,61 @@ async function start() {
   people = await api('people');
   route();
 }
+/* ---------- Help: public/vmi/team/help.md, the one place the how-to lives ---------- */
+// A small Markdown reader for that file: headings, paragraphs, lists, tables, bold, links.
+function md(src) {
+  const inline = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, l, u) => /^(https?:|\/|#)/.test(u.replace(/&amp;/g, '&')) ? `<a href="${u}">${l}</a>` : l);
+  const out = [], lines = src.replace(/\r/g, '').split('\n'); let i = 0;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    let m;
+    if ((m = l.match(/^(#{1,3})\s+(.*)/))) { const n = m[1].length; out.push(`<h${n + 1}${n === 1 ? ' style="font-size:34px"' : ''}>${inline(m[2])}</h${n + 1}>`); i++; continue; }
+    if (/^\|/.test(l)) {
+      const rows = []; while (i < lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+      const cells = r => r.replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+      const body = rows.filter((r, k) => k !== 1 || !/^[\s|:-]+$/.test(r));
+      out.push(`<div class="scroll"><table class="perm"><thead><tr>${cells(body[0]).map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${body.slice(1).map(r => `<tr>${cells(r).map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`); continue;
+    }
+    if (/^\s*(-|\d+\.)\s/.test(l)) {
+      const ordered = /^\d+\./.test(l.trim()); const items = [];
+      while (i < lines.length && /^\s*(-|\d+\.)\s/.test(lines[i])) {
+        const sub = /^\s{2,}/.test(lines[i]), text = lines[i].replace(/^\s*(-|\d+\.)\s+/, '');
+        if (sub && items.length) items[items.length - 1].sub.push(text); else items.push({text, sub: []});
+        i++;
+      }
+      out.push(`<${ordered ? 'ol' : 'ul'} class="help-list">${items.map(x => `<li>${inline(x.text)}${x.sub.length ? `<ul>${x.sub.map(s => `<li>${inline(s)}</li>`).join('')}</ul>` : ''}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`); continue;
+    }
+    const para = []; while (i < lines.length && lines[i].trim() && !/^(#|\||\s*(-|\d+\.)\s)/.test(lines[i])) para.push(lines[i++]);
+    out.push(`<p>${inline(para.join(' '))}</p>`);
+  }
+  return out.join('\n');
+}
+let helpText = null;
+async function helpView() {
+  if (helpText === null) { const r = await fetch('/vmi/team/help.md', {cache: 'no-cache'}); helpText = r.ok ? await r.text() : '# Help\n\nThe help page could not be loaded.'; }
+  app.innerHTML = `<article class="help">${md(helpText)}</article>${me ? '' : '<p style="margin:28px 0"><a class="btn pri" href="#">Back to sign-in</a></p>'}`;
+  try { localStorage.setItem('vmi-help-seen', '1'); } catch {}
+  if (!me) app.querySelector('a.btn.pri').onclick = e => { e.preventDefault(); start(); };
+}
+
 function signin(msg) {
   nav.innerHTML = ''; who.innerHTML = '';
   app.innerHTML = `<div style="max-width:560px;padding:40px 0"><h1 style="font-size:40px">VMI team sign-in</h1>
    <p class="lede">Assignments, proposals, reminders and approvals for Sungrown VMI stores. Use your Sungrown Google account, or the personal Google account you were invited with.</p>
    ${msg ? `<p class="warnbox">${esc(msg)}</p>` : ''}
    ${cfg.google ? `<p style="margin-top:22px"><a class="btn pri" href="/api/returns/auth/google?next=%2Fvmi%2Fteam%2F">Sign in with Google</a></p>` : ''}
+   <p class="meta" style="margin-top:18px"><a href="#" id="helpout">How the VMI tool works</a></p>
    ${cfg.mode === 'preview' ? `<p class="meta" style="margin-top:26px">Preview: fictional data only. Sign in as</p><div class="actions">${[['vmi', 'VMI specialist'], ['lead', 'Leadership'], ['rep', 'Sales rep'], ['marketing', 'Marketing (view only)'], ['fulfillment', 'Fulfillment']].map(([r, l]) => `<button class="btn" data-demo="${r}@demo.example">${l}</button>`).join('')}</div>` : ''}</div>`;
   app.querySelectorAll('[data-demo]').forEach(b => b.onclick = guard(async () => {
     const r = await fetch('/api/returns/demo-login', {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}, body: JSON.stringify({email: b.dataset.demo})});
     const d = await r.json(); if (!r.ok) throw Error(d.error || 'Sign-in failed.'); me = d.staff; await api('demo-seed', {}); start();
   }));
+  $('#helpout').onclick = e => { e.preventDefault(); helpView(); };
 }
 
 /* ---------- routing ---------- */
-const TABS = [['board', 'Board'], ['due', 'Due for approval'], ['reminders', 'Reminders'], ['key', 'Cultivera'], ['accounts', 'Accounts']];
+const TABS = [['board', 'Board'], ['due', 'Due for approval'], ['reminders', 'Reminders'], ['key', 'Cultivera'], ['accounts', 'Accounts'], ['help', 'Help']];
 async function loadWeek() { data = await api('week?w=' + week); try { sessionStorage.setItem('vmi-week', week); } catch {} }
 const open = o => stage(o) === 'sent';
 const notSent = o => ['build', 'built'].includes(stage(o));
@@ -81,7 +121,7 @@ async function route() {
   const [view, id] = (location.hash.slice(1) || 'board').split('/');
   await loadWeek();
   nav.innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${view === k ? 'on' : ''}">${l}${k === 'due' ? `<b>${data.orders.filter(o => open(o) || notSent(o)).length}</b>` : k === 'key' && data.orders.some(o => toKey(o) || toConfirm(o)) ? `<b>${data.orders.filter(o => toKey(o) || toConfirm(o)).length}</b>` : ''}</a>`).join('');
-  ({board, due, reminders, key: keyView, accounts, plan: guard(planView), order: () => orderView(id)}[view] || board)();
+  ({board, due, reminders, key: keyView, accounts, help: guard(helpView), plan: guard(planView), order: () => orderView(id)}[view] || board)();
   app.focus({preventScroll: true});
 }
 window.addEventListener('hashchange', guard(route));
@@ -148,6 +188,7 @@ function board() {
   const n = k => os.filter(o => stage(o) === k).length;
   const approved = os.filter(o => ['received', 'inputted', 'confirmed'].includes(stage(o)));
   app.innerHTML = `<div class="head"><h1>${os.length ? `${approved.length} of ${os.length} stores approved, ${os.filter(open).length} waiting on buyers` : 'No stores assigned this week yet'}</h1>${weekPicker()}</div>
+   ${(() => { try { return localStorage.getItem('vmi-help-seen'); } catch { return '1'; } })() ? '' : '<p class="warnbox" style="margin-top:10px">New here? <a href="#help"><b>Read how the VMI tool works</b></a>: the weekly rhythm, the six statuses and what replaces the old tracker. Takes 3 minutes.</p>'}
    <p class="meta" style="margin-top:6px">Approvals due ${esc(data.deadline)} (Tuesday). Wednesday is late; last call ${esc(data.lastCall)}.${cfg.email ? '' : ' Email is off: sending records the proposal and gives you the buyer link to share.'}</p>
    ${os.length ? `<div class="strip" aria-hidden="true">${ORDER.map(k => n(k) ? `<i style="width:${n(k) / os.length * 100}%;background:${COLOR[k]}"></i>` : '').join('')}</div>
    <div class="legend">${ORDER.filter(n).map(k => `<span style="--c:${COLOR[k]}">${STATUS[k]} ${n(k)}</span>`).join('')}</div>
@@ -214,6 +255,7 @@ async function orderView(id) {
     ${d.rules ? `<section class="step"><h3>Store rules</h3><ul class="meta" style="padding-left:18px;margin:6px 0 0">${d.rules.split('\n').filter(Boolean).map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>` : ''}
     <section class="step"><h3>Status</h3>${stagesBox(o)}
      ${o.approval ? `<p class="meta" style="margin-top:10px">${o.approval.as === 'As-is' ? 'Approved as proposed' : `Approved with ${o.changes} change${o.changes === 1 ? '' : 's'}`} · ${esc(o.approval.by || '')}, ${esc(when(o.approval.at))}${o.approval.total !== undefined && o.approval.total !== null ? ' · ' + money(o.approval.total) : ''}</p>` : ''}
+     ${o.approval?.signature ? `<p class="meta"><b>Signed by ${esc(o.approval.signature.name)}</b>, ${esc(when(o.approval.signature.at))}${o.approval.signature.ip ? ' · from ' + esc(o.approval.signature.ip) : ''} · link sent to ${esc((o.approval.signature.sentTo || []).join(', ') || 'no email on file')} · record ${esc(o.approval.signature.fingerprint || '')}</p>` : o.approval?.entered ? `<p class="meta">Entered by ${esc(o.approval.entered)} for the buyer (not signed by the buyer).</p>` : ''}
      ${o.keyed ? `<p class="meta">Input to Cultivera: ${esc(o.keyed.by)}, ${esc(when(o.keyed.at))}</p>` : ''}${o.confirmed ? `<p class="meta">Approved on Cultivera: ${esc(o.confirmed.by)}, ${esc(when(o.confirmed.at))}</p>` : ''}
      ${stage(o) === 'cancelled' && o.skip ? `<p class="meta" style="margin-top:10px"><b>Cancelled:</b> ${esc(o.skip.reason)} · ${esc(o.skip.by || '')}, ${esc(when(o.skip.at))}</p>` : ''}
      <div class="actions">
@@ -309,8 +351,8 @@ async function keyView() {
   app.innerHTML = `<div class="head"><h1>Cultivera: ${list.length + done.length} order${list.length + done.length === 1 ? '' : 's'} to finish</h1>${weekPicker()}</div>
    <p class="meta" style="margin-top:6px">Step 4 → 5: put the buyer's approval and any edits into Cultivera. Step 5 → 6: once the order is approved on Cultivera, mark it here.</p>
    <h2 style="margin-top:22px">Input into Cultivera <span class="meta">${list.length}</span></h2>
-   ${details.map(({order: o, detail: d}) => { const ch = d.rows.filter(r => r.dec === 'rm' || (r.dec === 'adj' && r.adj !== r.units)); return `<div class="rep"><h2><a href="#order/${o.id}">${esc(o.store)}</a> <span class="meta">#${esc(o.po?.orderNo || '')} · ${esc(o.specialist?.name || '')} · ${o.approval?.as === 'As-is' ? 'approved as proposed' : 'approved with edits'} ${esc(when(o.approval?.at))}</span></h2>
-    ${ch.length ? `<div class="scroll"><table><thead><tr><th>Product</th><th class="n">On PO</th><th class="n">Change to</th><th>Buyer note</th></tr></thead><tbody>${ch.map(r => `<tr><td>${esc(r.product)}</td><td class="n">${r.units}</td><td class="n"><b>${r.dec === 'rm' ? 'Remove' : r.adj}</b></td><td class="meta">${esc(r.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No line changes: the PO stands as built.</p>'}
+   ${details.map(({order: o, detail: d}) => { const ch = d.rows.filter(r => r.dec === 'rm' || (r.dec === 'adj' && r.adj !== r.units) || r.note); return `<div class="rep"><h2><a href="#order/${o.id}">${esc(o.store)}</a> <span class="meta">#${esc(o.po?.orderNo || '')} · ${esc(o.specialist?.name || '')} · ${o.approval?.as === 'As-is' ? 'approved as proposed' : 'approved with edits'} ${esc(when(o.approval?.at))}</span></h2>
+    ${ch.length ? `<div class="scroll"><table><thead><tr><th>Product</th><th class="n">On PO</th><th class="n">Change to</th><th>Buyer note</th></tr></thead><tbody>${ch.map(r => `<tr><td>${esc(r.product)}</td><td class="n">${r.units}</td><td class="n"><b>${r.dec === 'rm' ? 'Remove' : r.dec === 'adj' && r.adj !== r.units ? r.adj : 'No change'}</b></td><td class="meta">${esc(r.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No line changes: the PO stands as built.</p>'}${o.approval?.signature ? `<p class="meta">Signed by ${esc(o.approval.signature.name)}</p>` : o.approval?.entered ? `<p class="meta">Entered by ${esc(o.approval.entered)} for the buyer</p>` : ''}
     <div class="actions"><button class="btn pri" data-keyed="${o.id}" data-u="${esc(o.updated)}">Approval / edits input to Cultivera</button></div></div>`; }).join('') || '<p class="meta">Nothing waiting.</p>'}
    <h2 style="margin-top:22px">Mark approved on Cultivera <span class="meta">${done.length}</span></h2>
    ${done.length ? `<div class="scroll"><table class="stack"><tbody>${done.map(o => `<tr><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a> <span class="meta">#${esc(o.po?.orderNo || '')}</span></td><td data-l="Input" class="meta">${esc(o.keyed?.by || '')}, ${esc(when(o.keyed?.at))}</td><td><button class="btn pri sm" data-conf="${o.id}" data-u="${esc(o.updated)}">Marked approved on Cultivera</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">Nothing waiting.</p>'}`;
