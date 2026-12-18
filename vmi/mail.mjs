@@ -50,7 +50,12 @@ export async function sendMail(env, m) {
   let r;
   try { r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {method: 'POST', headers: {authorization: 'Bearer ' + access_token, 'content-type': 'application/json'}, body: JSON.stringify({raw})}); }
   catch { throw Error('Delivery is uncertain. Check Sent mail for "' + m.subject + '" before sending again.'); }
-  if (!r.ok) throw Error(r.status >= 500 ? 'Delivery is uncertain. Check Sent mail before sending again.' : 'Google rejected the message (' + r.status + ').');
+  if (!r.ok) {
+    if (r.status >= 500) throw Error('Delivery is uncertain. Check Sent mail before sending again.');
+    // Say why, in plain words: the usual causes are a disabled Gmail API or a missing send permission.
+    let why = ''; try { const e = (await r.json()).error || {}; why = String(e.message || '').slice(0, 220); if (/has not been used|is disabled|SERVICE_DISABLED/i.test(why + JSON.stringify(e.details || ''))) why = 'The Gmail API is turned off in Google Cloud. Enable it (APIs & Services → Library → Gmail API), wait a minute, then try again.'; else if (/insufficient|scope/i.test(why)) why = 'Google did not give permission to send. Add the gmail.send scope in Google Cloud, then click Reconnect.'; } catch {}
+    throw Error('Google rejected the message (' + r.status + ')' + (why ? ': ' + why : '.'));
+  }
   const receipt = await r.json();
   return {sent: true, id: receipt.id};
 }
