@@ -1,0 +1,375 @@
+// Sungrown CRM API (/api/crm/*): organizations, orders, the lead engine, deals, activities.
+// The Pipedrive replacement. Sign-in is the shared staff session (cookie sg_staff).
+// This repository is public: store names, buyers and sales live only in D1.
+import {staffSession, staffDirectory, rolesOf} from '../returns/core.mjs';
+import {readSheetTab, matchSpecialist} from '../vmi/plan.mjs';
+import {SCHEMA as VMI_SCHEMA} from '../vmi/core.mjs';
+import {csvRows, parseStores, parseOrders} from './import.mjs';
+import {buildBlock, mondayOf, addDays, isoWeek, blockMondays, norm} from './engine.mjs';
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow'}});
+function fail(message, status = 400) { throw Object.assign(new Error(message), {status}); }
+const q = (env, sql, ...args) => env.RETURNS_DB.prepare(sql).bind(...args);
+const now = () => new Date().toISOString();
+const uid = () => crypto.randomUUID();
+const clean = (s, n = 2000) => String(s ?? '').trim().slice(0, n);
+const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles'}).format(new Date());
+const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
+
+// Who may do what. Everyone signed in can see the CRM.
+export const WORK_ROLES = ['rep', 'manager', 'lead'];     // move deals, log activities, edit their deals
+export const ADMIN_ROLES = ['manager', 'lead'];          // import data, run the lead engine, close blocks
+
+// The deal board. Pipedrive stage ids are kept so the mirror can place each deal on the same column there.
+export const STAGES = [
+  ['pool', '0 Lead Pool', 91], ['working', '1 Working This Week', 10], ['followed', '2 Followed Up Wednesday', 22],
+  ['noconvert', '3 Did Not Convert', 90], ['approved', '4 Approved This Week', 14], ['prior', '5 Approved – Prior Weeks', 15], ['likely-lost', '6 Likely Lost', 108],
+];
+const STAGE_KEYS = STAGES.map(s => s[0]);
+export const ACTIVITY_TYPES = ['call', 'email', 'text', 'visit', 'meeting', 'sample', 'vendor-day', 'task'];
+const LOST_REASONS = ['No order this block', 'No budget', 'Overstocked', 'Buyer unreachable', 'Went with another brand', 'Store closed or sold', 'Other'];
+
+export const SCHEMA = `CREATE TABLE IF NOT EXISTS crm_orgs(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,data TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS crm_orders(order_no TEXT PRIMARY KEY,client TEXT NOT NULL,org_id TEXT,date TEXT NOT NULL,total REAL NOT NULL,status TEXT,market TEXT,rep TEXT);
+CREATE INDEX IF NOT EXISTS crm_orders_date ON crm_orders(date);
+CREATE INDEX IF NOT EXISTS crm_orders_org ON crm_orders(org_id,date);
+CREATE TABLE IF NOT EXISTS crm_deals(id TEXT PRIMARY KEY,key TEXT,block TEXT,due TEXT,owner TEXT,stage TEXT NOT NULL,status TEXT NOT NULL,org_id TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS crm_deals_key ON crm_deals(key);
+CREATE INDEX IF NOT EXISTS crm_deals_block ON crm_deals(block,stage);
+CREATE INDEX IF NOT EXISTS crm_deals_org ON crm_deals(org_id);
+CREATE TABLE IF NOT EXISTS crm_activities(id TEXT PRIMARY KEY,deal_id TEXT,org_id TEXT,due TEXT,done INTEGER NOT NULL DEFAULT 0,owner TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS crm_activities_deal ON crm_activities(deal_id);
+CREATE INDEX IF NOT EXISTS crm_activities_owner ON crm_activities(owner,done,due);
+CREATE TABLE IF NOT EXISTS crm_events(id TEXT PRIMARY KEY,deal_id TEXT NOT NULL,at TEXT NOT NULL,who TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS crm_events_deal ON crm_events(deal_id,at);
+CREATE TABLE IF NOT EXISTS crm_settings(key TEXT PRIMARY KEY,data TEXT NOT NULL,updated TEXT NOT NULL)`;
+let ready = false;
+async function ensure(env) { if (ready) return; for (const sql of (SCHEMA + ';' + VMI_SCHEMA).split(';').map(s => s.trim()).filter(Boolean)) await q(env, sql).run(); ready = true; }
+
+/* ---------- records ---------- */
+const orgRow = r => ({id: r.id, name: r.name, kind: r.kind, ...JSON.parse(r.data)});
+const allOrgs = async env => (await q(env, 'SELECT * FROM crm_orgs ORDER BY name').all()).results.map(orgRow);
+const dealRow = r => ({id: r.id, key: r.key, block: r.block, due: r.due, owner: r.owner, stage: r.stage, status: r.status, orgId: r.org_id, ...JSON.parse(r.data), _updated: r.updated});
+async function loadDeal(env, id) { const r = await q(env, 'SELECT * FROM crm_deals WHERE id=?', id).first(); if (!r) fail('Deal not found.', 404); return dealRow(r); }
+async function saveDeal(env, d) {
+  const {id, key, block, due, owner, stage, status, orgId, _updated, ...data} = d; const at = now();
+  const r = await q(env, 'UPDATE crm_deals SET due=?,owner=?,stage=?,status=?,org_id=?,data=?,updated=? WHERE id=? AND updated=?', due, owner, stage, status, orgId, JSON.stringify(data), at, id, _updated).run();
+  if (!r.meta.changes) fail('Someone else just changed this deal. Refresh and try again.', 409);
+  d._updated = at; return d;
+}
+const event = (env, dealId, who, kind, text) => q(env, 'INSERT INTO crm_events VALUES(?,?,?,?,?,?)', uid(), dealId, now(), clean(who, 120), kind, clean(text, 2000)).run();
+async function setting(env, k, fallback) { const r = await q(env, 'SELECT data FROM crm_settings WHERE key=?', k).first(); return r ? JSON.parse(r.data) : fallback; }
+const setSetting = (env, k, v) => q(env, 'INSERT INTO crm_settings VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data,updated=excluded.updated', k, JSON.stringify(v), now()).run();
+const ENGINE_DEFAULTS = {recoveryValue: 1500, minOrder: 0, anchors: {}};
+const blockLabel = b => { const w = isoWeek(b); return `W${w}–W${isoWeek(addDays(b, 21))}`; };
+
+/* ---------- source sheets (read once with the site's service account, or upload a CSV) ---------- */
+const SOURCE_SHEET = env => env.CRM_SOURCE_SHEET_ID || '1MrvjxtpXVBlO2FyJNrGSqfbaj-qUpLvboSNb9P_hYcs';
+async function table(env, b, tab, label) {
+  if (typeof b.csv === 'string' && b.csv.trim()) return {table: csvRows(b.csv.slice(0, 6000000)), source: 'upload'};
+  const t = await readSheetTab(env, SOURCE_SHEET(env), tab, label);
+  if (!t) fail(`Upload the ${label} as a CSV (no Google service account is connected).`, 409);
+  return {table: t, source: 'sheet'};
+}
+
+// Store list: replaces rows by Sungrown ID and keeps anything edited in the app (notes, closed) unless the file says otherwise.
+async function importStores(env, me, b, commit) {
+  const {table: t, source} = await table(env, b, env.CRM_STORES_TAB || '5rd', 'store list (5rd tab)');
+  const {orgs, problems} = parseStores(t);
+  const existing = new Map((await allOrgs(env)).map(o => [o.id, o]));
+  let added = 0, changed = 0;
+  for (const o of orgs) { const old = existing.get(o.id); if (!old) added++; else if (JSON.stringify(old) !== JSON.stringify({...old, ...o})) changed++; }
+  if (commit) {
+    const stmts = orgs.map(o => { const old = existing.get(o.id) || {}; const {id, name, kind, ...data} = {...old, ...o, notes: old.notes, closed: old.closed}; return q(env, 'INSERT INTO crm_orgs VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,data=excluded.data,updated=excluded.updated', id, name, kind, JSON.stringify(data), now()); });
+    for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
+    await setSetting(env, 'stores-import', {at: now(), by: me.name, source, count: orgs.length});
+    await matchOrders(env);
+  }
+  return {source, count: orgs.length, stores: orgs.filter(o => o.kind === 'store').length, parents: orgs.filter(o => o.kind === 'parent').length, added, changed, problems: problems.slice(0, 30)};
+}
+
+// Orders: upsert by order number, then match each client name to a store.
+async function importOrders(env, me, b) {
+  const {table: t, source} = await table(env, b, env.CRM_ORDERS_TAB || 'Data - 2026 Cultivera Summary', 'Cultivera order summary');
+  const {orders, problems} = parseOrders(t, b.market === 'NJ' ? 'NJ' : 'WA');
+  const stmts = orders.map(o => q(env, 'INSERT INTO crm_orders(order_no,client,date,total,status,market,rep) VALUES(?,?,?,?,?,?,?) ON CONFLICT(order_no) DO UPDATE SET client=excluded.client,date=excluded.date,total=excluded.total,status=excluded.status,market=excluded.market,rep=excluded.rep', clean(o.orderNo, 40), clean(o.client, 200), o.date, o.total, clean(o.status, 60), o.market, clean(o.rep, 120)));
+  for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
+  const m = await matchOrders(env);
+  await setSetting(env, 'orders-import', {at: now(), by: me.name, source, count: orders.length});
+  return {source, count: orders.length, latest: orders.reduce((a, o) => o.date > a ? o.date : a, ''), ...m, problems: problems.slice(0, 20)};
+}
+async function matchOrders(env) {
+  const alias = new Map();
+  for (const o of await allOrgs(env)) if (o.kind !== 'parent') for (const n of [o.name, ...(o.aliases || [])]) if (norm(n) && !alias.has(norm(n))) alias.set(norm(n), o.id);
+  const names = (await q(env, 'SELECT client,org_id,COUNT(*) n FROM crm_orders GROUP BY client,org_id').all()).results;
+  const unmatched = []; const stmts = [];
+  for (const r of names) { const id = alias.get(norm(r.client)) || null; if (id !== r.org_id) stmts.push(q(env, 'UPDATE crm_orders SET org_id=? WHERE client=?', id, r.client)); if (!id) unmatched.push({client: r.client, count: r.n}); }
+  for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
+  return {unmatched: unmatched.sort((a, b) => b.count - a.count).slice(0, 50)};
+}
+
+/* ---------- lead engine ---------- */
+async function runEngine(env, b) {
+  const start = mondayOf(isDate(b.start) ? b.start : today());
+  const asOf = isDate(b.asOf) ? b.asOf : today();
+  const settings = {...ENGINE_DEFAULTS, ...(await setting(env, 'engine', {}))};
+  const orgs = await allOrgs(env);
+  if (!orgs.length) fail('Import the store list first (Organizations → Import).', 409);
+  const orders = (await q(env, 'SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE date>=? AND date<=?', addDays(asOf, -400), asOf).all()).results;
+  const res = buildBlock({orgs, orders, start, asOf, ...settings});
+  const keys = new Set((await q(env, 'SELECT key FROM crm_deals WHERE block=?', start).all()).results.map(r => r.key));
+  res.leads.forEach(l => { l.exists = keys.has(l.key); });
+  res.label = blockLabel(start);
+  return res;
+}
+
+// Generate: one deal per lead in 0 Lead Pool (existing keys are skipped, so running twice is safe),
+// then put the VMI stores on the VMI board for their due Monday.
+async function generate(env, me, b) {
+  const res = await runEngine(env, b);
+  const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
+  const repEmail = name => (people.find(p => norm(p.name) === norm(name)) || {}).email || '';
+  let created = 0, vmiAdded = 0; const at = now();
+  for (const l of res.leads) {
+    if (l.exists) continue;
+    const id = uid();
+    const data = {title: l.title, value: l.value, type: l.type, labels: l.labels, role: l.role, mode: l.mode, week: l.week, orgName: l.orgName, pipedriveOrgId: l.pipedriveOrgId, market: l.market, contact: l.contact, address: l.address, stores: l.stores, ownerName: l.rep, planned: l.value, source: 'lead engine', pipeline: 'monthly'};
+    const r = await q(env, 'INSERT OR IGNORE INTO crm_deals VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, l.key, l.block, l.due, repEmail(l.rep) || l.rep, 'pool', 'open', l.orgId, JSON.stringify(data), at, at).run();
+    if (!r.meta.changes) continue;
+    created++; await event(env, id, me.name, 'created', `Created by the lead engine (${res.label}).`);
+  }
+  if (b.feedVmi !== false) vmiAdded = await feedVmi(env, me, res.leads.filter(l => l.labels.includes('VMI')), people);
+  await setSetting(env, 'last-run', {block: res.block, label: res.label, at, by: me.name, created, vmiAdded});
+  return {block: res.block, label: res.label, created, skipped: res.leads.length - created, vmiAdded, problems: res.problems.length};
+}
+
+// VMI board entries: one per store and due Monday. Stores already on the board that week are left alone.
+async function feedVmi(env, me, leads, people) {
+  const pool = [...people.filter(p => p.roles.some(r => ['vmi', 'lead'].includes(r))), ...people];
+  let added = 0;
+  for (const l of leads) {
+    const onBoard = new Set((await q(env, 'SELECT store FROM vmi_orders WHERE week=?', l.due).all()).results.map(r => r.store.toLowerCase()));
+    for (const s of l.stores.filter(x => x.vmi)) {
+      if (onBoard.has(s.name.toLowerCase())) continue;
+      const acct = await q(env, 'SELECT data FROM vmi_accounts WHERE store=?', s.name).first().then(r => r ? JSON.parse(r.data) : {});
+      if (acct.pauseUntil && acct.pauseUntil > l.due) continue;
+      const spec = matchSpecialist(s.specialist, pool) || {email: '', name: 'Unassigned'};
+      const o = {specialist: {email: spec.email, name: spec.name}, rep: l.rep, buyerName: acct.buyerName || '', buyers: acct.buyers || [], cc: acct.cc || [], rules: acct.rules || '', auto: !!acct.auto, decisions: {},
+        lead: {value: s.value || null, type: l.type === 'Recovery' ? 'Recovery' : 'VMI', sungrownId: s.id, weekLabel: 'W' + l.week, source: 'CRM lead engine', dealKey: l.key, at: now(), by: me.name}};
+      await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), l.due, s.name, 'assigned', null, JSON.stringify(o), now(), now()).run();
+      onBoard.add(s.name.toLowerCase()); added++;
+    }
+  }
+  return added;
+}
+
+/* ---------- deals ---------- */
+function dealView(d) { return {...d, stageName: (STAGES.find(s => s[0] === d.stage) || [])[1] || d.stage}; }
+async function closeBlock(env, me, b) {
+  const block = mondayOf(b.block || ''); if (!isDate(block)) fail('Choose a block.');
+  const {results} = await q(env, "SELECT * FROM crm_deals WHERE block=? AND status='open'", block).all();
+  let won = 0, lost = 0;
+  for (const r of results) {
+    const d = dealRow(r);
+    if (['approved', 'prior'].includes(d.stage)) { d.status = 'won'; won++; }
+    else { d.status = 'lost'; d.lostReason = d.lostReason || (d.stage === 'likely-lost' ? 'Likely lost' : 'No order this block'); lost++; }
+    d.closedAt = now(); d.closedBy = me.name; await saveDeal(env, d); await event(env, d.id, me.name, 'closed', d.status === 'won' ? 'Won at block close.' : `Lost at block close: ${d.lostReason}.`);
+  }
+  return {block, won, lost};
+}
+
+/* ---------- views ---------- */
+async function orgDetail(env, id) {
+  const r = await q(env, 'SELECT * FROM crm_orgs WHERE id=?', id).first(); if (!r) fail('Organization not found.', 404);
+  const org = orgRow(r);
+  const members = org.kind === 'parent' ? (await allOrgs(env)).filter(o => o.rollsUp && norm(o.parentName) === norm(org.name)) : [];
+  const ids = [org.id, ...members.map(m => m.id)];
+  const marks = ids.map(() => '?').join(',');
+  const orders = (await q(env, `SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE org_id IN (${marks}) ORDER BY date DESC LIMIT 60`, ...ids).all()).results;
+  const deals = (await q(env, `SELECT * FROM crm_deals WHERE org_id IN (${marks}) ORDER BY due DESC LIMIT 40`, ...ids).all()).results.map(dealRow).map(dealView);
+  const activities = (await q(env, `SELECT * FROM crm_activities WHERE org_id IN (${marks}) ORDER BY COALESCE(due,created) DESC LIMIT 40`, ...ids).all()).results.map(activityRow);
+  return {org, members, orders, deals, activities};
+}
+const activityRow = r => ({id: r.id, dealId: r.deal_id, orgId: r.org_id, due: r.due, done: !!r.done, owner: r.owner, ...JSON.parse(r.data), created: r.created});
+
+async function analytics(env, block) {
+  const deals = (await q(env, 'SELECT * FROM crm_deals WHERE block=? ORDER BY due', block).all()).results.map(dealRow);
+  const byRep = {}, byStage = {}, byWeek = {};
+  for (const d of deals) {
+    const rep = d.ownerName || d.owner;
+    byRep[rep] ??= {deals: 0, planned: 0, approved: 0, lost: 0, open: 0};
+    const x = byRep[rep]; x.deals++; x.planned += d.planned || 0;
+    if (['approved', 'prior'].includes(d.stage) || d.status === 'won') x.approved += d.value || 0;
+    if (d.stage === 'likely-lost' || d.status === 'lost') x.lost++; else if (d.status === 'open') x.open++;
+    byStage[d.stage] ??= {count: 0, value: 0}; byStage[d.stage].count++; byStage[d.stage].value += d.value || 0;
+    byWeek['W' + d.week] ??= {count: 0, planned: 0}; byWeek['W' + d.week].count++; byWeek['W' + d.week].planned += d.planned || 0;
+  }
+  const acts = (await q(env, 'SELECT owner,data FROM crm_activities WHERE done=1 AND due>=? AND due<=?', block, addDays(block, 27)).all()).results;
+  const activity = {};
+  for (const a of acts) { const t = JSON.parse(a.data).type || 'task'; activity[a.owner] ??= {}; activity[a.owner][t] = (activity[a.owner][t] || 0) + 1; }
+  return {block, label: blockLabel(block), byRep, byStage, byWeek, activity, deals: deals.length};
+}
+
+/* ---------- demo data (preview only, fictional) ---------- */
+const DEMO_CSV = `State,Sungrown ID,Pipedrive ID,Name,Growth Account,Group / Parent Company,Address,Buyer Type,Rep Name,Shared Role,Contact,Multiple Store Buyer,Desired Cadence (Weeks),VMI Status,VMI Week,VMI Specialist
+WA,WA - 901,,Evergreen Leaf - Fictional,,,1 Pretend Way,,Sam · Sales rep,,Jamie Fictional,,2,,,
+WA,WA - 902,,Harbor Buds - Fictional,yes,,2 Pretend Way,,Sam · Sales rep,,Robin Fictional,,4,,,
+WA - Group,PC - 901,,Cascade Group - All (Fictional),,,Parent Org,,Taylor · Leadership,,,,2,yes,Blue,Jordan · VMI specialist
+WA,WA - 903,,Cascade North - Fictional,,Cascade Group - All (Fictional),3 Pretend Way,Parent Company,Taylor · Leadership,,Casey Fictional,,,,,
+WA,WA - 904,,Cascade South - Fictional,,Cascade Group - All (Fictional),4 Pretend Way,Parent Company,Sam · Sales rep,Support,Casey Fictional,,,,,
+WA,WA - 905,,Ridge Cannabis - Fictional,,,5 Pretend Way,,Sam · Sales rep,,Drew Fictional,,4,,,`;
+async function demoSeed(env, me) {
+  if ((await q(env, 'SELECT COUNT(*) n FROM crm_orgs').first()).n) return;
+  await importStores(env, me, {csv: DEMO_CSV}, true);
+  const t = today(), rows = [['Evergreen Leaf - Fictional', 6, 1800], ['Evergreen Leaf - Fictional', 20, 2100], ['Harbor Buds - Fictional', 12, 2600], ['Cascade North - Fictional', 4, 1500], ['Cascade South - Fictional', 4, 1200], ['Cascade North - Fictional', 18, 1700], ['Ridge Cannabis - Fictional', 50, 900]];
+  const csv = 'Order #,Submitted Date,Client,Status,Grand Total\n' + rows.map(([c, ago, v], i) => `${90000 + i},${addDays(t, -ago)},${c},Invoiced,${v}`).join('\n');
+  await importOrders(env, me, {csv});
+}
+
+export async function handle(req, env) {
+  try {
+    const url = new URL(req.url), path = url.pathname.replace(/^\/api\/crm\/?/, '').replace(/\/$/, '');
+    if (!env.RETURNS_DB) fail('CRM storage is not configured.', 503);
+    if (!['GET', 'HEAD'].includes(req.method)) { if (req.headers.get('origin') !== url.origin) fail('Request origin is not allowed.', 403); if (Number(req.headers.get('content-length') || 0) > 6500000) fail('Upload too large.', 413); }
+    const body = async () => { const raw = await req.text(); if (raw.length > 6500000) fail('Upload too large.', 413); try { return JSON.parse(raw || '{}'); } catch { fail('Invalid request.'); } };
+    await ensure(env);
+    if (path === 'config') return json({mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live', google: !!env.GOOGLE_CLIENT_ID});
+
+    const s = await staffSession(req, env);
+    const roles = rolesOf(s);
+    const can = {work: roles.some(r => WORK_ROLES.includes(r)), admin: roles.some(r => ADMIN_ROLES.includes(r))};
+    const me = {email: s.email, name: s.name || s.email, roles, csrf: s.csrf, can};
+    const need = k => { if (!can[k]) fail(k === 'admin' ? 'Only Managers and Admins can do this.' : 'View only: ask an Admin to add you to the Sales Team on the Users page.', 403); };
+    const G = req.method === 'GET', P = req.method === 'POST';
+
+    if (path === 'me') return json({staff: me, stages: STAGES.map(([key, name]) => ({key, name})), activityTypes: ACTIVITY_TYPES, lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
+      lastRun: await setting(env, 'last-run', null), storesImport: await setting(env, 'stores-import', null), ordersImport: await setting(env, 'orders-import', null)});
+    if (path === 'demo-seed' && P) { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
+    if (path === 'people' && G) {
+      const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
+      return json({reps: people.filter(p => p.roles.some(r => WORK_ROLES.includes(r))), people});
+    }
+
+    /* organizations */
+    if (path === 'orgs' && G) {
+      const orgs = await allOrgs(env);
+      const last = new Map((await q(env, 'SELECT org_id,MAX(date) d,COUNT(*) n FROM crm_orders WHERE org_id IS NOT NULL GROUP BY org_id').all()).results.map(r => [r.org_id, r]));
+      return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
+    }
+    if (path === 'org' && G) return json(await orgDetail(env, clean(url.searchParams.get('id'), 40)));
+    if (path === 'org' && P) {
+      need('admin'); const b = await body();
+      const r = await q(env, 'SELECT * FROM crm_orgs WHERE id=?', clean(b.id, 40)).first(); if (!r) fail('Organization not found.', 404);
+      const o = orgRow(r);
+      for (const k of ['rep', 'cadence', 'vmiStatus', 'vmiWeek', 'vmiSpecialist', 'sharedRole', 'contact', 'contactEmail', 'groupContact', 'phone', 'notes', 'segment']) if (k in b) o[k] = clean(b[k], k === 'notes' ? 4000 : 200);
+      if ('growth' in b) o.growth = !!b.growth; if ('closed' in b) o.closed = !!b.closed;
+      if ('aliases' in b) o.aliases = (Array.isArray(b.aliases) ? b.aliases : String(b.aliases).split(',')).map(a => clean(a, 200)).filter(Boolean).slice(0, 10);
+      const {id, name, kind, ...data} = o;
+      await q(env, 'UPDATE crm_orgs SET data=?,updated=? WHERE id=?', JSON.stringify(data), now(), id).run();
+      if ('aliases' in b) await matchOrders(env);
+      return json(await orgDetail(env, id));
+    }
+    if ((path === 'orgs/preview' || path === 'orgs/import') && P) { need('admin'); return json(await importStores(env, me, await body(), path === 'orgs/import')); }
+    if (path === 'orders/import' && P) { need('admin'); return json(await importOrders(env, me, await body())); }
+    if (path === 'orders/unmatched' && G) return json(await matchOrders(env));
+
+    /* lead engine */
+    if (path === 'engine/settings' && G) return json({...ENGINE_DEFAULTS, ...(await setting(env, 'engine', {}))});
+    if (path === 'engine/settings' && P) {
+      need('admin'); const b = await body();
+      const v = {recoveryValue: Math.max(0, Math.round(Number(b.recoveryValue) || 1500)), minOrder: Math.max(0, Number(b.minOrder) || 0), anchors: {}};
+      for (const [k, d] of Object.entries(b.anchors || {})) if (isDate(d)) v.anchors[clean(k, 40)] = d;
+      await setSetting(env, 'engine', v); return json(v);
+    }
+    if (path === 'engine/preview' && P) { const res = await runEngine(env, await body()); return json({...res, plan: undefined, planIssues: res.plan.filter(p => p.issue).length}); }
+    if (path === 'engine/generate' && P) { need('admin'); return json(await generate(env, me, await body())); }
+
+    /* deals */
+    if (path === 'blocks' && G) {
+      const rows = (await q(env, "SELECT block,COUNT(*) n,SUM(status='open') open FROM crm_deals WHERE block IS NOT NULL GROUP BY block ORDER BY block DESC LIMIT 26").all()).results;
+      return json({blocks: rows.map(r => ({block: r.block, label: blockLabel(r.block), deals: r.n, open: r.open}))});
+    }
+    if (path === 'deals' && G) {
+      const block = url.searchParams.get('block'); const args = []; let where = '1=1';
+      if (block && isDate(block)) { where += ' AND block=?'; args.push(block); } else { where += " AND status='open'"; }
+      const rows = (await q(env, `SELECT * FROM crm_deals WHERE ${where} ORDER BY due,org_id LIMIT 2000`, ...args).all()).results.map(dealRow).map(dealView);
+      const ids = rows.map(d => d.id); const next = {};
+      if (ids.length) for (const r of (await q(env, `SELECT deal_id,MIN(due) due FROM crm_activities WHERE done=0 AND deal_id IN (SELECT id FROM crm_deals WHERE ${where}) GROUP BY deal_id`, ...args).all()).results) next[r.deal_id] = r.due;
+      return json({deals: rows.map(d => ({...d, stores: undefined, storeCount: (d.stores || []).length, nextActivity: next[d.id] || null}))});
+    }
+    if (path === 'deal' && G) {
+      const d = await loadDeal(env, clean(url.searchParams.get('id'), 40));
+      const acts = (await q(env, 'SELECT * FROM crm_activities WHERE deal_id=? ORDER BY done,COALESCE(due,created)', d.id).all()).results.map(activityRow);
+      const hist = (await q(env, 'SELECT at,who,kind,text FROM crm_events WHERE deal_id=? ORDER BY at DESC LIMIT 100', d.id).all()).results;
+      const orders = d.orgId ? (await q(env, 'SELECT order_no orderNo,client,date,total FROM crm_orders WHERE (org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE json_extract(data,\'$.rollsUp\')=1 AND json_extract(data,\'$.parentName\')=(SELECT name FROM crm_orgs WHERE id=?))) AND date>=? ORDER BY date DESC LIMIT 20', d.orgId, d.orgId, addDays(d.block || d.due || today(), -56)).all()).results : [];
+      return json({deal: dealView(d), activities: acts, history: hist, orders});
+    }
+    if (path === 'deal' && P) {
+      need('work'); const b = await body();
+      if (!b.id) {
+        // A deal added by hand (New Business board, or a store outside the block).
+        const org = b.orgId ? await q(env, 'SELECT * FROM crm_orgs WHERE id=?', clean(b.orgId, 40)).first() : null;
+        const due = mondayOf(isDate(b.due) ? b.due : today()), at = now(), id = uid();
+        const data = {title: clean(b.title, 200) || `W${isoWeek(due)} | ${org ? org.name : 'New deal'}`, value: Math.max(0, Number(b.value) || 0), planned: Math.max(0, Number(b.value) || 0), type: 'Manual', labels: [], week: isoWeek(due), orgName: org ? org.name : clean(b.orgName, 200), ownerName: clean(b.ownerName, 120) || me.name, source: 'added by hand', pipeline: b.pipeline === 'new-business' ? 'new-business' : 'monthly'};
+        await q(env, 'INSERT INTO crm_deals VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, null, isDate(b.block) ? mondayOf(b.block) : null, due, clean(b.owner, 254) || me.email, 'pool', 'open', org ? org.id : null, JSON.stringify(data), at, at).run();
+        await event(env, id, me.name, 'created', 'Added by hand.');
+        return json({deal: dealView(await loadDeal(env, id))});
+      }
+      const d = await loadDeal(env, clean(b.id, 40)); if (b._updated) d._updated = b._updated;
+      const notes = [];
+      if ('stage' in b && b.stage !== d.stage) { if (!STAGE_KEYS.includes(b.stage)) fail('Unknown stage.'); notes.push(`Moved from ${dealView(d).stageName} to ${(STAGES.find(x => x[0] === b.stage) || [])[1]}.`); d.stage = b.stage; if (['approved', 'prior'].includes(b.stage) && !d.approvedAt) d.approvedAt = now(); }
+      if ('value' in b) { const v = Math.max(0, Math.round(Number(b.value) * 100) / 100); if (!Number.isFinite(v)) fail('Enter a value.'); if (v !== d.value) { notes.push(`Value ${d.value ?? 0} → ${v}.`); d.value = v; } }
+      if ('title' in b && clean(b.title, 200) && clean(b.title, 200) !== d.title) { notes.push('Renamed.'); d.title = clean(b.title, 200); }
+      if ('due' in b && isDate(b.due) && mondayOf(b.due) !== d.due) { d.due = mondayOf(b.due); d.week = isoWeek(d.due); notes.push(`Moved to W${d.week}.`); }
+      if ('owner' in b && b.owner && b.owner !== d.owner) { d.owner = clean(b.owner, 254); d.ownerName = clean(b.ownerName, 120) || d.owner; notes.push(`Owner → ${d.ownerName}.`); }
+      if ('lostReason' in b) d.lostReason = clean(b.lostReason, 200);
+      if ('status' in b && ['open', 'won', 'lost'].includes(b.status) && b.status !== d.status) {
+        if (b.status === 'lost' && !d.lostReason) fail('Choose a lost reason.');
+        d.status = b.status; d.closedAt = b.status === 'open' ? null : now(); d.closedBy = me.name; notes.push(b.status === 'open' ? 'Reopened.' : b.status === 'won' ? 'Marked won.' : `Marked lost: ${d.lostReason}.`);
+      }
+      await saveDeal(env, d);
+      for (const n of notes) await event(env, d.id, me.name, 'change', n);
+      if (clean(b.note)) await event(env, d.id, me.name, 'note', clean(b.note, 2000));
+      return json({deal: dealView(d)});
+    }
+    if (path === 'blocks/close' && P) { need('admin'); return json(await closeBlock(env, me, await body())); }
+
+    /* activities */
+    if (path === 'activities' && G) {
+      const owner = url.searchParams.get('owner') || me.email, mode = url.searchParams.get('show') || 'open';
+      const rows = (await q(env, mode === 'done' ? 'SELECT * FROM crm_activities WHERE (owner=? OR ?=\'all\') AND done=1 ORDER BY due DESC LIMIT 300' : 'SELECT * FROM crm_activities WHERE (owner=? OR ?=\'all\') AND done=0 ORDER BY due LIMIT 500', owner, owner).all()).results.map(activityRow);
+      const dealIds = [...new Set(rows.map(a => a.dealId).filter(Boolean))];
+      const titles = {}; for (let i = 0; i < dealIds.length; i += 90) { const part = dealIds.slice(i, i + 90); for (const r of (await q(env, `SELECT id,data FROM crm_deals WHERE id IN (${part.map(() => '?').join(',')})`, ...part).all()).results) titles[r.id] = JSON.parse(r.data).title; }
+      return json({activities: rows.map(a => ({...a, dealTitle: titles[a.dealId] || ''}))});
+    }
+    if (path === 'activity' && P) {
+      need('work'); const b = await body();
+      if (b.id) {
+        const r = await q(env, 'SELECT * FROM crm_activities WHERE id=?', clean(b.id, 40)).first(); if (!r) fail('Activity not found.', 404);
+        const a = activityRow(r);
+        if ('done' in b) a.done = !!b.done; if ('note' in b) a.note = clean(b.note, 4000); if ('subject' in b && clean(b.subject, 200)) a.subject = clean(b.subject, 200); if ('due' in b && isDate(b.due)) a.due = b.due;
+        if (a.done && !a.doneAt) { a.doneAt = now(); a.doneBy = me.name; }
+        const {id, dealId, orgId, due, done, owner, created, ...data} = a;
+        await q(env, 'UPDATE crm_activities SET due=?,done=?,data=?,updated=? WHERE id=?', due, done ? 1 : 0, JSON.stringify(data), now(), id).run();
+        if (dealId && 'done' in b && done) await event(env, dealId, me.name, 'activity', `${data.type}: ${data.subject}${data.note ? ' — ' + data.note : ''}`);
+        return json({activity: a});
+      }
+      const type = ACTIVITY_TYPES.includes(b.type) ? b.type : 'task';
+      const deal = b.dealId ? await loadDeal(env, clean(b.dealId, 40)) : null;
+      const subject = clean(b.subject, 200) || type[0].toUpperCase() + type.slice(1) + (deal ? ' · ' + deal.orgName : '');
+      const due = isDate(b.due) ? b.due : today(), done = !!b.done, id = uid(), at = now();
+      const data = {type, subject, note: clean(b.note, 4000), ownerName: me.name, ...(done ? {doneAt: at, doneBy: me.name} : {})};
+      await q(env, 'INSERT INTO crm_activities VALUES(?,?,?,?,?,?,?,?,?)', id, deal ? deal.id : null, deal ? deal.orgId : clean(b.orgId, 40) || null, due, done ? 1 : 0, clean(b.owner, 254) || me.email, JSON.stringify(data), at, at).run();
+      if (deal) await event(env, deal.id, me.name, 'activity', `${done ? '' : 'Planned '}${type}: ${subject}${data.note ? ' — ' + data.note : ''}`);
+      return json({activity: {id, dealId: deal?.id || null, due, done, ...data}});
+    }
+
+    /* analytics */
+    if (path === 'analytics' && G) { const b = url.searchParams.get('block'); return json(await analytics(env, isDate(b) ? mondayOf(b) : mondayOf(today()))); }
+
+    fail('Not found.', 404);
+  } catch (e) {
+    if (!e.status) console.error('crm', e);
+    return json({error: e.status ? e.message : 'Something went wrong. Please try again.'}, e.status || 500);
+  }
+}

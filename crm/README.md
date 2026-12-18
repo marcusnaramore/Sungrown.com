@@ -1,0 +1,101 @@
+# Sungrown CRM (`/crm/`)
+
+The Pipedrive replacement. It holds the store list, order history, the lead engine, deals, activities and analytics. It also puts VMI stores straight onto the VMI board (`/vmi/team/`).
+
+- **Page:** `public/crm/` (`index.html`, `crm.js`, `crm.css`; shares `/vmi/app.css`)
+- **API:** `crm/core.mjs`, served at `/api/crm/*` through `functions/api/crm/[[path]].js` (listed in `public/_routes.json`)
+- **Lead engine:** `crm/engine.mjs`, which has no storage, so the tests run it directly
+- **Imports:** `crm/import.mjs` reads the 5rd tab and Cultivera's Order Summary by header name
+- **Tables:** `migrations/0011_crm.sql`. The app also creates them on first request.
+- **Tests:** `tests/crm.test.mjs`, which uses fictional stores only
+
+## Who can do what
+
+| Permission | Can |
+|---|---|
+| Everyone signed in (`view`, `vmi`, `marketing`, …) | See deals, organizations, activities and analytics |
+| `rep` (Sales Team), `manager`, `lead` | Move deals, change value, due week and owner, mark won or lost, log activities, add deals by hand |
+| `manager`, `lead` | Import the store list and orders, edit lead rules on an organization, run the lead engine, change engine settings, close a block |
+
+## Data
+
+| Table | One row per | Notes |
+|---|---|---|
+| `crm_orgs` | Store or parent group, keyed by Sungrown ID | Imported from 5rd. Lead rules (rep, cadence, VMI status, VMI week, VMI specialist, shared role), aliases, notes and a Closed mark are edited in the app. Re-importing keeps notes and Closed marks. |
+| `crm_orders` | Cultivera order number | Upserted on import. `org_id` is filled by matching the client name to a store name or alias. |
+| `crm_deals` | Deal | `key` is the lead engine's opportunity key (`B<block>\|<Sungrown ID>\|<rep>\|<due or Recover>`), so running the engine twice never duplicates deals. Deals added by hand have no key. |
+| `crm_activities` | Call, email, text, visit, meeting, sample, vendor day or task | Linked to a deal and its organization. |
+| `crm_events` | Change on a deal | Stage moves, value changes, notes, activity log lines. |
+| `crm_settings` | Setting | `engine` (recovery value, minimum order, VMI anchors), plus the last import and run stamps. |
+
+Real data lives only in D1. Never commit store lists or order exports to this public repo.
+
+## Imports
+
+Both imports accept a CSV upload. They can also read the Google Sheet directly if the site's service account (`GOOGLE_SA_KEY` or `VMI_PLAN_SERVICE_ACCOUNT`) has Viewer access to the source workbook:
+
+| Setting | Default |
+|---|---|
+| `CRM_SOURCE_SHEET_ID` | the 2026 Revenue Scorecard workbook (`1Mrvjx…`) |
+| `CRM_STORES_TAB` | `5rd` |
+| `CRM_ORDERS_TAB` | `Data - 2026 Cultivera Summary` |
+
+**Store list columns** (row 1 headers): `Sungrown ID`, `Name` and `Rep Name` are required. These are also read when present: `State`, `Pipedrive ID`, `Segment`, `Growth Account`, `Group / Parent Company`, `Buyer Type`, `Shared Role`, `Address`, `City`, `Territory`, `Route`, `License`, `Store Phone #`, `Contact`, `Contact Email`, `Multiple Store Buyer`, `Multiple Store Email`, `Desired Cadence (Weeks)`, `VMI Status`, `VMI Week`, `VMI Specialist`, plus `Store Name`, `Alternative Name`, `Name on Headset Bridge` and `Retail Partner` as aliases.
+
+- A row whose `State` contains "Group", or whose ID starts with `PC`, is a parent group.
+- A store whose `Buyer Type` mentions "Parent" rolls into its `Group / Parent Company`.
+
+**Order columns:** `Order #`, `Client` and `Submitted Date` (or `Order Date`) are required. Revenue is `Grand Total`, falling back to `Order Total`.
+
+## Lead rules
+
+These match the Google Sheet lead engine (Maintainer Guide, Nov 30, 2026). The one difference is that the CRM reads current data, where the sheet read whatever its imports held when it ran.
+
+- **Blocks** are four Monday-due weeks starting from the Monday you choose. Titles use the ISO week number (`W50`); the year end runs W51, W52, W53, W1.
+- **Orders that count:** deduplicated by order number, with cancelled or void orders and zero totals dropped. Only orders within 365 days of the as-of date are used.
+- **Status** is set by days since the buyer's last order:
+
+  | Days since last order | Status | Leads |
+  |---|---|---|
+  | 0–30 | Active | Scheduled |
+  | 31–90 | Slipping | One recovery lead in week 1 at the recovery value ($1,500) |
+  | Over 90 | Lapsed | None |
+  | No orders | New | None |
+
+- **Scheduling:**
+  - Non-VMI and paused VMI stores are due the Monday of their last-order week plus the cadence, no earlier than week 1, then every cadence weeks.
+  - VMI stores (status `yes` or `auto`) follow fixed calendars: Weekly, Blue (odd ISO weeks, anchor Jan 12, 2026), Orange (even, anchor Jan 5, 2026), a week of the block (`1`–`4`), a start date in VMI Week, or an anchor set in engine settings.
+  - Blue and Orange need a 2-week cadence.
+  - Anything else goes to "Stores to review".
+- **Value:**
+  - A store's value is the average of its positive order weeks.
+  - A group's value is the sum of its stores' values.
+  - Either is rounded up to the next $100.
+  - Recovery leads use the recovery value.
+- **Groups:**
+  - Member stores roll into their parent. The parent's rules win, and a blank parent rule inherits only when all members agree.
+  - A group spread across several reps becomes one lead per rep, valued at that rep's stores.
+  - The lead is tagged `[Support]` if any of that rep's stores say Support in Shared Role, and `[Point]` otherwise.
+- **Titles:** `W50 | Recover | VMI | Growth | Store [Point]`. The labels VMI and Growth are also stored on the deal.
+- **VMI board:** when deals are created, every VMI store in a VMI lead gets a VMI board entry for its due Monday, with the specialist from VMI Specialist.
+  - Stores already on the board that week are skipped, as are stores paused on the VMI board.
+  - The entry carries the store's value and the deal key, so lead, proposal and approval can be compared.
+
+**Checked against the sheet:** with the Dec 5 order history and today's store list, 300 of the sheet's 323 W50–W53 Washington leads came out with identical titles. The rest differ because of orders and 5rd edits made after the sheet ran. Of scheduled leads with the same title, 219 of 251 have identical values. Most others are within $100. Split-group Support values differ where reps were reassigned on Dec 7.
+
+## Deal board
+
+Stages: 0 Lead Pool → 1 Working This Week → 2 Followed Up Wednesday → 3 Did Not Convert → 4 Approved This Week → 5 Approved – Prior Weeks → 6 Likely Lost. Each keeps its Pipedrive stage id (in `STAGES`) for the mirror.
+
+Deals stay open all block. **Close a block** (Lead engine page) marks deals won or lost:
+
+- Approved and Prior-week deals are marked won.
+- Every other open deal is marked lost, with the reason "No order this block" (or "Likely lost").
+
+## Not built yet
+
+- Copying deals, activities and stage moves to Pipedrive while both systems run (needs a `PIPEDRIVE_API_TOKEN` secret)
+- People (buyer contacts) as their own records, imported from the Pipedrive People export
+- The weekly leads-vs-orders review (Week 50 miss review, automated)
+- New Jersey orders (Apex/Thrills export)
+- Help page and first sign-in walkthrough
