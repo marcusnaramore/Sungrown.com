@@ -1,0 +1,45 @@
+/* Sungrown CRM (/crm/). Builds on /vmi/app.css (same tokens, buttons, tables). STYLE.md rules apply:
+   paper ground, hairlines not boxes; deal cards are the one boxed element because they are dragged. */
+main.wrap{padding-top:28px;padding-bottom:80px}
+.wrap.wide{max-width:1480px}
+#at,.feed b{text-transform:capitalize}
+.pct{display:flex;align-items:center;gap:8px}.pct .bar{flex:1}
+.filters{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:end;margin:18px 0 6px}
+.filters select,.filters input{width:auto;min-width:9em}
+.filters .grow{flex:1 1 14em}
+.board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(232px,1fr);gap:12px;overflow-x:auto;padding:10px 0 16px;align-items:start}
+.col{background:var(--band);border-radius:10px;padding:8px;min-height:120px}
+.col.over{outline:2px dashed var(--dorange);outline-offset:-2px}
+.col h3{font:600 13.5px Inter,sans-serif;letter-spacing:0;margin:2px 4px 2px;display:flex;justify-content:space-between;gap:6px}
+.col .sum{font-size:12.5px;color:var(--meta);margin:0 4px 8px}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:9px 10px;margin-bottom:8px;cursor:pointer;font-size:13.5px;line-height:1.35}
+.card:hover{border-color:#B9C1C3}
+.card.dragging{opacity:.4}
+.card b{display:block;font-weight:600;color:var(--ink)}
+.card .ln2{display:flex;justify-content:space-between;gap:8px;margin-top:5px;color:var(--meta);font-size:12.5px}
+.card .late{color:var(--red);font-weight:600}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:0 7px;border-radius:20px;margin:4px 4px 0 0;background:var(--hi);color:var(--meta)}
+.tag.vmi{background:var(--blu2);color:var(--blu)}.tag.growth{background:var(--ok2);color:var(--ok)}.tag.recover{background:var(--amb2);color:var(--amb)}.tag.won{background:var(--ok2);color:var(--ok)}.tag.lost{background:var(--red2);color:var(--red)}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:var(--paper);box-shadow:-8px 0 28px rgba(23,32,27,.16);z-index:15;overflow-y:auto}
+.drawer #drawer-in{padding:22px 24px 60px}
+.drawer h2{font-size:24px;margin:6px 0 4px}
+.drawer h3{font-size:16px;margin:22px 0 6px}
+.drawer .x{float:right}
+.kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 14px;font-size:14px;margin:12px 0}
+.kv dt{color:var(--meta)}.kv dd{margin:0}
+.stagebar{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0}
+.stagebar button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:5px 8px;font-size:12.5px;cursor:pointer}
+.stagebar button.on{background:var(--char);color:var(--paper);border-color:var(--char)}
+.feed{list-style:none;padding:0;margin:0}
+.feed li{border-bottom:1px solid var(--line);padding:8px 0;font-size:14px}
+.feed li .meta{display:block}
+.feed li.done{color:var(--meta)}
+.check{display:flex;gap:8px;align-items:flex-start}
+.check input{margin-top:4px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media(max-width:600px){.grid3{grid-template-columns:1fr}}
+.problems li{font-size:14px;margin:3px 0}
+.bar{display:block;height:8px;border-radius:4px;background:var(--hi);overflow:hidden;min-width:80px}
+.bar i{display:block;height:100%;background:var(--orange)}
+.section{margin-top:34px}
+.section h2{font-size:22px;margin-bottom:6px}
