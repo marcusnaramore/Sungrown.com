@@ -256,7 +256,7 @@ async function sendGroup(env, url, me, b) {
     await save(env, o); await event(env, o.id, me.name, 'staff', 'history', `Sent together with ${ready.length - 1} other ${g.name} location${ready.length === 2 ? '' : 's'} ${result.sent ? 'by email to ' + g.buyers.join(', ') : 'manually'} (one link for all)`);
   }
   return {link, emailed: !!result.sent, sentCount: ready.length, skipped: g.orders.filter(o => !ready.includes(o)).map(o => ({store: o.store, stage: stageOf(o)})),
-    draft: result.sent ? null : {to: g.buyers, cc: g.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: files.map(f => ({name: f.name, base64: f.data}))}};
+    draft: result.sent ? null : {to: g.buyers, cc: g.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: files}};
 }
 
 /* ---------- buyer emails from the Master Sheet (VMI Contact Database) ---------- */

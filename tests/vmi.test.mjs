@@ -276,7 +276,7 @@ test('one buyer, several locations: send together, one link, approve all', async
   assert.equal(gs.length, 1, 'Make Believe Market has its own buyer'); assert.equal(gs[0].name, 'Pretend Pines'); assert.equal(gs[0].orders.length, 3);
   const sent = await t.vmi('group/send', {week, key: gs[0].key, manual: true}, auth); assert.equal(sent.status, 200, JSON.stringify(sent.body));
   assert.equal(sent.body.sentCount, 2); assert.deepEqual(sent.body.skipped.map(s => s.store), ['Pretend Pines - East']);
-  assert.equal(sent.body.draft.attachments.length, 2); assert.deepEqual(sent.body.draft.to, ['robin@pines.example', 'buying@pines.example']);
+  assert.equal(sent.body.draft.attachments.length, 2); assert.ok(sent.body.draft.attachments.every(a => a.name && /^[A-Za-z0-9+/]+=*$/.test(a.base64)), 'each PO comes back as real base64'); assert.deepEqual(sent.body.draft.to, ['robin@pines.example', 'buying@pines.example']);
   assert.match(sent.body.draft.text, /2 locations/);
   assert.equal((await t.vmi('group/send', {week, key: gs[0].key, manual: true}, auth)).status, 409, 'resend needs Resend');
   const tok = sent.body.link.split('#g')[1]; assert.match(tok, /^[a-f0-9]{48}$/);
