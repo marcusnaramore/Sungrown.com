@@ -106,7 +106,7 @@ Without either, specialists can upload the tab as a CSV on the same screen.
 
 ## Buyer emails from the Master Sheet
 
-Accounts → **Buyer emails from the Master Sheet** loads the `VMI Contact Database` tab of the Master Store & Product Data Sheet (`VMI_CONTACTS_SHEET_ID`, `VMI_CONTACTS_TAB`; defaults to that sheet). Headers: Store Name, Email Notes (greeting), Response Fields (buyer emails), cc fields. "Update from the sheet" reads it with the site's Google service account (share the sheet with its email as Viewer); "Upload the tab as CSV" works without it.
+Accounts → **Buyer emails from the Master Sheet** loads the `VMI Contact Database` tab (column "Included Stores" lists the exact store names each row covers, separated by ";", and is matched first) of the Master Store & Product Data Sheet (`VMI_CONTACTS_SHEET_ID`, `VMI_CONTACTS_TAB`; defaults to that sheet). Headers: Store Name, Email Notes (greeting), Response Fields (buyer emails), cc fields. "Update from the sheet" reads it with the site's Google service account (share the sheet with its email as Viewer); "Upload the tab as CSV" works without it.
 Matching is forgiving: exact name, chain rows ("Apex Cannabis - All" covers every Apex store), a shared beginning ("Better Hashtag" for "Better Hashtag - Fremont"), or a close spelling, which is flagged. Emails typed on an order or under a store in Accounts always win. The panel lists stores on the board with no contact row.
 
 ## Sending from vmi@sungrown.com

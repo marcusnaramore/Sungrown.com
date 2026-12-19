@@ -1,5 +1,6 @@
 // Buyer emails for VMI proposals, from the Master Store & Product Data Sheet, tab "VMI Contact Database".
-// Columns (by header): Store Name, Email Notes (who to greet), Response Fields (buyer emails), cc fields.
+// Columns (by header, any order): Store Name, Included Stores (exact store names, separated by ";"),
+// Email Notes (who to greet), Response Fields (buyer emails), cc fields.
 // The sheet's store names are not always the board's ("Apex Cannabis - All" covers every Apex store,
 // "Better Hashtag" covers "Better Hashtag - Fremont", and there are typos), so matching is forgiving
 // and always shows which contact row it used. An address entered under Accounts wins over the sheet.
@@ -17,14 +18,15 @@ export function parseContacts(table) {
   if (!table?.length) return {contacts: [], problems: ['The VMI Contact Database tab is empty.']};
   const head = table[0].map(h => norm(h));
   const col = n => head.indexOf(norm(n));
-  const [cs, cn, cr, cc] = ['Store Name', 'Email Notes', 'Response Fields', 'cc fields'].map(col);
+  const [cs, cn, cr, cc, ci] = ['Store Name', 'Email Notes', 'Response Fields', 'cc fields', 'Included Stores'].map(col);
   if (cs < 0 || cr < 0) return {contacts: [], problems: ['Row 1 needs "Store Name" and "Response Fields" headers.']};
   const contacts = [], problems = [];
   for (const [i, r] of table.slice(1).entries()) {
     const name = String(r[cs] || '').trim(); if (!name) continue;
     const buyers = emails(r[cr]);
     if (!buyers.length) { problems.push(`Row ${i + 2} (${name}): no buyer email.`); continue; }
-    contacts.push({name, greet: String(r[cn] ?? '').trim(), buyers, cc: emails(cc >= 0 ? r[cc] : '').filter(e => !buyers.includes(e))});
+    const includes = ci >= 0 ? String(r[ci] || '').split(/[;\n]+/).map(s => s.trim()).filter(Boolean) : [];
+    contacts.push({name, greet: String(r[cn] ?? '').trim(), buyers, cc: emails(cc >= 0 ? r[cc] : '').filter(e => !buyers.includes(e)), includes});
   }
   return {contacts, problems};
 }
@@ -42,6 +44,8 @@ function dice(a, b) {
 export function matchContact(store, contacts) {
   const s = norm(store), sc = core(store);
   if (!s) return null;
+  // The sheet's "Included Stores" column lists exact store names: that wins over any name guessing.
+  const listed = contacts.find(c => (c.includes || []).some(n => norm(n) === s)); if (listed) return {...listed, how: 'listed'};
   const exact = contacts.find(c => norm(c.name) === s); if (exact) return {...exact, how: 'exact'};
   // "Apex Cannabis - All" -> every store whose name starts with "Apex Cannabis"
   const chain = contacts.filter(c => /\ball\W*$/i.test(c.name)).map(c => ({c, base: norm(c.name.replace(/[-–—\s]*all\W*$/i, ''))}))

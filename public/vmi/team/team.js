@@ -456,7 +456,7 @@ async function contactsPanel(res) {
   const box = $('#contacts'); if (!box) return;
   const r = res || await api('contacts').catch(e => ({error: e.message}));
   if (r.error) { box.innerHTML = `<h3>Buyer emails from the Master Sheet</h3><p class="warnbox">${esc(r.error)}</p>`; return; }
-  const missing = r.matches.filter(m => !m.contact), how = {exact: '', chain: 'chain row', prefix: 'name starts the same', close: 'close spelling: check'};
+  const missing = r.matches.filter(m => !m.contact), how = {listed: '', exact: '', chain: 'chain row', prefix: 'name starts the same', close: 'close spelling: check'};
   box.innerHTML = `<h3>Buyer emails from the Master Sheet ${r.count ? `<span class="done">${r.count} contacts</span>` : ''}</h3>
    <p class="meta">${r.last ? `Last updated ${esc(when(r.last.at))} by ${esc(r.last.by)}${r.last.source === 'upload' ? ' (CSV upload)' : ''}.` : 'Not loaded yet.'} Orders with no buyer email of their own use the matching row from the <b>VMI Contact Database</b> tab: buyer emails, Cc and who to greet.</p>
    <div class="actions"><button class="btn" id="csync">Update from the sheet</button><label class="btn quiet" for="ccsv">Upload the tab as CSV</label><input type="file" id="ccsv" accept=".csv,text/csv" hidden></div>

@@ -323,3 +323,11 @@ test('the Board explains when buyer emails are missing', async () => {
   const r = (await t.vmi('groups?w=' + week, undefined, auth)).body;
   assert.equal(r.groups.length, 0); assert.equal(r.orders, 2); assert.equal(r.noEmail, 2);
 });
+
+test('Included Stores in the contact tab beats name guessing', async () => {
+  const csv = `Store Name,Included Stores,Email Notes,Response Fields,cc fields\nHappy Crop Shoppe,The Happy Crop Shoppe - Cashmere; The Happy Crop Shoppe - Wenatchee,Lee,lee@crop.example,\nFloyd's - All,Floyd's - Burlington; Dank's Warehouse - Tacoma,Sam,sam@floyds.example,`;
+  const {contacts} = parseContactsCsv(csv);
+  assert.deepEqual(contacts[0].includes, ['The Happy Crop Shoppe - Cashmere', 'The Happy Crop Shoppe - Wenatchee']);
+  assert.equal(matchContact('The Happy Crop Shoppe - Wenatchee', contacts).name, 'Happy Crop Shoppe');
+  assert.equal(matchContact("Dank's Warehouse - Tacoma", contacts).how, 'listed');
+});
