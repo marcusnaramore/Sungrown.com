@@ -189,13 +189,13 @@ function groupName(orders) {
   const heads = orders.map(o => o.store.split(/\s+[-–—]\s+/)[0].trim());
   return heads.every(h => h === heads[0]) ? heads[0] : heads.join(' / ').slice(0, 80);
 }
-async function weekGroups(env, week) {
+async function weekGroups(env, week, stats) {
   const {results} = await q(env, 'SELECT * FROM vmi_orders WHERE week=?', week).all();
-  const map = new Map();
+  const map = new Map(); if (stats) { stats.orders = 0; stats.noEmail = 0; }
   for (const r of results) {
     const o = await withContact(env, {id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated});
     if (stageOf(o) === 'cancelled') continue;
-    const k = groupKey(o); if (!k) continue;
+    const k = groupKey(o); if (stats) { stats.orders++; if (!k) stats.noEmail++; } if (!k) continue;
     if (!map.has(k)) map.set(k, []); map.get(k).push(o);
   }
   return [...map.entries()].filter(([, os]) => os.length > 1).map(([key, os]) => ({key, name: groupName(os), buyers: addresses(os[0].buyers), cc: [...new Set(os.flatMap(o => addresses(o.cc || [])))], buyerName: os.find(o => o.buyerName)?.buyerName || '',
@@ -506,7 +506,7 @@ export async function handle(req, env) {
         return json({ok: true, id: r.id, to: me.email});
       } catch (e) { fail(e.message || 'The test email did not send.', 502); }
     }
-    if (path === 'groups' && req.method === 'GET') { const w = weekOf(url.searchParams.get('w')); return json({week: w, groups: (await weekGroups(env, w)).map(g => ({key: g.key, name: g.name, buyers: g.buyers, buyerName: g.buyerName, orders: g.orders.map(groupRow)}))}); }
+    if (path === 'groups' && req.method === 'GET') { const w = weekOf(url.searchParams.get('w')), stats = {}, gs = await weekGroups(env, w, stats); return json({week: w, ...stats, groups: gs.map(g => ({key: g.key, name: g.name, buyers: g.buyers, buyerName: g.buyerName, orders: g.orders.map(groupRow)}))}); }
     if (path === 'group/send' && req.method === 'POST') return json(await sendGroup(env, url, me, await body()));
     if (path === 'contacts' && req.method === 'GET') return json(await contactStatus(env));
     if (path === 'contacts/sync' && req.method === 'POST') return json(await syncContacts(env, me, await body()));

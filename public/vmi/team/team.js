@@ -187,7 +187,9 @@ function bindUpload() {
 // Buyers who look after several locations this week (same buyer emails): send those together.
 async function groupsPanel() {
   const box = $('#groups'); if (!box) return;
-  const r = await api('groups?w=' + week).catch(() => null); if (!r || !r.groups.length) { box.innerHTML = ''; return; }
+  const r = await api('groups?w=' + week).catch(() => null); if (!r) { box.innerHTML = ''; return; }
+  // Groups come from matching buyer emails, so without emails there is nothing to match.
+  if (!r.groups.length) { box.innerHTML = r.noEmail ? `<div class="grpstrip meta">${r.noEmail} of ${r.orders} stores this week have no buyer email yet, so buyers with several locations can't be spotted. <a href="#accounts">Load buyer emails from the Master Sheet</a> (Accounts).</div>` : ''; return; }
   box.innerHTML = `<div class="grpstrip"><b>One buyer, several locations:</b> ${r.groups.map(g => { const built = g.orders.filter(o => o.hasPO).length, together = g.orders.filter(o => o.groupId).length;
     return `<a class="tag" href="#group/${encodeURIComponent(g.key)}">${esc(g.name)} · ${g.orders.length} locations${together ? ' · sent together' : built ? ` · ${built} built` : ''}</a>`; }).join('')}</div>`;
 }

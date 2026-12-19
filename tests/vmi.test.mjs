@@ -316,3 +316,10 @@ test('specialist picker and reassigning a store', async () => {
   assert.equal(r.status, 200); assert.equal(r.body.order.specialist.email, 'vmi@demo.example');
   assert.ok(r.body.detail.events.some(e => /Reassigned from Avery to Jordan/.test(e.text)));
 });
+
+test('the Board explains when buyer emails are missing', async () => {
+  const t = setup(), auth = await t.login('vmi'), week = weekOf();
+  await t.vmi('assign', {week, rows: [{store: 'No Email A - Fictional'}, {store: 'No Email B - Fictional'}]}, auth);
+  const r = (await t.vmi('groups?w=' + week, undefined, auth)).body;
+  assert.equal(r.groups.length, 0); assert.equal(r.orders, 2); assert.equal(r.noEmail, 2);
+});
