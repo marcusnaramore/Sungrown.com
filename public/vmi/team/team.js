@@ -121,7 +121,7 @@ async function route() {
   const [view, id] = (location.hash.slice(1) || 'board').split('/');
   await loadWeek();
   nav.innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${view === k ? 'on' : ''}">${l}${k === 'due' ? `<b>${data.orders.filter(o => open(o) || notSent(o)).length}</b>` : k === 'key' && data.orders.some(o => toKey(o) || toConfirm(o)) ? `<b>${data.orders.filter(o => toKey(o) || toConfirm(o)).length}</b>` : ''}</a>`).join('');
-  ({board, due, reminders, key: keyView, accounts, help: guard(helpView), plan: guard(planView), order: () => orderView(id)}[view] || board)();
+  ({board, due, reminders, key: keyView, accounts, help: guard(helpView), plan: guard(planView), group: guard(() => groupView(decodeURIComponent(id || ''))), order: () => orderView(id)}[view] || board)();
   app.focus({preventScroll: true});
 }
 window.addEventListener('hashchange', guard(route));
@@ -182,6 +182,46 @@ function bindUpload() {
   const f = $('#plancsv'); if (f) f.onchange = guard(async () => { const file = f.files[0]; if (!file) return; if (file.size > 2000000) throw Error('That file is too big for a plan.'); planCsvText = await file.text(); planView(); });
 }
 
+// Buyers who look after several locations this week (same buyer emails): send those together.
+async function groupsPanel() {
+  const box = $('#groups'); if (!box) return;
+  const r = await api('groups?w=' + week).catch(() => null); if (!r || !r.groups.length) { box.innerHTML = ''; return; }
+  box.innerHTML = `<div class="grpstrip"><b>One buyer, several locations:</b> ${r.groups.map(g => { const built = g.orders.filter(o => o.hasPO).length, together = g.orders.filter(o => o.groupId).length;
+    return `<a class="tag" href="#group/${encodeURIComponent(g.key)}">${esc(g.name)} · ${g.orders.length} locations${together ? ' · sent together' : built ? ` · ${built} built` : ''}</a>`; }).join('')}</div>`;
+}
+
+/* ---------- send several locations to one buyer together ---------- */
+async function groupView(key) {
+  const r = await api('groups?w=' + week), g = r.groups.find(x => x.key === key);
+  if (!g) { app.innerHTML = `<div class="head"><h1>Send together</h1></div><p class="lede">That group isn't on the board for this week any more.</p><p><a class="btn quiet" href="#board">Back to the board</a></p>`; return; }
+  const ready = g.orders.filter(o => o.hasPO && ['built', 'sent'].includes(o.stage)), together = g.orders.some(o => o.groupId), sum = ready.reduce((a, o) => a + (o.total || 0), 0);
+  app.innerHTML = `<a href="#board" class="meta">← Board</a><div class="head"><h1>${esc(g.name)}: send together</h1></div>
+   <p class="lede">${esc(g.buyerName || 'One buyer')} (${esc(g.buyers.join(', '))}) looks after ${g.orders.length} locations this week. Send them in one email with every PO attached and one page where they can open each location or approve them all at once.</p>
+   <div class="scroll"><table class="stack" style="margin-top:14px"><thead><tr><th>Location</th><th>PO</th><th class="n">Total</th><th>Status</th><th></th></tr></thead><tbody>
+   ${g.orders.map(o => `<tr><td data-l="Location"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a></td><td data-l="PO" class="meta">${o.hasPO ? '#' + esc(o.orderNo) : 'Not uploaded'}</td><td data-l="Total" class="n">${o.total !== null ? money(o.total) : ''}</td><td data-l="Status">${chip(o)}${o.groupId ? ' <span class="meta">sent together</span>' : ''}</td><td>${ready.includes(o) ? '<span class="done">In this send</span>' : '<span class="meta">Not included</span>'}</td></tr>`).join('')}</tbody></table></div>
+   ${ready.length < g.orders.length ? `<p class="meta">Locations without a PO, or already answered, aren't included. Upload the missing POs first if you want them in the same email.</p>` : ''}
+   <div class="actions">${ready.length ? `${cfg.email ? `<button class="btn pri" id="gsend">${together ? 'Resend' : 'Send'} ${ready.length} locations · ${money(sum)}</button>` : ''}<button class="btn ${cfg.email ? 'quiet' : 'pri'}" id="gmanual">${together ? 'Resend myself' : 'Send it myself'} · ${ready.length} location${ready.length === 1 ? '' : 's'}</button>` : '<span class="meta">Nothing ready to send yet.</span>'}</div>
+   <div id="mail"></div><div id="link"></div>`;
+  const go = async manual => {
+    const res = await api('group/send', {week, key, manual, resend: together}); await loadWeek();
+    if (res.emailed) { flash(`Emailed ${res.sentCount} locations to ${g.buyers.join(', ')}.`); return groupView(key); }
+    draftPanel(res.draft, res.link); flash('Recorded as sent. Now send the email from Gmail.');
+  };
+  $('#gsend') && ($('#gsend').onclick = guard(() => go(false)));
+  $('#gmanual') && ($('#gmanual').onclick = guard(() => go(true)));
+}
+// The Gmail-ready email for "Send it myself" (one or several PDFs).
+function draftPanel(m, link) {
+  const files = (m.attachments || (m.attachment ? [m.attachment] : [])).map(a => ({name: a.name, url: URL.createObjectURL(new Blob([Uint8Array.from(atob(a.base64), c => c.charCodeAt(0))], {type: 'application/pdf'}))}));
+  const gmail = 'https://mail.google.com/mail/?view=cm&fs=1&' + new URLSearchParams({to: m.to.join(','), cc: m.cc.join(','), su: m.subject}).toString();
+  $('#mail').innerHTML = `<div class="mail"><div class="mh"><span>To</span><div>${esc(m.to.join(', ') || 'No buyer email on file')}</div>${m.cc.length ? `<span>Cc</span><div>${esc(m.cc.join(', '))}</div>` : ''}<span>Subject</span><div><b>${esc(m.subject)}</b></div>${files.length ? `<span>Attach</span><div>${files.map(f => `<a href="${f.url}" download="${esc(f.name)}">${esc(f.name)}</a>`).join(' · ')}</div>` : ''}</div><div class="mb">${m.html}</div></div>
+   <ol class="meta" style="margin:12px 0 0 18px;padding:0"><li>Click <b>Open Gmail</b> (To, Cc and Subject are filled in).</li><li>Click <b>Copy email</b> and paste it into the message.</li><li>Download ${files.length > 1 ? 'the POs' : 'the PO'} and attach, then send.</li></ol>
+   <div class="actions"><a class="btn pri" href="${esc(gmail)}" target="_blank" rel="noopener">Open Gmail</a><button class="btn" id="cpmail">Copy email</button>${files.map(f => `<a class="btn quiet" href="${f.url}" download="${esc(f.name)}">Download ${esc(f.name)}</a>`).join('')}</div>`;
+  $('#cpmail').onclick = async () => { try { await navigator.clipboard.write([new ClipboardItem({'text/html': new Blob([m.html], {type: 'text/html'}), 'text/plain': new Blob([m.text], {type: 'text/plain'})})]); flash('Email copied. Paste it into Gmail.'); } catch { navigator.clipboard.writeText(m.text).then(() => flash('Email copied.')); } };
+  $('#link').innerHTML = `<p class="meta" style="margin-top:12px">The buyer link is in the email. On its own (private; replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(link)}"><button class="btn quiet" id="cp">Copy</button></div>`;
+  $('#cp').onclick = () => navigator.clipboard.writeText(link).then(() => flash('Link copied.'));
+}
+
 function board() {
   const os = data.orders; const specs = [...new Set(os.map(o => o.specialist?.name).filter(Boolean))].sort();
   const list = os.filter(o => (fSpec === 'All' || o.specialist?.name === fSpec) && (fStat === 'All' || (fStat === 'Open' ? open(o) : fStat === 'To do' ? (notSent(o) || toKey(o) || toConfirm(o)) : true)));
@@ -189,6 +229,7 @@ function board() {
   const approved = os.filter(o => ['received', 'inputted', 'confirmed'].includes(stage(o)));
   app.innerHTML = `<div class="head"><h1>${os.length ? `${approved.length} of ${os.length} stores approved, ${os.filter(open).length} waiting on buyers` : 'No stores assigned this week yet'}</h1>${weekPicker()}</div>
    ${(() => { try { return localStorage.getItem('vmi-help-seen'); } catch { return '1'; } })() ? '' : '<p class="warnbox" style="margin-top:10px">New here? <a href="#help"><b>Read how the VMI tool works</b></a>: the weekly rhythm, the six statuses and what replaces the old tracker. Takes 3 minutes.</p>'}
+   <div id="groups"></div>
    <p class="meta" style="margin-top:6px">Approvals due ${esc(data.deadline)} (Tuesday). Wednesday is late; last call ${esc(data.lastCall)}.${cfg.email ? '' : ' Email is off: sending records the proposal and gives you the buyer link to share.'}</p>
    ${os.length ? `<div class="strip" aria-hidden="true">${ORDER.map(k => n(k) ? `<i style="width:${n(k) / os.length * 100}%;background:${COLOR[k]}"></i>` : '').join('')}</div>
    <div class="legend">${ORDER.filter(n).map(k => `<span style="--c:${COLOR[k]}">${STATUS[k]} ${n(k)}</span>`).join('')}</div>
@@ -200,6 +241,7 @@ function board() {
    <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Specialist</th><th>Rep</th><th class="n">PO total</th><th>Status</th><th>Sent</th><th>Next step</th><th></th></tr></thead><tbody>
    ${list.map(o => `<tr class="go" data-id="${o.id}"><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a>${o.auto ? ' <span class="meta">auto-approve</span>' : ''}${o.lead ? `<br><span class="meta">Lead ${money(o.lead.value)}${o.lead.type ? ' · ' + esc(o.lead.type) : ''}</span>` : ''}</td><td data-l="Specialist">${esc(o.specialist?.name || '')}</td><td data-l="Rep">${esc(o.rep)}</td><td class="n" data-l="PO total">${money(o.total)}</td><td data-l="Status">${chip(o)}</td><td data-l="Sent" class="meta">${esc(when(o.sent?.at))}</td><td data-l="Next">${nextStep(o)}</td><td>${buyerPage(o)}</td></tr>`).join('')}
    </tbody></table></div>` : `<p class="lede">Add each store you're building this week, or copy the list from two weeks ago for biweekly stores.</p>`}`;
+  groupsPanel();
   bindWeek();
   app.querySelectorAll('[data-spec]').forEach(b => b.onclick = () => { fSpec = b.dataset.spec; board(); });
   app.querySelectorAll('[data-stat]').forEach(b => b.onclick = () => { fStat = b.dataset.stat; board(); });
@@ -250,7 +292,7 @@ async function orderView(id) {
        ? `${cfg.email ? `<button class="btn pri" id="send" ${o.po ? '' : 'disabled'}>Send proposal</button>` : ''}<button class="btn ${cfg.email ? 'quiet' : 'pri'}" id="manual" ${o.po ? '' : 'disabled'}>Send it myself</button>`
        : closed ? '' : `${cfg.email ? '<button class="btn quiet" id="resend">Resend with a new link</button>' : ''}<button class="btn quiet" id="remanual">Resend myself with a new link</button>`}</div>
      ${!sent && o.po ? `<p class="meta">${cfg.email ? '<b>Send proposal</b> emails the buyer from Sungrown. ' : ''}<b>Send it myself</b> creates the buyer link and gives you the email, ready to paste into Gmail with the PO attached.</p>` : ''}
-     <div id="mail"></div><div id="link"></div></section>
+     <div id="mail"></div><div id="link"></div><div id="grouphint"></div></section>
    </div><div>
     ${d.rules ? `<section class="step"><h3>Store rules</h3><ul class="meta" style="padding-left:18px;margin:6px 0 0">${d.rules.split('\n').filter(Boolean).map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>` : ''}
     <section class="step"><h3>Status</h3>${stagesBox(o)}
@@ -279,6 +321,7 @@ async function orderView(id) {
   $('#preview').onclick = guard(async () => { const m = await api(`order/${id}/compose`, {}); $('#mail').innerHTML = `<div class="mail"><div class="mh"><span>To</span><div>${esc(m.to.join(', ') || 'No buyer email yet')}</div>${m.cc.length ? `<span>Cc</span><div>${esc(m.cc.join(', '))}</div>` : ''}<span>Subject</span><div><b>${esc(m.subject)}</b></div>${m.attachment ? `<span>Attached</span><div>${esc(m.attachment)}</div>` : ''}</div><div class="mb">${m.html}</div></div>`; });
   const send = async resend => { const r = await api(`order/${id}/send`, {resend}); await reload(); $('#link').innerHTML = `<p class="meta" style="margin-top:12px">${r.emailed ? 'Emailed. ' : 'Email is off, so nothing was emailed. '}Buyer link (private, replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(r.link).then(() => flash('Link copied.'), () => { $('#lk').select(); }); flash(r.order.status === 'approved' ? 'Sent and auto-approved.' : 'Proposal sent.'); };
   $('#send') && ($('#send').onclick = guard(() => send(false)));
+  api('groups?w=' + o.week).then(r => { const g = r.groups.find(x => x.orders.some(y => y.id === id)); const box = $('#grouphint'); if (g && box) box.innerHTML = `<p class="warnbox" style="margin-top:12px"><b>${esc(g.buyerName || 'This buyer')}</b> also buys for ${g.orders.length - 1} other ${esc(g.name)} location${g.orders.length === 2 ? '' : 's'} this week. <a href="#group/${encodeURIComponent(g.key)}"><b>Send them together</b></a>: one email, every PO attached, one page to approve them all.</p>`; }).catch(() => {});
   $('#manual') && ($('#manual').onclick = guard(() => sendManual(false)));
   $('#remanual') && ($('#remanual').onclick = guard(() => sendManual(true)));
   $('#resend') && ($('#resend').onclick = guard(() => send(true)));

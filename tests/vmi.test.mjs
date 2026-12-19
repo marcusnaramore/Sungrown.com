@@ -3,7 +3,7 @@ import {handle as returns} from '../returns/core.mjs'; import {handle as vmi, we
 import {parsePO, parsePOStrings, splitProduct, matchRecommendation} from '../vmi/po.mjs'; import {buildMessage} from '../vmi/mail.mjs';
 // Fictional stores, buyers and POs only. Real VMI data lives in the private database.
 
-const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql', '0010_vmi_contacts.sql'];
+const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql', '0010_vmi_contacts.sql', '0011_vmi_groups.sql'];
 const migrations = await Promise.all(migrationNames.map(n => readFile(new URL('../migrations/' + n, import.meta.url), 'utf8')));
 function setup(extra = {}) {
   const db = new DatabaseSync(':memory:'); for (const m of migrations) db.exec(m);
@@ -263,4 +263,42 @@ test('six stages, cancel reasons, and staff entering the buyer\'s answer on the 
   c = (await t.vmi(`order/${c.id}/status`, {updated: c.updated, to: 'cancelled', code: 'no-budget'}, auth)).body.order;
   assert.equal(c.stage, 'cancelled'); assert.equal(c.skip.code, 'no-budget'); assert.equal(c.skip.reason, 'Buyer does not have current budget');
   c = (await t.vmi(`order/${c.id}/status`, {updated: c.updated, to: 'reopen'}, auth)).body.order; assert.equal(c.stage, 'build');
+});
+
+test('one buyer, several locations: send together, one link, approve all', async () => {
+  const t = setup(), auth = await t.login('vmi'), week = weekOf();
+  const stores = ['Pretend Pines - North', 'Pretend Pines - South', 'Pretend Pines - East', 'Make Believe Market'];
+  await t.vmi('assign', {week, rows: stores.map(store => ({store}))}, auth);
+  await t.vmi('contacts/sync', {csv: CONTACTS}, auth);
+  let board = (await t.vmi('week?w=' + week, undefined, auth)).body.orders;
+  for (const s of ['Pretend Pines - North', 'Pretend Pines - South']) { const o = board.find(x => x.store === s); assert.equal((await t.vmi(`order/${o.id}/po`, {updated: o.updated, fileName: s + '.pdf', pdf: fakePO(LINES).toString('base64')}, auth)).status, 200); }
+  const gs = (await t.vmi('groups?w=' + week, undefined, auth)).body.groups;
+  assert.equal(gs.length, 1, 'Make Believe Market has its own buyer'); assert.equal(gs[0].name, 'Pretend Pines'); assert.equal(gs[0].orders.length, 3);
+  const sent = await t.vmi('group/send', {week, key: gs[0].key, manual: true}, auth); assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.sentCount, 2); assert.deepEqual(sent.body.skipped.map(s => s.store), ['Pretend Pines - East']);
+  assert.equal(sent.body.draft.attachments.length, 2); assert.deepEqual(sent.body.draft.to, ['robin@pines.example', 'buying@pines.example']);
+  assert.match(sent.body.draft.text, /2 locations/);
+  assert.equal((await t.vmi('group/send', {week, key: gs[0].key, manual: true}, auth)).status, 409, 'resend needs Resend');
+  const tok = sent.body.link.split('#g')[1]; assert.match(tok, /^[a-f0-9]{48}$/);
+  const G = (p, b, order) => t.vmi(p, b, null, {'x-vmi-group': tok, ...(order ? {'x-vmi-order': order} : {})});
+  const view = await G('buyer/group'); assert.equal(view.status, 200); assert.equal(view.body.locations.length, 2); assert.equal(view.body.name, 'Pretend Pines');
+  const north = view.body.locations.find(l => l.store.endsWith('North')), east = board.find(x => x.store.endsWith('East'));
+  assert.equal((await G('buyer', undefined, east.id)).status, 404, 'a location outside the link stays closed');
+  const page = await G('buyer', undefined, north.id); assert.equal(page.status, 200); assert.equal(page.body.group.count, 2);
+  assert.equal((await G('buyer/decide', {decisions: {0: {dec: 'adj', adj: 25}}}, north.id)).status, 200);
+  // reminders go out once for the group
+  const rem = await t.vmi('reminders', {kind: 'wed', week}, auth); assert.deepEqual(rem.body.sent.sort(), ['Pretend Pines - North', 'Pretend Pines - South']);
+  assert.equal((await G('buyer/group')).status, 404, 'the reminder replaced the link');
+  // approving everything at once needs a signature
+  const ord = (await t.vmi('order/' + north.id, undefined, auth)).body.order; assert.equal(ord.groupId !== null, true);
+  const all = (await t.vmi('groups?w=' + week, undefined, auth)).body.groups[0];
+  assert.ok(all.orders.find(o => o.id === north.id).groupId);
+  const again = await t.vmi('group/send', {week, key: gs[0].key, manual: true, resend: true}, auth); assert.equal(again.status, 200);
+  const tok2 = again.body.link.split('#g')[1], G2 = (p, b) => t.vmi(p, b, null, {'x-vmi-group': tok2});
+  assert.equal((await G2('buyer/group/approve', {})).status, 400, 'signature required');
+  const done = await G2('buyer/group/approve', {signature: {name: 'Robin Fictional', agree: true}}); assert.equal(done.status, 200, JSON.stringify(done.body)); assert.equal(done.body.approved, 2);
+  assert.ok(done.body.locations.every(l => l.approval && l.approval.by === 'Robin Fictional'));
+  const n2 = (await t.vmi('order/' + north.id, undefined, auth)).body.order;
+  assert.equal(n2.approval.as, 'With edits', 'the saved adjustment was kept'); assert.ok(n2.approval.signature.fingerprint);
+  assert.equal((await G2('buyer/group/approve', {signature: {name: 'Robin Fictional', agree: true}})).status, 409);
 });

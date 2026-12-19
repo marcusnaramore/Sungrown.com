@@ -28,6 +28,7 @@ This is the home base for VMI: assignments, order status, sending orders to buye
    - **Send it myself:** creates the buyer's private link and gives you the email ready for Gmail: **Open Gmail**, **Copy email**, **Download PO** to attach. Use this until emailing from the tool is switched on.
    - **Send proposal:** once switched on, the tool emails the buyer from vmi@sungrown.com with the PO attached.
    - Buyer emails, Cc and the greeting come from the Master Sheet's **VMI Contact Database**. If a store has none, add it there or type it on the order.
+   - **One buyer, several locations** (Happy Crop Shoppe, Apex, Kush21…): the Board shows them under "One buyer, several locations". Click the name and **Send together**: one email with every PO attached and one page where the buyer opens each location or signs once to approve them all. Wednesday and Thursday reminders then go out once for the group.
 6. **Buyers review, adjust and approve** on their order page. Each line shows units and a line total. Per line they can **Approve**, **Adjust** (more *or* fewer units, the original stays shown) or **Remove**, and **add a note** on any line. To finish they **sign**: type their full name and confirm they're authorized. Approve all accepts every untouched line as proposed.
    - The order page shows who signed, when, where the link was sent and a record number, so there's proof the buyer approved it.
    - **Got the answer by phone or text?** Click **Buyer page** on the Board and enter it there. It's recorded as entered by you for the buyer.

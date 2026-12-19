@@ -28,7 +28,9 @@ export const KEY_ROLES = [...WORK_ROLES, 'fulfillment'];
 const OPEN = ['sent', 'viewed'];
 const LINK_DAYS = 21;
 
-export const SCHEMA = `CREATE TABLE IF NOT EXISTS vmi_contacts(name TEXT PRIMARY KEY,data TEXT NOT NULL,at TEXT NOT NULL);
+export const SCHEMA = `CREATE TABLE IF NOT EXISTS vmi_groups(id TEXT PRIMARY KEY,week TEXT NOT NULL,name TEXT NOT NULL,link_hash TEXT,ids TEXT NOT NULL,data TEXT,created TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS vmi_groups_link ON vmi_groups(link_hash);
+CREATE TABLE IF NOT EXISTS vmi_contacts(name TEXT PRIMARY KEY,data TEXT NOT NULL,at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vmi_orders(id TEXT PRIMARY KEY,week TEXT NOT NULL,store TEXT NOT NULL,status TEXT NOT NULL,link_hash TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS vmi_orders_week ON vmi_orders(week);
 CREATE UNIQUE INDEX IF NOT EXISTS vmi_orders_link ON vmi_orders(link_hash);
@@ -152,6 +154,111 @@ function buyerView(o, evs) {
     comments: evs.filter(e => e.kind === 'comment').map(e => ({at: e.at, who: e.who, side: e.side, text: e.text}))};
 }
 
+async function approveOrder(env, o, {decisions, future, who, staffer, side, sign}) {
+  const n = proposalLines(o).length; if (!n) fail('There is nothing to approve yet.');
+  const signature = sign ? {...sign, sentTo: addresses(o.buyers || []), linkSent: o.sent?.at || null} : null;
+  const b = {decisions, future};
+  const d = {}; for (const [k, v] of Object.entries(b.decisions || o.decisions || {})) { const i = Number(k); if (Number.isInteger(i) && i >= 0 && i < n && v?.dec === '' && clean(v.note, 300)) v.dec = 'ok'; if (Number.isInteger(i) && i >= 0 && i < n && ['ok', 'adj', 'rm'].includes(v?.dec)) d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj) || 0))) : null, note: clean(v.note, 300)}; }
+  for (let i = 0; i < n; i++) if (!d[i]) d[i] = {dec: 'ok', adj: null, note: ''};
+  o.decisions = d; const a = applyDecisions(o);
+  o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: signature ? signature.name : who, future: !!b.future, units: a.units, total: a.total, entered: staffer ? staffer.name : null};
+  if (signature) { // fingerprint of exactly what was approved, so the record can be checked later
+    signature.orderNo = o.po?.orderNo || ''; signature.units = a.units; signature.total = a.total;
+    signature.fingerprint = (await sha(JSON.stringify({store: o.store, orderNo: signature.orderNo, lines: a.rows.map(r => [r.product, r.final]), by: signature.name, at: signature.at}))).slice(0, 16);
+    o.approval.signature = signature;
+  }
+  o.status = 'approved';
+  if (!a.changed.length && !a.rows.some(r => r.note)) o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'}; // line notes still get a look at step 4
+  o = await save(env, o); await event(env, o.id, who, side, 'approved', (a.changed.length ? `Approved with ${a.changed.length} change${a.changed.length > 1 ? 's' : ''}` : 'Approved as proposed') + (signature ? ` · signed by ${signature.name}` : ''));
+  return o;
+}
+function signatureFrom(req, b) {
+  const sn = clean(b.signature?.name, 120);
+  if (b.signature?.agree !== true || sn.split(' ').length < 2 || sn.length < 4) fail('To approve, type your full name and confirm you are authorized to approve this order.');
+  return {name: sn, at: now(), ip: clean(req.headers.get('cf-connecting-ip') || '', 64), device: clean(req.headers.get('user-agent') || '', 160)};
+}
+
+/* ---------- one buyer, several locations ----------
+   Stores that share the same buyer email(s) in a week form a group (Happy Crop Shoppe, Apex, Kush21…).
+   The team can send them together: one email, every PO attached, one private link that opens all locations.
+   The buyer can open each location like a normal order page, or sign once to approve every open location. */
+export const groupKey = o => addresses(o.buyers || []).map(e => e.toLowerCase()).sort().join(',');
+function groupName(orders) {
+  const chain = orders.find(o => o.contact && /\ball\W*$/i.test(o.contact.name));
+  if (chain) return chain.contact.name.replace(/[-–—\s]*all\W*$/i, '').trim();
+  const heads = orders.map(o => o.store.split(/\s+[-–—]\s+/)[0].trim());
+  return heads.every(h => h === heads[0]) ? heads[0] : heads.join(' / ').slice(0, 80);
+}
+async function weekGroups(env, week) {
+  const {results} = await q(env, 'SELECT * FROM vmi_orders WHERE week=?', week).all();
+  const map = new Map();
+  for (const r of results) {
+    const o = await withContact(env, {id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated});
+    if (stageOf(o) === 'cancelled') continue;
+    const k = groupKey(o); if (!k) continue;
+    if (!map.has(k)) map.set(k, []); map.get(k).push(o);
+  }
+  return [...map.entries()].filter(([, os]) => os.length > 1).map(([key, os]) => ({key, name: groupName(os), buyers: addresses(os[0].buyers), cc: [...new Set(os.flatMap(o => addresses(o.cc || [])))], buyerName: os.find(o => o.buyerName)?.buyerName || '',
+    orders: os.sort((a, b) => a.store.localeCompare(b.store))})).sort((a, b) => a.name.localeCompare(b.name));
+}
+const groupRow = o => { const a = applyDecisions(o); return {id: o.id, store: o.store, stage: stageOf(o), orderNo: o.po?.orderNo || '', hasPO: !!o.po, units: o.po ? a.units : null, total: o.po ? a.total : null, approval: o.approval ? {as: o.approval.as, at: o.approval.at, by: o.approval.by} : null, skip: o.skip ? {reason: o.skip.reason} : null, groupId: o.groupId || null}; };
+async function groupView(env, group, asBuyer) {
+  const os = []; for (const id of group.ids) { try { os.push(await load(env, id)); } catch {} }
+  const rows = os.map(groupRow);
+  return {name: group.name, week: group.week, deadline: deadline(group.week), lastCall: lastCall(group.week), lateAfter: lateAfter(group.week), buyerName: os.find(o => o.buyerName)?.buyerName || '', specialist: os[0]?.specialist?.name || '', locations: asBuyer ? rows.map(({groupId, ...r}) => r) : rows};
+}
+async function approveGroup(env, req, group, b) {
+  const sign = signatureFrom(req, b); let n = 0;
+  for (const id of group.ids) {
+    let o; try { o = await load(env, id); } catch { continue; }
+    if (o.approval || o.skip || stageOf(o) === 'cancelled' || !o.po) continue;
+    await approveOrder(env, o, {decisions: o.decisions, future: b.future, who: sign.name, staffer: null, side: 'buyer', sign}); n++;
+  }
+  if (!n) fail('Every location is already approved or closed.', 409);
+  return {...(await groupView(env, group, true)), approved: n};
+}
+export function groupEmail(g, orders, link, specialist) {
+  const first = (g.buyerName || '').split(' ')[0] || 'there';
+  const sum = orders.reduce((a, o) => a + (o.po?.total || 0), 0);
+  const subject = `Sungrown VMI Proposals · ${g.name} · ${orders.length} locations · Week of ${shortDate(g.week)}`;
+  const list = orders.map(o => `${o.store}${o.po?.orderNo ? ' · #' + o.po.orderNo : ''}: ${o.po?.units ?? ''} units, ${money(o.po?.total || 0)}`);
+  const text = [`Hi ${first},`, '', `This is ${specialist} from the Sungrown VMI team. Your proposals for ${orders.length} locations for the week of ${shortDate(g.week)} are ready (${money(sum)} in all):`, '', ...list.map(l => '• ' + l), '', `Review and approve every location from one page: ${link}`, '', `Please approve by ${deadline(g.week)}. Inventory isn't held until you approve, so approvals after Tuesday are late and may lose items that sell out. Last-minute changes close ${lastCall(g.week)}. You can approve all locations at once, or open each one to adjust lines. The Cultivera POs are attached.`, '', 'Thanks,', specialist, 'Sungrown VMI Team'].join('\n');
+  const html = shell(`<p>Hi ${esc(first)},</p><p>This is ${esc(specialist)} from the Sungrown VMI team. Your proposals for <b>${orders.length} locations</b> for the week of ${esc(shortDate(g.week))} are ready (<b>${esc(money(sum))}</b> in all):</p><table style="border-collapse:collapse;width:100%;font-size:14px">${orders.map(o => `<tr><td style="padding:6px 0;border-bottom:1px solid #e6e2d8">${esc(o.store)}${o.po?.orderNo ? ` <span style="color:#6b7478">#${esc(o.po.orderNo)}</span>` : ''}</td><td style="padding:6px 0;border-bottom:1px solid #e6e2d8;text-align:right">${o.po?.units ?? ''} units</td><td style="padding:6px 0 6px 12px;border-bottom:1px solid #e6e2d8;text-align:right"><b>${esc(money(o.po?.total || 0))}</b></td></tr>`).join('')}</table>${button(link, 'Review and approve all locations')}<p>Please approve by <b>${esc(deadline(g.week))}</b>. Inventory isn't held until you approve, so approvals after Tuesday are late and may lose items that sell out. Last-minute changes close ${esc(lastCall(g.week))}. Approve every location at once, or open each one to adjust lines. The Cultivera POs are attached.</p><p>Thanks,<br>${esc(specialist)}<br>Sungrown VMI Team</p>`);
+  return {subject, text, html};
+}
+function groupReminderEmail(g, orders, link, kind) {
+  const first = (g.buyerName || '').split(' ')[0] || 'there', wed = kind === 'wed', names = orders.map(o => o.store).join(', ');
+  const subject = wed ? `Late: your Sungrown VMI orders for ${g.name} need approval today` : `Last call: approve your Sungrown VMI orders by 2 PM today`;
+  const line = wed ? `Your Sungrown VMI proposals for ${orders.length} location${orders.length === 1 ? '' : 's'} (${names}) were due for approval Tuesday and are now late. Approve today to keep them in this week's production. Last-minute changes close Thursday at 2:00 PM PT.` : `Today at 2:00 PM PT is last call for ${names}. After that, these orders move to the next cycle.`;
+  return {subject, text: `Hi ${first},\n\n${line}\n\nReview and approve: ${link}\n\nThanks,\nSungrown VMI Team`, html: shell(`<p>Hi ${esc(first)},</p><p>${esc(line)}</p>${button(link, wed ? 'Review and approve' : 'Approve before 2 PM')}`)};
+}
+async function saveGroupLink(env, id, week, name, ids, tok) {
+  const t = now(), data = JSON.stringify({expires: new Date(Date.now() + LINK_DAYS * DAY).toISOString()});
+  await q(env, 'INSERT INTO vmi_groups(id,week,name,link_hash,ids,data,created,updated) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,link_hash=excluded.link_hash,ids=excluded.ids,data=excluded.data,updated=excluded.updated', id, week, name, await sha(tok), JSON.stringify(ids), data, t, t).run();
+}
+async function sendGroup(env, url, me, b) {
+  const week = weekOf(b.week); const g = (await weekGroups(env, week)).find(x => x.key === b.key);
+  if (!g) fail('That group is no longer on the board this week.', 404);
+  const ready = g.orders.filter(o => o.po && ['built', 'sent'].includes(stageOf(o)));
+  if (!ready.length) fail('Upload the Cultivera PO for at least one location first.');
+  if (!b.resend && ready.every(o => o.sent && o.groupId)) fail('These were already sent together. Use Resend to issue a new link.', 409);
+  const id = ready.find(o => o.groupId)?.groupId || uid(), tok = linkToken();
+  const base = (env.VMI_PUBLIC_ORIGIN || url.origin).replace(/\/$/, ''), link = `${base}/vmi/order/#g${tok}`;
+  const mail = groupEmail({...g, week}, ready, link, ready[0].specialist?.name || me.name);
+  const files = []; for (const o of ready) { const f = o.po.fileId ? await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first() : null; if (f) files.push({name: f.name, base64: f.data}); }
+  const manual = b.manual === true || !emailEnabled(env); let result = {sent: false};
+  if (!manual) result = await sendMail(env, {to: g.buyers, cc: g.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: files, messageId: (await sha(id + '|group|' + Date.now())).slice(0, 32)});
+  await saveGroupLink(env, id, week, g.name, ready.map(o => o.id), tok);
+  for (const r of ready) {
+    let o = await withContact(env, await load(env, r.id));
+    o.groupId = id; o.sent = {at: now(), by: me.name, email: result.sent ? 'emailed' : 'sent manually', manual: !result.sent, resend: !!b.resend, group: g.name}; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
+    if (o.auto) { o.status = 'approved'; o.approval = {at: now(), as: 'As-is', by: 'Auto-approved'}; o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'}; } else if (['assigned', 'ready', 'sent', 'viewed'].includes(o.status)) o.status = 'sent';
+    await save(env, o); await event(env, o.id, me.name, 'staff', 'history', `Sent together with ${ready.length - 1} other ${g.name} location${ready.length === 2 ? '' : 's'} ${result.sent ? 'by email to ' + g.buyers.join(', ') : 'manually'} (one link for all)`);
+  }
+  return {link, emailed: !!result.sent, sentCount: ready.length, skipped: g.orders.filter(o => !ready.includes(o)).map(o => ({store: o.store, stage: stageOf(o)})),
+    draft: result.sent ? null : {to: g.buyers, cc: g.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: files.map(f => ({name: f.name, base64: f.data}))}};
+}
+
 /* ---------- buyer emails from the Master Sheet (VMI Contact Database) ---------- */
 let contactCache = null;
 async function contacts(env) {
@@ -249,13 +356,14 @@ async function demoSeed(env, me) {
   const week = weekOf();
   const {results} = await q(env, 'SELECT id FROM vmi_orders WHERE week=?', week).all(); if (results.length) return;
   const people = Object.entries(await staffDirectory(env)); const spec = people.find(([, m]) => rolesOf(m).includes('vmi')) || [me.email, me];
+  // Evergreen Leaf and North Fork Greens share a buyer, to show sending several locations together.
   const stores = [['Evergreen Leaf - Fictional', 'sent'], ['Harbor Buds - Fictional', 'viewed'], ['Cascade Dispensary - Fictional', 'approved'], ['Ridge Cannabis - Fictional', 'assigned'], ['North Fork Greens - Fictional', 'sent'], ['Valley Craft - Fictional', 'skipped']];
   const lines = [['Full Spec - Cadet - Cartridge - 1g - (H) Emergen C', 20, 7.5, 1.3, 1], ['Full Spec - Cadet - Cartridge - 1g - (S) Lemon Tree Midnight', 20, 7.5, 1.1, 1], ['Full Spec - Elite - Cartridge - 1g - (I) Perfect Punch', 10, 11.5, .4, 1], ['Drops - Rosin Gummies - 20 Pack - Edible - 100mg - (Balanced) Lime/Dosi Punch (DOH)', 5, 6.65, .1, 1], ['Drops - CBD Rosin Gummies - 20 Pack - Edible - 100mg - (Daydreamy) Cranberry / Mac #4 (DOH)', 10, 6.65, .6, 0], ['Full Spec - Elite Duality - All-In-One - 1g - (H) Pink Love Potion', 10, 11, 1.5, 2]];
   for (const [n, [store, status]] of stores.entries()) {
     const po = {orderNo: String(90100 + n), store, lines: lines.map(([product, units, unit], k) => ({n: k + 1, product, units, unit, total: units * unit, listUnit: null})), discount: 0, fileName: 'fictional-po.pdf', at: now(), by: spec[1].name || spec[0]};
     po.units = po.lines.reduce((a, l) => a + l.units, 0); po.total = po.subtotal = po.lines.reduce((a, l) => a + l.total, 0);
     const rec = {lines: lines.map(([product, units, , upd, oh], k) => ({product, rec: k === 5 ? 25 : k === 3 ? 10 : units, upd, oh, status: 'Selected for Restock'})).concat([{product: 'Full Spec - Cadet - Cartridge - 1g - (H) Candy Apple', rec: 0, upd: 1, oh: 21, status: 'Fully Stocked'}]), targetDays: 14, asOf: 'fictional data', at: now(), by: po.by};
-    const o = {specialist: {email: spec[0], name: spec[1].name || spec[0]}, rep: 'Sam · Sales rep', buyerName: 'Jamie Fictional', buyers: ['buyer@demo.example'], cc: [], rec, po: status === 'assigned' ? null : po, decisions: {}, rules: 'Fictional rule: deliveries Mon–Thu 8 AM–3 PM\nFictional rule: no Thrills',
+    const o = {specialist: {email: spec[0], name: spec[1].name || spec[0]}, rep: 'Sam · Sales rep', buyerName: store.startsWith('Evergreen') || store.startsWith('North Fork') ? 'Jamie Fictional' : 'Alex Fictional', buyers: [store.startsWith('Evergreen') || store.startsWith('North Fork') ? 'buyer@demo.example' : store.toLowerCase().replace(/[^a-z]+/g, '.').replace(/^\.|\.$/g, '') + '@demo.example'], cc: [], rec, po: status === 'assigned' ? null : po, decisions: {}, rules: 'Fictional rule: deliveries Mon–Thu 8 AM–3 PM\nFictional rule: no Thrills',
       sent: ['sent', 'viewed', 'approved'].includes(status) ? {at: now(), by: po.by} : null, approval: status === 'approved' ? {at: now(), as: 'As-is', by: 'Jamie Fictional'} : null, keyed: status === 'approved' ? {at: now(), by: 'Nothing to input (approved as proposed)'} : null, skip: status === 'skipped' ? {reason: 'Below the order minimum (fictional)', at: now()} : null};
     await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), week, store, status, null, JSON.stringify(o), now(), now()).run();
   }
@@ -273,9 +381,21 @@ export async function handle(req, env) {
 
     /* ----- buyer side: private link ----- */
     if (path.startsWith('buyer')) {
-      let o, staffer = null;
+      let o, staffer = null, group = null;
       const asOrder = clean(req.headers.get('x-vmi-order') || '', 40);
-      if (asOrder) {
+      const grpTok = clean(req.headers.get('x-vmi-group') || '', 100);
+      if (grpTok) {
+        // One buyer, several locations: one private link opens all of them (see sendGroup).
+        if (!/^[a-f0-9]{48}$/.test(grpTok)) fail('This order link is not valid.', 404);
+        const g = await q(env, 'SELECT * FROM vmi_groups WHERE link_hash=?', await sha(grpTok)).first();
+        if (!g) fail('This order link is not valid or has been replaced. Ask your Sungrown contact for a new one.', 404);
+        group = {id: g.id, name: g.name, week: g.week, ids: JSON.parse(g.ids), ...JSON.parse(g.data || '{}')};
+        if (group.expires && Date.parse(group.expires) < Date.now()) fail('This order link has expired. Ask your Sungrown contact for a new one.', 410);
+        if (path === 'buyer/group' && req.method === 'GET') return json(await groupView(env, group, true));
+        if (path === 'buyer/group/approve' && req.method === 'POST') return json(await approveGroup(env, req, group, await body()));
+        if (!group.ids.includes(asOrder)) fail('That location is not part of this link.', 404);
+        o = await load(env, asOrder);
+      } else if (asOrder) {
         // A Sungrown staffer on the buyer page (Board -> Buyer page): signed in, acting for the buyer.
         const s = await staffSession(req, env);
         if (!rolesOf(s).some(r => WORK_ROLES.includes(r))) fail('View only: ask an Admin to add you to the VMI Specialist team.', 403);
@@ -293,7 +413,7 @@ export async function handle(req, env) {
       const locked = () => { if (o.approval || o.skip || stageOf(o) === 'cancelled') fail('This order is already closed.', 409); };
       if (path === 'buyer' && req.method === 'GET') {
         if (!staffer && o.status === 'sent') { o.status = 'viewed'; o.viewed = now(); o.lastBuyer = now(); o = await save(env, o); }
-        return json({order: buyerView(o, await events(env, o.id)), staff: staffer, reasons: CANCEL_REASONS});
+        return json({order: buyerView(o, await events(env, o.id)), staff: staffer, reasons: CANCEL_REASONS, group: group ? {name: group.name, count: group.ids.length} : null});
       }
       if (path === 'buyer/po' && req.method === 'GET') {
         const f = o.po?.fileId && await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first(); if (!f) fail('No PO file is attached.', 404);
@@ -307,26 +427,10 @@ export async function handle(req, env) {
         o.decisions = d; o = await save(env, o); return json({order: buyerView(o, await events(env, o.id))});
       }
       if (path === 'buyer/approve' && req.method === 'POST') {
-        locked(); const n = proposalLines(o).length; if (!n) fail('There is nothing to approve yet.');
+        locked();
         // A buyer signs: typed full name + "I'm authorized". Staff recording a phone/text answer don't sign; it's logged as theirs.
-        let signature = null;
-        if (!staffer) {
-          const sn = clean(b.signature?.name, 120);
-          if (b.signature?.agree !== true || sn.split(' ').length < 2 || sn.length < 4) fail('To approve, type your full name and confirm you are authorized to approve this order.');
-          signature = {name: sn, at: now(), ip: clean(req.headers.get('cf-connecting-ip') || '', 64), device: clean(req.headers.get('user-agent') || '', 160), sentTo: addresses(o.buyers || []), linkSent: o.sent?.at || null};
-        }
-        const d = {}; for (const [k, v] of Object.entries(b.decisions || o.decisions || {})) { const i = Number(k); if (Number.isInteger(i) && i >= 0 && i < n && v?.dec === '' && clean(v.note, 300)) v.dec = 'ok'; if (Number.isInteger(i) && i >= 0 && i < n && ['ok', 'adj', 'rm'].includes(v?.dec)) d[i] = {dec: v.dec, adj: v.dec === 'adj' ? Math.max(0, Math.min(9999, Math.round(Number(v.adj) || 0))) : null, note: clean(v.note, 300)}; }
-        for (let i = 0; i < n; i++) if (!d[i]) d[i] = {dec: 'ok', adj: null, note: ''};
-        o.decisions = d; const a = applyDecisions(o);
-        o.approval = {at: now(), as: a.changed.length ? 'With edits' : 'As-is', by: signature ? signature.name : who, future: !!b.future, units: a.units, total: a.total, entered: staffer ? staffer.name : null};
-        if (signature) { // fingerprint of exactly what was approved, so the record can be checked later
-          signature.orderNo = o.po?.orderNo || ''; signature.units = a.units; signature.total = a.total;
-          signature.fingerprint = (await sha(JSON.stringify({store: o.store, orderNo: signature.orderNo, lines: a.rows.map(r => [r.product, r.final]), by: signature.name, at: signature.at}))).slice(0, 16);
-          o.approval.signature = signature;
-        }
-        o.status = 'approved';
-        if (!a.changed.length && !a.rows.some(r => r.note)) o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'}; // line notes still get a look at step 4
-        o = await save(env, o); await event(env, o.id, who, side, 'approved', (a.changed.length ? `Approved with ${a.changed.length} change${a.changed.length > 1 ? 's' : ''}` : 'Approved as proposed') + (signature ? ` · signed by ${signature.name}` : ''));
+        const sign = staffer ? null : signatureFrom(req, b);
+        o = await approveOrder(env, o, {decisions: b.decisions, future: b.future, who, staffer, side, sign});
         return json({order: buyerView(o, await events(env, o.id))});
       }
       if ((path === 'buyer/cancel' || path === 'buyer/skip') && req.method === 'POST') {
@@ -396,6 +500,8 @@ export async function handle(req, env) {
         return json({ok: true, id: r.id, to: me.email});
       } catch (e) { fail(e.message || 'The test email did not send.', 502); }
     }
+    if (path === 'groups' && req.method === 'GET') { const w = weekOf(url.searchParams.get('w')); return json({week: w, groups: (await weekGroups(env, w)).map(g => ({key: g.key, name: g.name, buyers: g.buyers, buyerName: g.buyerName, orders: g.orders.map(groupRow)}))}); }
+    if (path === 'group/send' && req.method === 'POST') return json(await sendGroup(env, url, me, await body()));
     if (path === 'contacts' && req.method === 'GET') return json(await contactStatus(env));
     if (path === 'contacts/sync' && req.method === 'POST') return json(await syncContacts(env, me, await body()));
     if ((path === 'plan/preview' || path === 'plan/import') && req.method === 'POST') return json(await importPlan(env, me, await body(), path === 'plan/import'));
@@ -466,6 +572,7 @@ export async function handle(req, env) {
       if (!manual) { if (!addresses(o.buyers).length) fail('This store has no buyer email on file. Add one under Accounts, or use Send it myself.'); result = await sendMail(env, message); }
       await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
       o = await withContact(env, await load(env, o.id));
+      o.groupId = null; // sent on its own from now on
       o.sent = {at: now(), by: me.name, email: result.sent ? 'emailed' : 'sent manually', manual: !result.sent, resend: !!b.resend}; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
       if (o.auto) { o.status = 'approved'; o.approval = {at: now(), as: 'As-is', by: 'Auto-approved'}; o.keyed = {at: now(), by: 'Nothing to input (approved as proposed)'}; } else if (['assigned', 'ready', 'sent', 'viewed'].includes(o.status)) o.status = 'sent';
       o = await save(env, o); await event(env, o.id, me.name, 'staff', 'history', result.sent ? `Proposal emailed to ${addresses(o.buyers).join(', ')}` : `Proposal ${b.resend ? 'resent' : 'sent'} manually by ${me.name} (new buyer link created)`);
@@ -503,7 +610,28 @@ async function reminders(env, url, s, b) {
   const sample = reminderEmail(orders[0] || {store: '{store}', buyerName: '{buyer}'}, `${base}/vmi/order/#…`, kind);
   if (dry) return {kind, week, count: orders.length, stores: orders.map(o => ({id: o.id, store: o.store, status: o.status, total: o.po?.total ?? null, rep: o.rep, buyers: o.buyers || []})), sample: {subject: sample.subject, text: sample.text}, email: emailEnabled(env)};
   const done = [], failed = [];
+  // Locations sent together get one reminder with the shared link, not one email per store.
+  const byGroup = new Map();
+  for (const o of orders) if (o.groupId) { if (!byGroup.has(o.groupId)) byGroup.set(o.groupId, []); byGroup.get(o.groupId).push(o); }
+  for (const [gid, os] of byGroup) {
+    const g = await q(env, 'SELECT * FROM vmi_groups WHERE id=?', gid).first();
+    if (!g) { byGroup.delete(gid); continue; }
+    try {
+      const open = []; for (const x of os) open.push(await withContact(env, x));
+      if (!addresses(open[0].buyers).length) throw Error('No buyer email on file');
+      const tok = linkToken(), mail = groupReminderEmail({name: g.name, buyerName: open.find(x => x.buyerName)?.buyerName || ''}, open, `${base}/vmi/order/#g${tok}`, kind);
+      let result = {sent: false};
+      if (emailEnabled(env)) result = await sendMail(env, {to: open[0].buyers, cc: [], subject: mail.subject, text: mail.text, html: mail.html, messageId: (await sha(gid + '|' + kind + '|' + week)).slice(0, 32)});
+      await saveGroupLink(env, gid, g.week, g.name, JSON.parse(g.ids), tok);
+      for (const x of open) {
+        const y = await load(env, x.id); y.reminders = [...(y.reminders || []), {kind, at: now(), by: who, email: result.sent ? 'sent' : 'saved (email off)', group: g.name}];
+        await save(env, y); await event(env, y.id, who, 'staff', 'history', `${kind === 'wed' ? 'Wednesday late notice' : 'Thursday last call'} ${result.sent ? 'emailed' : 'recorded (email off)'} with the other ${g.name} locations`);
+        done.push(y.store);
+      }
+    } catch (e) { for (const x of os) failed.push({store: x.store, error: e.message}); }
+  }
   for (let o of orders) {
+    if (o.groupId && byGroup.has(o.groupId)) continue;
     try {
       o = await withContact(env, o);
       if (!addresses(o.buyers).length) throw Error('No buyer email on file');

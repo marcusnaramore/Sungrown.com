@@ -9,11 +9,14 @@ const link = location.hash.slice(1);
 // by phone or text. They're signed in; everything they do is recorded as entered by them for the buyer.
 const staffOrder = (link.match(/^staff=([0-9a-f-]{36})$/) || [])[1] || null;
 let staffCsrf = '', staffMe = null, reasons = {};
+// One buyer with several locations gets one link (#g<token>): an overview of every location, each opening as a normal order page.
+const groupTok = (link.match(/^g([a-f0-9]{48})$/) || [])[1] || null;
+let current = null, grp = null;
 const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles'}).format(new Date());
 let o = null, dec = {}, saveT = null, myName = '';
 try { myName = localStorage.getItem('vmi-name') || ''; } catch {}
 
-const headers = () => staffOrder ? {'x-vmi-order': staffOrder, 'x-csrf-token': staffCsrf} : {'x-vmi-link': link};
+const headers = () => staffOrder ? {'x-vmi-order': staffOrder, 'x-csrf-token': staffCsrf} : groupTok ? {'x-vmi-group': groupTok, ...(current ? {'x-vmi-order': current} : {})} : {'x-vmi-link': link};
 async function api(path, body) {
   const init = {headers: headers(), credentials: 'same-origin'};
   if (body !== undefined) { init.method = 'POST'; init.headers['content-type'] = 'application/json'; init.body = JSON.stringify(body); }
@@ -47,7 +50,7 @@ function row(r) {
 function render() {
   const t = totals(), ch = changes();
   const groups = [...new Set(o.rows.map(r => r.brand + ' · ' + r.line))];
-  app.innerHTML = `${staffOrder ? `<div class="staffbar"><div class="wrap"><b>Sungrown view.</b> You're signed in as ${esc(staffMe?.name || '')}. Anything you approve, change or cancel here is recorded as entered by you for the buyer. <a href="/vmi/team/#order/${staffOrder}">Back to the order</a></div></div>` : ''}<section class="bhead"><div class="wrap bhead-in"><div>
+  app.innerHTML = `${groupTok ? `<div class="grpbar"><div class="wrap"><a href="#" id="toall">← All ${grp ? grp.locations.length : ''} ${esc(grp?.name || '')} locations</a></div></div>` : ''}${staffOrder ? `<div class="staffbar"><div class="wrap"><b>Sungrown view.</b> You're signed in as ${esc(staffMe?.name || '')}. Anything you approve, change or cancel here is recorded as entered by you for the buyer. <a href="/vmi/team/#order/${staffOrder}">Back to the order</a></div></div>` : ''}<section class="bhead"><div class="wrap bhead-in"><div>
     <p style="margin:0">Sungrown VMI · Week of ${esc(new Date(o.week + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'}))}${o.orderNo ? ' · Order #' + esc(o.orderNo) : ''}</p>
     <h1>${esc(o.store)}</h1>
     ${o.approval ? `<span class="done">Approved ${o.approval.as === 'As-is' ? 'as proposed' : 'with ' + ch + ' change' + (ch === 1 ? '' : 's')} · ${esc(when(o.approval.at))}</span>` : o.skip ? `<span class="done">Cancelled: ${esc(o.skip.reason)}</span>` : `<p>Approve by ${esc(o.deadline)}${today() > o.lateAfter ? ' (now late: approve today to avoid cuts)' : ''}. Last-minute changes close ${esc(o.lastCall)}. Inventory is held once you approve.</p><p><button class="btn pri" id="all" ${o.rows.length ? '' : 'disabled'} style="margin-top:6px">${ch ? `Approve all · keep my ${ch} change${ch === 1 ? '' : 's'}` : 'Approve all'}</button></p>`}
@@ -93,6 +96,7 @@ function bind() {
   });
   $('#all') && ($('#all').onclick = () => { if (staffOrder) return approve(); $('#signbox').scrollIntoView({behavior: 'smooth', block: 'center'}); $('#sg').focus(); });
   $('#all2') && ($('#all2').onclick = approve);
+  $('#toall') && ($('#toall').onclick = guard(async e => { e.preventDefault(); current = null; grp = await api('buyer/group'); renderGroup(); scrollTo({top: 0}); }));
   app.querySelectorAll('[data-note]').forEach(b => b.onclick = () => { const i = +b.dataset.note; dec[i] = {...(dec[i] || {dec: ''}), noteOpen: true}; render(); $('#n' + i)?.focus(); });
   $('#skip') && ($('#skip').onclick = () => {
     const opts = Object.entries(reasons).filter(([k]) => staffOrder || k !== 'no-response');
@@ -104,12 +108,44 @@ function bind() {
   $('#cm').onsubmit = guard(async e => { e.preventDefault(); const text = $('#ct').value.trim(); if (!text) return; myName = $('#nm').value.trim(); try { localStorage.setItem('vmi-name', myName); } catch {} const r = await api('buyer/comment', {text, name: myName}); o = r.order; load(); });
   $('#pdf') && ($('#pdf').onclick = guard(async e => { e.preventDefault(); const w = window.open('', '_blank'); const r = await fetch('/api/vmi/buyer/po', {headers: headers(), credentials: 'same-origin'}); if (!r.ok) { w?.close(); throw Error('The PO is not available.'); } const url = URL.createObjectURL(await r.blob()); if (w) w.location = url; else location.href = url; }));
 }
+const STAGE = {build: 'Being prepared', built: 'Being prepared', sent: 'Waiting for you', received: 'Approved', inputted: 'Approved', confirmed: 'Approved', cancelled: 'Cancelled'};
+function renderGroup() {
+  const g = grp, open = g.locations.filter(l => l.hasPO && !l.approval && !l.skip), all = g.locations.reduce((a, l) => a + (l.total || 0), 0), sum = open.reduce((a, l) => a + (l.total || 0), 0);
+  app.innerHTML = `<section class="bhead"><div class="wrap bhead-in"><div>
+    <p style="margin:0">Sungrown VMI · Week of ${esc(new Date(g.week + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'long', day: 'numeric', timeZone: 'UTC'}))} · ${g.locations.length} locations</p>
+    <h1>${esc(g.name)}</h1>
+    ${open.length ? `<p>Approve by ${esc(g.deadline)}${today() > g.lateAfter ? ' (now late: approve today to avoid cuts)' : ''}. Last-minute changes close ${esc(g.lastCall)}.</p>` : '<span class="done">Every location is answered. Thank you!</span>'}
+   </div><div class="tot"><b>${money(all)}</b>${g.locations.length} locations</div></div></section>
+   <main class="wrap">
+    <p class="meta" style="margin-top:18px">Open a location to review its lines, adjust or remove items and leave notes. Or approve every open location at once below.</p>
+    <div class="locs">${g.locations.map(l => `<button class="loc" data-loc="${l.id}"><span><b>${esc(l.store)}</b><small>${l.orderNo ? 'Order #' + esc(l.orderNo) + ' · ' : ''}${l.units ?? '–'} units</small></span><span class="lt"><b>${l.total !== null ? money(l.total) : ''}</b><small class="st ${l.approval ? 'ok' : l.skip ? 'rm' : ''}">${l.approval ? (l.approval.as === 'As-is' ? 'Approved' : 'Approved with edits') : esc(STAGE[l.stage] || '')}</small></span><span class="go">Review →</span></button>`).join('')}</div>
+    ${open.length ? `<section class="closing" style="grid-template-columns:1fr"><section><h2>Approve all ${open.length} open location${open.length === 1 ? '' : 's'}</h2>
+      <p class="meta">Uses any changes you've already made inside a location; everything else is approved as proposed.</p>
+      <div class="sign" id="signbox"><label class="f" for="sg">Sign to approve: type your full name</label><input type="text" id="sg" autocomplete="name" placeholder="Full name" value="${esc(myName)}">
+       <label class="meta" style="display:flex;gap:8px;align-items:flex-start;margin:10px 0 0"><input type="checkbox" id="auth" style="width:20px;height:20px;flex:none"> I'm authorized to approve these orders for ${esc(open.map(l => l.store).join(', '))}.</label></div>
+      <label class="meta" style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="fut" checked style="width:20px;height:20px"> Use my adjustments for future proposals too</label>
+      <button class="btn pri" id="allg">Sign and approve ${open.length} location${open.length === 1 ? '' : 's'} · ${money(sum)}</button></section></section>` : ''}
+    <p class="meta" style="margin:26px 0">Questions? ${esc(g.specialist || 'Your Sungrown VMI specialist')} (VMI).</p></main>`;
+  app.querySelectorAll('[data-loc]').forEach(b => b.onclick = guard(async () => { current = b.dataset.loc; const r = await api('buyer'); o = r.order; reasons = r.reasons || {}; load(); scrollTo({top: 0}); }));
+  $('#allg') && ($('#allg').onclick = guard(async () => {
+    const nm = ($('#sg').value || '').trim();
+    if (nm.split(/\s+/).length < 2 || nm.length < 4 || !$('#auth').checked) { $('#signbox').classList.add('need'); throw Error('To approve, type your full name and tick the box.'); }
+    myName = nm; try { localStorage.setItem('vmi-name', nm); } catch {}
+    grp = await api('buyer/group/approve', {signature: {name: nm, agree: true}, future: $('#fut').checked}); renderGroup(); flash(`Signed and approved ${grp.approved} location${grp.approved === 1 ? '' : 's'}. Thank you!`); scrollTo({top: 0});
+  }));
+}
+
 function load() { dec = {}; for (const r of o.rows) if (r.dec || r.note) dec[r.i] = {dec: r.dec || '', adj: r.adj, note: r.note || ''}; render(); }
 
 (async () => {
   if (staffOrder) {
     try { const m = await fetch('/api/vmi/me', {credentials: 'same-origin'}); if (!m.ok) throw Error(); const d = await m.json(); staffMe = d.staff; staffCsrf = staffMe.csrf; }
     catch { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>Sign in first</h1><p class="lede">Open the VMI Team page, sign in, then use Buyer page again.</p><p><a class="btn pri" href="/vmi/team/">VMI Team</a></p></main>`; return; }
+  }
+  else if (groupTok) {
+    try { grp = await api('buyer/group'); renderGroup(); }
+    catch (e) { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>We couldn't open these orders</h1><p class="lede">${esc(e.message)}</p></main>`; }
+    return;
   }
   else if (!/^[a-f0-9]{48}$/.test(link)) { app.innerHTML = `<main class="wrap" style="padding:60px 24px"><h1>This link is incomplete</h1><p class="lede">Open the order from the most recent Sungrown VMI email, or ask your Sungrown contact for a new link.</p></main>`; return; }
   try { const r = await api('buyer'); o = r.order; reasons = r.reasons || {}; load(); }

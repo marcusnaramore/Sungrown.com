@@ -191,3 +191,13 @@ tr.go{cursor:pointer}tr.go:hover td{background:var(--hi)}
 .sign input[type=text]{width:100%;max-width:360px;font-size:18px;font-family:inherit}
 .sign.need{outline:2px solid var(--orange)}
 @media(max-width:820px){.ln .v.lt{display:block;text-align:right}.ln{grid-template-columns:minmax(0,1fr) auto auto}}
+/* Buyer page: one buyer, several locations */
+.grpbar{background:var(--hi);border-bottom:1px solid var(--line);padding:10px 0;font-size:14px}
+.locs{display:grid;gap:10px;margin:14px 0 26px}
+.loc{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:14px;align-items:center;text-align:left;background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 16px;font:inherit;color:inherit;cursor:pointer}
+.loc:hover{border-color:var(--orange)}
+.loc small{display:block;color:var(--meta);font-size:13px;margin-top:2px}
+.loc .lt{text-align:right}.loc .st.ok{color:var(--ok)}.loc .st.rm{color:var(--red)}
+.loc .go{color:var(--meta);font-size:14px}
+@media(max-width:600px){.loc{grid-template-columns:1fr auto}.loc .go{display:none}}
+.grpstrip{margin:12px 0 4px;font-size:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.grpstrip a.tag{text-decoration:none;color:var(--ink)}.grpstrip a.tag:hover{border-color:var(--orange)}
