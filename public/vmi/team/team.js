@@ -36,10 +36,18 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { flash(
 /* ---------- view-only people (Marketing, Finance, new Sungrown sign-ins) ----------
    They see everything and can comment. The server enforces this too; here we just grey out what they can't use. */
 const ALWAYS = '[data-wk],[data-spec],[data-stat],#cm,#cm *,#out';
+let frozen = null, frozenWeek = null; // the finalized week's record, when the screen shows one
 function lock() {
+  if (frozen && me) {
+    app.querySelectorAll('#add,#planbtn,#copy2,label[for=po],#clearpo').forEach(f => f.remove());
+    if (!app.querySelector('.frozen')) app.insertAdjacentHTML('afterbegin', `<p class="warnbox frozen" style="margin-top:14px"><b>This week was finalized</b> by ${esc(frozen.by)} on ${esc(when(frozen.at))}. It's read-only: comments and the Cultivera steps still work. ${(me.roles || []).some(r => ['lead', 'manager'].includes(r)) ? '<button class="btn quiet sm" id="reopenwk">Reopen week</button>' : 'An Admin or manager can reopen it.'}</p>`);
+    app.querySelectorAll('button,input,select,textarea').forEach(el => { if (el.matches(ALWAYS + ',#keyed,[data-keyed],#confirmed,[data-conf],#reopenwk,#cpmail,#cp') || el.closest('#cm')) return; el.disabled = true; el.title = 'Week finalized'; });
+    const ro = $('#reopenwk'); if (ro && !ro.onclick) ro.onclick = guard(async () => { await api('week/reopen', {week: frozenWeek}); frozen = null; flash('Week reopened.'); await loadWeek(); route(); });
+    return;
+  }
   if (!me || !me.can || me.can.work) return;
   const keyOk = me.can.key;
-  app.querySelectorAll('#add').forEach(f => f.remove());
+  app.querySelectorAll('#add,label[for=po],#clearpo').forEach(f => f.remove());
   // Say so plainly: greyed-out buttons with no explanation look like a bug.
   if (!app.querySelector('.viewonly')) app.insertAdjacentHTML('afterbegin', `<p class="warnbox viewonly" style="margin-top:14px"><b>You're signed in as ${esc(me.email)}, which is view only.</b> You can see every order and comment, but not upload POs or send. An Admin can add this account to the VMI Specialist team on the Users page${(me.roles || []).includes('lead') ? ' (<a href="/admin/users/">open Users</a>)' : ''}.</p>`);
   app.querySelectorAll('button,input,select,textarea').forEach(el => {
@@ -123,6 +131,7 @@ async function route() {
   const [view, id] = (location.hash.slice(1) || 'board').split('/');
   await loadWeek();
   nav.innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${view === k ? 'on' : ''}">${l}${k === 'due' ? `<b>${data.orders.filter(o => open(o) || notSent(o)).length}</b>` : k === 'key' && data.orders.some(o => toKey(o) || toConfirm(o)) ? `<b>${data.orders.filter(o => toKey(o) || toConfirm(o)).length}</b>` : ''}</a>`).join('');
+  frozen = ['board', 'due', 'reminders', 'key', 'plan', 'group'].includes(view) || !view ? data?.final || null : frozen; frozenWeek = week;
   ({board, due, reminders, key: keyView, accounts, help: guard(helpView), plan: guard(planView), group: guard(() => groupView(decodeURIComponent(id || ''))), order: () => orderView(id)}[view] || board)();
   app.focus({preventScroll: true});
 }
@@ -182,6 +191,21 @@ async function planView() {
 }
 function bindUpload() {
   const f = $('#plancsv'); if (f) f.onchange = guard(async () => { const file = f.files[0]; if (!file) return; if (file.size > 2000000) throw Error('That file is too big for a plan.'); planCsvText = await file.text(); planView(); });
+}
+
+// Close out a week so nobody works it by accident later.
+function finalizePanel() {
+  if (!data || data.final || !me?.can?.work || !data.orders.length) return;
+  const os = data.orders, waiting = os.filter(open), unsent = os.filter(notSent), cult = os.filter(o => toKey(o) || toConfirm(o));
+  app.insertAdjacentHTML('beforeend', `<section class="step" id="finalize" style="margin-top:30px"><h3>Finalize the week of ${esc(label(week))}</h3>
+   <p class="meta">Makes this week read-only so nobody works it by accident later. Comments and the Cultivera steps still work, and buyers can no longer change their orders. An Admin or manager can reopen it.</p>
+   <p class="meta">${waiting.length} waiting on the buyer · ${unsent.length} not sent · ${cult.length} still to finish in Cultivera</p>
+   ${waiting.length ? `<label class="meta" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="fincancel" checked style="width:18px;height:18px"> Cancel the ${waiting.length} still waiting on the buyer (reason: buyer didn't respond)</label>` : ''}
+   <div class="actions"><button class="btn quiet" id="finbtn">Finalize week</button></div></section>`);
+  $('#finbtn').onclick = guard(async () => {
+    const b = $('#finbtn'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to finalize the week of ' + label(week); return; }
+    const r = await api('week/finalize', {week, cancelUnanswered: !!$('#fincancel')?.checked}); flash(`Week finalized${r.final.cancelled ? `; ${r.final.cancelled} unanswered order${r.final.cancelled === 1 ? '' : 's'} cancelled` : ''}.`); await loadWeek(); route();
+  });
 }
 
 // Buyers who look after several locations this week (same buyer emails): send those together.
@@ -250,7 +274,7 @@ function board() {
    <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Specialist</th><th>Rep</th><th class="n">PO total</th><th>Status</th><th>Sent</th><th>Next step</th><th></th></tr></thead><tbody>
    ${list.map(o => `<tr class="go" data-id="${o.id}"><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a>${o.auto ? ' <span class="meta">auto-approve</span>' : ''}${o.lead ? `<br><span class="meta">Lead ${money(o.lead.value)}${o.lead.type ? ' · ' + esc(o.lead.type) : ''}</span>` : ''}</td><td data-l="Specialist">${esc(o.specialist?.name || '')}</td><td data-l="Rep">${esc(o.rep)}</td><td class="n" data-l="PO total">${money(o.total)}</td><td data-l="Status">${chip(o)}</td><td data-l="Sent" class="meta">${esc(when(o.sent?.at))}</td><td data-l="Next">${nextStep(o)}</td><td>${buyerPage(o)}</td></tr>`).join('')}
    </tbody></table></div>` : `<p class="lede">Add each store you're building this week, or copy the list from two weeks ago for biweekly stores.</p>`}`;
-  groupsPanel();
+  groupsPanel(); finalizePanel();
   bindWeek();
   app.querySelectorAll('[data-spec]').forEach(b => b.onclick = () => { fSpec = b.dataset.spec; board(); });
   app.querySelectorAll('[data-stat]').forEach(b => b.onclick = () => { fStat = b.dataset.stat; board(); });
@@ -279,6 +303,7 @@ const SHOW_RECOMMENDATION = false;
 async function orderView(id) {
   let n = 0; const step = () => ++n;
   const {order: o, detail: d} = await api('order/' + id);
+  frozen = (data && data.week === o.week ? data : await api('week?w=' + o.week)).final || null; frozenWeek = o.week;
   const sent = !!o.sent, closed = ['approved', 'skipped', 'cancelled'].includes(o.status);
   const rows = d.rows;
   app.innerHTML = `<p><a href="#board">← Week of ${label(o.week)}</a></p>
@@ -289,7 +314,7 @@ async function orderView(id) {
      <div class="actions"><label class="btn quiet" for="rec">${o.rec ? 'Replace CSV' : 'Upload Order Assistant CSV'}</label><input type="file" id="rec" accept=".csv,text/csv" hidden>${o.rec ? `<span class="meta">${esc(o.rec.by)}, ${esc(when(o.rec.at))}</span>` : ''}</div></section>` : ''}
     <section class="step"><h3><em>${step()}</em>Cultivera PO ${o.po ? `<span class="done">${o.po.lines} lines · ${o.po.units} units · ${money(o.po.total)}</span>` : ''}</h3>
      <p class="meta">Build the order in Cultivera, download the purchase order PDF and upload it here. The buyer sees exactly what's on it.</p>
-     <div class="actions"><label class="btn ${o.po ? 'quiet' : 'pri'}" for="po">${o.po ? 'Replace PO' : 'Upload Cultivera PO (PDF)'}</label><input type="file" id="po" accept="application/pdf,.pdf" hidden>${o.po ? `<span class="meta">${esc(o.po.file)} · ${esc(o.po.by)}, ${esc(when(o.po.at))}</span>` : ''}</div>
+     <div class="actions"><label class="btn ${o.po ? 'quiet' : 'pri'}" for="po">${o.po ? 'Replace PO' : 'Upload Cultivera PO (PDF)'}</label><input type="file" id="po" accept="application/pdf,.pdf" hidden>${o.po && !o.approval ? '<button class="btn quiet" id="clearpo" type="button">Clear PO</button>' : ''}${o.po ? `<span class="meta">${esc(o.po.file)} · ${esc(o.po.by)}, ${esc(when(o.po.at))}</span>` : ''}</div>
      <div id="powarn"></div>
      ${rows.length ? `<div class="scroll" style="margin-top:12px"><table><thead><tr><th>Product</th><th class="n">Rec.</th><th class="n">${o.po ? 'PO' : 'Proposed'}</th><th>Buyer</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.strain)}<div class="meta">${esc(r.brand)} · ${esc(r.line)}</div></td><td class="n">${r.rec ?? '–'}</td><td class="n"><b>${r.units}</b>${r.rec !== null && r.rec !== r.units ? '<div class="meta">differs</div>' : ''}</td><td>${r.dec === 'adj' ? `<span class="state adj">Adjusted to ${r.adj}</span>` : r.dec === 'rm' ? '<span class="state rm">Removed</span>' : r.dec === 'ok' ? '<span class="state ok">Approved</span>' : '<span class="meta">–</span>'}${r.note ? `<div class="meta">“${esc(r.note)}”</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>
     <section class="step"><h3><em>${step()}</em>Buyer and note</h3>
@@ -331,6 +356,11 @@ async function orderView(id) {
   const send = async resend => { const r = await api(`order/${id}/send`, {resend}); await reload(); $('#link').innerHTML = `<p class="meta" style="margin-top:12px">${r.emailed ? 'Emailed. ' : 'Email is off, so nothing was emailed. '}Buyer link (private, replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(r.link).then(() => flash('Link copied.'), () => { $('#lk').select(); }); flash(r.order.status === 'approved' ? 'Sent and auto-approved.' : 'Proposal sent.'); };
   $('#send') && ($('#send').onclick = guard(() => send(false)));
   api('groups?w=' + o.week).then(r => { const g = r.groups.find(x => x.orders.some(y => y.id === id)); const box = $('#grouphint'); if (g && box) box.innerHTML = `<p class="warnbox" style="margin-top:12px"><b>${esc(g.buyerName || 'This buyer')}</b> also buys for ${g.orders.length - 1} other ${esc(g.name)} location${g.orders.length === 2 ? '' : 's'} this week. <a href="#group/${encodeURIComponent(g.key)}"><b>Send them together</b></a>: one email, every PO attached, one page to approve them all.</p>`; }).catch(() => {});
+  $('#clearpo') && ($('#clearpo').onclick = guard(async () => {
+    const b = $('#clearpo');
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = sent ? 'Click again: clears the PO and stops the buyer link' : 'Click again to clear the PO'; return; }
+    await api(`order/${id}/clearpo`, {updated: o.updated}); flash('PO cleared. The order is back to Ready to build.'); reload();
+  }));
   $('#spx') && ($('#spx').onchange = guard(async () => { const p = specPick($('#spx').value); if (!p) return; await api(`order/${id}/edit`, {updated: o.updated, specialist: p.email, specialistName: p.name}); flash(`Reassigned to ${p.name}.`); reload(); }));
   $('#manual') && ($('#manual').onclick = guard(() => sendManual(false)));
   $('#remanual') && ($('#remanual').onclick = guard(() => sendManual(true)));

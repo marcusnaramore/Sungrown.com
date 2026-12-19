@@ -35,6 +35,9 @@ This is the home base for VMI: assignments, order status, sending orders to buye
 7. **Put it into Cultivera.** The **Cultivera** tab lists every approved order and the exact line changes to make. Click **Approval / edits input to Cultivera** when done.
 8. **Mark it approved on Cultivera** (also on the Cultivera tab) once the order is approved there. That's the last step.
 9. **Wednesday and Thursday:** use the **Reminders** tab to nudge buyers who haven't answered.
+10. **Finalize the week** once Thursday's last call has passed (bottom of the Board). It can cancel the orders still waiting on a buyer ("buyer didn't respond") and makes the week read-only, so nobody works an old week by accident. Comments and the Cultivera steps still work. An Admin or manager can reopen it.
+
+Uploaded the wrong PO, or a test file? **Clear PO** (next to Replace PO) takes it off the order and puts it back to Ready to build. If it was already sent, the buyer's link stops working.
 
 ## The six statuses
 

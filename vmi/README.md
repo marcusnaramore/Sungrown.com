@@ -135,3 +135,8 @@ Optional: `VMI_MAILBOX` (default vmi@sungrown.com), `VMI_FROM`, `VMI_REPLY_TO`.
 ## One buyer, several locations (December 18, 2026)
 
 Orders in the same week with the same buyer email(s) form a group (`groupKey`). The Board lists groups; `#group/<key>` sends every built or sent location together: one email (or "Send it myself" draft) with all PO PDFs and one link, `/vmi/order/#g<token>`. The token's hash lives in `vmi_groups` (migration 0011) with the order ids and a 21-day expiry. On that page the buyer sees each location (its own normal order page, opened with `x-vmi-group` + `x-vmi-order`) and can **sign once to approve every open location**, keeping any edits already saved per location. Reminders for grouped orders go out once per group with a fresh group link. Sending a location on its own later takes it out of the group.
+
+## Clear PO and finalized weeks (December 19, 2026)
+
+- `order/:id/clearpo` removes the PO (and its stored PDF), clears saved buyer decisions and the send, and puts the order back to Ready to build. If it had been sent, the buyer link is revoked. Not allowed once approved.
+- `week/finalize {week, cancelUnanswered}` stores `configuration['vmi_week_final:<week>']` and can cancel every order still at "Order sent" with "Buyer didn't respond". A finalized week refuses staff changes (assign, send, edit, reminders, group send) except comments and Cultivera steps 5 and 6, and refuses every buyer change. `week/reopen` (Admins and managers) removes the mark.

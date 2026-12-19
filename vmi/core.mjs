@@ -178,6 +178,19 @@ function signatureFrom(req, b) {
   return {name: sn, at: now(), ip: clean(req.headers.get('cf-connecting-ip') || '', 64), device: clean(req.headers.get('user-agent') || '', 160)};
 }
 
+/* ---------- finalized weeks ----------
+   Once a week is finalized, its orders are read-only for the team (comments and the Cultivera steps 5 and 6
+   still work, since those happen afterwards) and buyers can no longer change them. Admins and managers reopen it. */
+const weekKey = w => 'vmi_week_final:' + w;
+async function weekFinal(env, week) {
+  const r = await q(env, 'SELECT data FROM configuration WHERE key=?', weekKey(week)).first().catch(() => null);
+  return r ? JSON.parse(r.data) : null;
+}
+async function guardWeek(env, week) {
+  const f = await weekFinal(env, week);
+  if (f) fail(`The week of ${shortDate(week)} was finalized by ${f.by}. Reopen it on the Board to change anything.`, 409);
+}
+
 /* ---------- one buyer, several locations ----------
    Stores that share the same buyer email(s) in a week form a group (Happy Crop Shoppe, Apex, Kush21…).
    The team can send them together: one email, every PO attached, one private link that opens all locations.
@@ -392,7 +405,7 @@ export async function handle(req, env) {
         group = {id: g.id, name: g.name, week: g.week, ids: JSON.parse(g.ids), ...JSON.parse(g.data || '{}')};
         if (group.expires && Date.parse(group.expires) < Date.now()) fail('This order link has expired. Ask your Sungrown contact for a new one.', 410);
         if (path === 'buyer/group' && req.method === 'GET') return json(await groupView(env, group, true));
-        if (path === 'buyer/group/approve' && req.method === 'POST') return json(await approveGroup(env, req, group, await body()));
+        if (path === 'buyer/group/approve' && req.method === 'POST') { if (await weekFinal(env, group.week)) fail('Ordering for this week has closed. Contact your Sungrown rep if something needs to change.', 409); return json(await approveGroup(env, req, group, await body())); }
         if (!group.ids.includes(asOrder)) fail('That location is not part of this link.', 404);
         o = await load(env, asOrder);
       } else if (asOrder) {
@@ -419,6 +432,7 @@ export async function handle(req, env) {
         const f = o.po?.fileId && await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first(); if (!f) fail('No PO file is attached.', 404);
         return new Response(Uint8Array.from(atob(f.data), c => c.charCodeAt(0)), {headers: {'content-type': 'application/pdf', 'content-disposition': `inline; filename="${f.name.replace(/"/g, '')}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff'}});
       }
+      if (req.method === 'POST' && await weekFinal(env, o.week)) fail('Ordering for this week has closed. Contact your Sungrown rep if something needs to change.', 409);
       const b = await body(); const who = staffer ? `${staffer.name} (for ${o.buyerName || 'the buyer'})` : clean(b.name, 80) || o.buyerName || 'Buyer';
       if (!staffer) o.lastBuyer = now();
       if (path === 'buyer/decide' && req.method === 'POST') {
@@ -459,7 +473,27 @@ export async function handle(req, env) {
       if (need && !can[need]) fail(need === 'key' ? 'Your team cannot mark orders as keyed in.' : 'View only: you can see orders and comment. An Admin can add you to the VMI Specialist team on the Users page.', 403);
     }
     if (path === 'me') return json({staff: me, email: emailEnabled(env), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live'});
-    if (path === 'reminders' && req.method === 'POST') return json(await reminders(env, url, s, await body()));
+    if (path === 'week/finalize' && req.method === 'POST') {
+      const b = await body(), week = weekOf(b.week);
+      if (await weekFinal(env, week)) fail('This week is already finalized.', 409);
+      const {results} = await q(env, 'SELECT * FROM vmi_orders WHERE week=?', week).all();
+      let cancelled = 0;
+      if (b.cancelUnanswered) for (const r of results) {
+        const o = {id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated};
+        if (stageOf(o) !== 'sent') continue;
+        cancelOrder(o, 'no-response', '', me.name); await save(env, o); await event(env, o.id, me.name, 'staff', 'cancelled', o.skip.reason + ' (week finalized)'); cancelled++;
+      }
+      const data = {at: now(), by: me.name, cancelled};
+      await q(env, 'INSERT INTO configuration(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data', weekKey(week), JSON.stringify(data)).run();
+      return json({ok: true, final: data});
+    }
+    if (path === 'week/reopen' && req.method === 'POST') {
+      if (!roles.some(r => ['lead', 'manager'].includes(r))) fail('Only Admins and managers can reopen a finalized week.', 403);
+      const week = weekOf((await body()).week);
+      await q(env, 'DELETE FROM configuration WHERE key=?', weekKey(week)).run();
+      return json({ok: true});
+    }
+    if (path === 'reminders' && req.method === 'POST') { const b = await body(); await guardWeek(env, weekOf(b.week)); return json(await reminders(env, url, s, b)); }
     if (path === 'demo-seed' && req.method === 'POST') { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
 
     if (path === 'people' && req.method === 'GET') {
@@ -479,11 +513,11 @@ export async function handle(req, env) {
     if (path === 'week' && req.method === 'GET') {
       const week = weekOf(url.searchParams.get('w'));
       const {results} = await q(env, 'SELECT * FROM vmi_orders WHERE week=? ORDER BY store', week).all();
-      return json({week, deadline: deadline(week), lastCall: lastCall(week), lateAfter: lateAfter(week), orders: results.map(r => staffView({id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated}))});
+      return json({week, deadline: deadline(week), lastCall: lastCall(week), lateAfter: lateAfter(week), final: await weekFinal(env, week), orders: results.map(r => staffView({id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated}))});
     }
 
     if (path === 'assign' && req.method === 'POST') {
-      const b = await body(); const week = weekOf(b.week); const rows = Array.isArray(b.rows) ? b.rows.slice(0, 300) : [];
+      const b = await body(); const week = weekOf(b.week); await guardWeek(env, week); const rows = Array.isArray(b.rows) ? b.rows.slice(0, 300) : [];
       const existing = new Set((await q(env, 'SELECT store FROM vmi_orders WHERE week=?', week).all()).results.map(r => r.store.toLowerCase()));
       let added = 0;
       for (const row of rows) {
@@ -507,7 +541,7 @@ export async function handle(req, env) {
       } catch (e) { fail(e.message || 'The test email did not send.', 502); }
     }
     if (path === 'groups' && req.method === 'GET') { const w = weekOf(url.searchParams.get('w')), stats = {}, gs = await weekGroups(env, w, stats); return json({week: w, ...stats, groups: gs.map(g => ({key: g.key, name: g.name, buyers: g.buyers, buyerName: g.buyerName, orders: g.orders.map(groupRow)}))}); }
-    if (path === 'group/send' && req.method === 'POST') return json(await sendGroup(env, url, me, await body()));
+    if (path === 'group/send' && req.method === 'POST') { const b = await body(); await guardWeek(env, weekOf(b.week)); return json(await sendGroup(env, url, me, b)); }
     if (path === 'contacts' && req.method === 'GET') return json(await contactStatus(env));
     if (path === 'contacts/sync' && req.method === 'POST') return json(await syncContacts(env, me, await body()));
     if ((path === 'plan/preview' || path === 'plan/import') && req.method === 'POST') return json(await importPlan(env, me, await body(), path === 'plan/import'));
@@ -524,6 +558,7 @@ export async function handle(req, env) {
     const m = path.match(/^order\/([0-9a-f-]{36})(?:\/([a-z-]+))?$/);
     if (!m) fail('Not found.', 404);
     let o = await withContact(env, await load(env, m[1])); const action = m[2] || '';
+    if (req.method !== 'GET' && !['comment', 'keyed', 'confirmed'].includes(action)) await guardWeek(env, o.week);
     if (!action && req.method === 'GET') {
       const evs = await events(env, o.id);
       return json({order: staffView(o), detail: {rows: applyDecisions(o).rows, summary: summary(o), rules: o.rules || '', events: evs, recLines: o.rec?.lines || [], poLines: o.po?.lines || []}});
@@ -587,6 +622,18 @@ export async function handle(req, env) {
       return json({...data, link, emailed: !!result.sent, draft});
     }
     if (action === 'comment') { const text = clean(b.text, 2000); if (!text) fail('Write a comment first.'); await event(env, o.id, me.name, 'staff', 'comment', text); return reply(); }
+    if (action === 'clearpo') {
+      // Take an uploaded PO off the order (a test file, the wrong store's PO). If it was already sent, the buyer's link stops working.
+      if (o.approval) fail('This order is already approved. Reopen it before clearing the PO.', 409);
+      if (!o.po) fail('There is no PO on this order.');
+      const was = o.po.file || 'the PO', wasSent = !!o.sent;
+      if (o.po.fileId) await q(env, 'DELETE FROM vmi_files WHERE id=?', o.po.fileId).run();
+      o.po = null; o.decisions = {}; o.sent = null; o.groupId = null; o.viewed = null; if (stageOf(o) !== 'cancelled') o.status = 'assigned';
+      o = await save(env, o, b.updated);
+      if (wasSent) await q(env, 'UPDATE vmi_orders SET link_hash=NULL WHERE id=?', o.id).run();
+      await event(env, o.id, me.name, 'staff', 'history', `Cleared the PO (${was})${wasSent ? '; the buyer link sent earlier no longer works' : ''}`);
+      return reply();
+    }
     if (action === 'confirmed') { if (!o.keyed) fail('Input the approval or edits into Cultivera first.'); o.confirmed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Marked approved on Cultivera'); return reply(); }
     if (action === 'keyed') { if (!o.approval) fail('The buyer has not approved yet.'); o.keyed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Approval / edits input to Cultivera'); return reply(); }
     if (action === 'status') {

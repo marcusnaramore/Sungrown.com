@@ -331,3 +331,25 @@ test('Included Stores in the contact tab beats name guessing', async () => {
   assert.equal(matchContact('The Happy Crop Shoppe - Wenatchee', contacts).name, 'Happy Crop Shoppe');
   assert.equal(matchContact("Dank's Warehouse - Tacoma", contacts).how, 'listed');
 });
+
+test('clear a PO, and finalize a week so nobody works it by accident', async () => {
+  const t = setup(), auth = await t.login('vmi'), lead = await t.login('lead'), week = weekOf();
+  await t.vmi('assign', {week, rows: [{store: 'Test Upload - Fictional'}, {store: 'Waiting - Fictional'}]}, auth);
+  let [a, w] = (await t.vmi('week?w=' + week, undefined, auth)).body.orders.sort((x, y) => x.store.localeCompare(y.store));
+  a = (await t.vmi(`order/${a.id}/po`, {updated: a.updated, fileName: 'dummy.pdf', pdf: fakePO(LINES).toString('base64')}, auth)).body.order; assert.equal(a.stage, 'built');
+  a = (await t.vmi(`order/${a.id}/clearpo`, {updated: a.updated}, auth)).body.order; assert.equal(a.stage, 'build'); assert.equal(a.po, null);
+  assert.equal((await t.vmi(`order/${a.id}/clearpo`, {updated: a.updated}, auth)).status, 400);
+  w = (await t.vmi(`order/${w.id}/po`, {updated: w.updated, fileName: 'po.pdf', pdf: fakePO(LINES).toString('base64')}, auth)).body.order;
+  const sent = await t.vmi(`order/${w.id}/send`, {manual: true}, auth); const tok = sent.body.link.split('#')[1];
+  // finalize: unanswered orders cancelled, then everything is read-only
+  const fin = await t.vmi('week/finalize', {week, cancelUnanswered: true}, auth); assert.equal(fin.status, 200); assert.equal(fin.body.final.cancelled, 1);
+  assert.ok((await t.vmi('week?w=' + week, undefined, auth)).body.final);
+  assert.equal((await t.vmi('assign', {week, rows: [{store: 'Late Add - Fictional'}]}, auth)).status, 409);
+  a = (await t.vmi('order/' + a.id, undefined, auth)).body.order;
+  assert.equal((await t.vmi(`order/${a.id}/edit`, {updated: a.updated, note: 'x'}, auth)).status, 409);
+  assert.equal((await t.vmi(`order/${a.id}/comment`, {text: 'Still fine to comment'}, auth)).status, 200);
+  assert.equal((await t.vmi('buyer/comment', {text: 'hi'}, null, {'x-vmi-link': tok})).status, 409, 'buyers can no longer change a finalized week');
+  assert.equal((await t.vmi('week/reopen', {week}, auth)).status, 403, 'specialists cannot reopen');
+  assert.equal((await t.vmi('week/reopen', {week}, lead)).status, 200);
+  assert.equal((await t.vmi(`order/${a.id}/edit`, {updated: a.updated, note: 'x'}, auth)).status, 200);
+});
