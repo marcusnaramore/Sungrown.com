@@ -302,3 +302,17 @@ test('one buyer, several locations: send together, one link, approve all', async
   assert.equal(n2.approval.as, 'With edits', 'the saved adjustment was kept'); assert.ok(n2.approval.signature.fingerprint);
   assert.equal((await G2('buyer/group/approve', {signature: {name: 'Robin Fictional', agree: true}})).status, 409);
 });
+
+test('specialist picker and reassigning a store', async () => {
+  const t = setup(), auth = await t.login('vmi'), lead = await t.login('lead'), week = weekOf();
+  await t.vmi('plan/import', {from: week, csv: `Week,Proposal Monday,Store,VMI specialist,Lead value\nW1,${week},Plan Store - Fictional,Avery,$100`}, auth);
+  const ppl = (await t.vmi('people', undefined, auth)).body.specialists;
+  assert.ok(ppl.some(p => p.email === 'vmi@demo.example')); assert.ok(ppl.some(p => p.email === 'lead@demo.example'));
+  assert.ok(ppl.some(p => p.name === 'Avery' && p.nameOnly && p.email === ''), 'lead-engine names not on the Users page are offered by name');
+  await t.vmi('assign', {week, rows: [{store: 'Manual Store - Fictional', specialist: '', specialistName: 'Avery'}]}, lead);
+  let o = (await t.vmi('week?w=' + week, undefined, auth)).body.orders.find(x => x.store === 'Manual Store - Fictional');
+  assert.deepEqual(o.specialist, {email: '', name: 'Avery'}, 'a name-only pick is kept, not swapped for whoever added it');
+  const r = await t.vmi(`order/${o.id}/edit`, {updated: o.updated, specialist: 'vmi@demo.example', specialistName: 'Jordan · VMI specialist'}, lead);
+  assert.equal(r.status, 200); assert.equal(r.body.order.specialist.email, 'vmi@demo.example');
+  assert.ok(r.body.detail.events.some(e => /Reassigned from Avery to Jordan/.test(e.text)));
+});

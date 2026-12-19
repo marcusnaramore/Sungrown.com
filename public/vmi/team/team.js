@@ -222,6 +222,11 @@ function draftPanel(m, link) {
   $('#cp').onclick = () => navigator.clipboard.writeText(link).then(() => flash('Link copied.'));
 }
 
+// Specialist picker: Users-page people who do VMI work, plus names from the lead engine not set up yet.
+const specList = () => people.specialists.length ? people.specialists : [{email: me.email, name: me.name}];
+const specOptions = (sel, selName) => specList().map((p, i) => `<option value="${i}" ${(p.email && p.email === sel) || (!p.email && selName && p.name === selName) ? 'selected' : ''}>${esc(p.name)}${p.nameOnly ? ' (not on Users page yet)' : ''}</option>`).join('');
+const specPick = v => specList()[Number(v)];
+
 function board() {
   const os = data.orders; const specs = [...new Set(os.map(o => o.specialist?.name).filter(Boolean))].sort();
   const list = os.filter(o => (fSpec === 'All' || o.specialist?.name === fSpec) && (fStat === 'All' || (fStat === 'Open' ? open(o) : fStat === 'To do' ? (notSent(o) || toKey(o) || toConfirm(o)) : true)));
@@ -235,7 +240,7 @@ function board() {
    <div class="legend">${ORDER.filter(n).map(k => `<span style="--c:${COLOR[k]}">${STATUS[k]} ${n(k)}</span>`).join('')}</div>
    <div class="stats"><div class="stat"><b>${money(os.reduce((a, o) => a + (o.total || 0), 0))}</b><span>on POs this week</span></div><div class="stat"><b>${money(approved.reduce((a, o) => a + (o.approval?.total ?? o.total ?? 0), 0))}</b><span>approved</span></div><div class="stat"><b>${os.filter(notSent).length}</b><span>not sent yet</span></div><div class="stat"><b>${os.filter(o => toKey(o) || toConfirm(o)).length}</b><span>to finish in Cultivera</span></div></div>${funnel(os)}` : ''}
    <form class="add" id="add"><div><label class="f" for="st">Add a store to this week</label><input id="st" type="text" list="stores" placeholder="Store name, as in 5RD" autocomplete="off" required><datalist id="stores">${(people.stores || []).map(s => `<option value="${esc(s.name)}">`).join('')}${(people.accounts || []).map(a => `<option value="${esc(a.store)}">`).join('')}</datalist></div>
-    <div><label class="f" for="sp">Specialist</label><select id="sp">${(people.specialists.length ? people.specialists : [me]).map(p => `<option value="${esc(p.email)}" ${p.email === me.email ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+    <div><label class="f" for="sp">Specialist</label><select id="sp">${specOptions(me.email)}</select>${specList().some(p => p.nameOnly) ? '<small class="meta" style="display:block;margin-top:4px">Names marked "not on Users page yet" can\'t sign in until an Admin adds them as VMI Specialist.</small>' : ''}</div>
     <div class="actions" style="margin:0"><button class="btn pri" type="submit">Add</button><button class="btn quiet" type="button" id="copy2">Copy from 2 weeks ago</button><button class="btn" type="button" id="planbtn">Import plan from lead engine</button></div></form>
    ${os.length ? `<div class="bar"><div class="seg" role="group" aria-label="Specialist">${['All', ...specs].map(x => `<button data-spec="${esc(x)}" class="${fSpec === x ? 'on' : ''}">${esc(x.split(' ')[0])}</button>`).join('')}</div><div class="seg" role="group" aria-label="Show">${['All', 'Open', 'To do'].map(x => `<button data-stat="${x}" class="${fStat === x ? 'on' : ''}">${x}</button>`).join('')}</div></div>
    <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Specialist</th><th>Rep</th><th class="n">PO total</th><th>Status</th><th>Sent</th><th>Next step</th><th></th></tr></thead><tbody>
@@ -247,7 +252,7 @@ function board() {
   app.querySelectorAll('[data-stat]').forEach(b => b.onclick = () => { fStat = b.dataset.stat; board(); });
   app.querySelectorAll('tr.go').forEach(r => r.onclick = e => { if (!e.target.closest('a')) location.hash = '#order/' + r.dataset.id; });
   const store = $('#st'), sp = $('#sp');
-  $('#add').onsubmit = guard(async e => { e.preventDefault(); const p = people.specialists.find(x => x.email === sp.value) || me; const rep = (people.stores || []).find(s => s.name === store.value)?.rep || ''; const r = await api('assign', {week, rows: [{store: store.value, specialist: p.email, specialistName: p.name, rep}]}); flash(r.added ? 'Added.' : 'Already on this week, or paused under Accounts.'); route(); });
+  $('#add').onsubmit = guard(async e => { e.preventDefault(); const p = specPick(sp.value) || me; const rep = (people.stores || []).find(s => s.name === store.value)?.rep || ''; const r = await api('assign', {week, rows: [{store: store.value, specialist: p.email, specialistName: p.name, rep}]}); flash(r.added ? 'Added.' : 'Already on this week, or paused under Accounts.'); route(); });
   $('#planbtn').onclick = () => { planCsvText = null; location.hash = '#plan'; };
   $('#copy2').onclick = guard(async () => { const prev = await api('week?w=' + day(week, -14)); if (!prev.orders.length) return flash('Nothing was assigned two weeks ago.', true); const r = await api('assign', {week, rows: prev.orders.map(o => ({store: o.store, specialist: o.specialist?.email, specialistName: o.specialist?.name, rep: o.rep}))}); flash(`Copied ${r.added} store${r.added === 1 ? '' : 's'}. Paused accounts were left out.`); route(); });
 }
@@ -273,7 +278,7 @@ async function orderView(id) {
   const sent = !!o.sent, closed = ['approved', 'skipped', 'cancelled'].includes(o.status);
   const rows = d.rows;
   app.innerHTML = `<p><a href="#board">← Week of ${label(o.week)}</a></p>
-   <div class="head"><div><h1>${esc(o.store)}</h1><p class="meta" style="margin-top:6px">${esc(o.specialist?.name || '')}${o.rep ? ' · rep ' + esc(o.rep) : ''}${o.po?.orderNo ? ' · Cultivera #' + esc(o.po.orderNo) : ''}</p></div><div>${chip(o)}</div></div>
+   <div class="head"><div><h1>${esc(o.store)}</h1><p class="meta" style="margin-top:6px"><label for="spx">Specialist</label> <select id="spx" class="inline">${specList().some(p => (p.email && p.email === o.specialist?.email) || (!p.email && p.name === o.specialist?.name)) ? '' : `<option value="cur" selected>${esc(o.specialist?.name || 'Nobody')}</option>`}${specOptions(o.specialist?.email, o.specialist?.name)}</select>${o.rep ? ' · rep ' + esc(o.rep) : ''}${o.po?.orderNo ? ' · Cultivera #' + esc(o.po.orderNo) : ''}</p></div><div>${chip(o)}</div></div>
    <div class="cols"><div>
     ${SHOW_RECOMMENDATION ? `<section class="step"><h3><em>${step()}</em>Order Assistant recommendation ${o.rec ? `<span class="done">${o.rec.selected} products · ${o.rec.units} units</span>` : ''}</h3>
      <p class="meta">Optional, but it's what gives buyers the "why". In the dashboard's Order Assistant, pick the store and use Download CSV.</p>
@@ -322,6 +327,7 @@ async function orderView(id) {
   const send = async resend => { const r = await api(`order/${id}/send`, {resend}); await reload(); $('#link').innerHTML = `<p class="meta" style="margin-top:12px">${r.emailed ? 'Emailed. ' : 'Email is off, so nothing was emailed. '}Buyer link (private, replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(r.link).then(() => flash('Link copied.'), () => { $('#lk').select(); }); flash(r.order.status === 'approved' ? 'Sent and auto-approved.' : 'Proposal sent.'); };
   $('#send') && ($('#send').onclick = guard(() => send(false)));
   api('groups?w=' + o.week).then(r => { const g = r.groups.find(x => x.orders.some(y => y.id === id)); const box = $('#grouphint'); if (g && box) box.innerHTML = `<p class="warnbox" style="margin-top:12px"><b>${esc(g.buyerName || 'This buyer')}</b> also buys for ${g.orders.length - 1} other ${esc(g.name)} location${g.orders.length === 2 ? '' : 's'} this week. <a href="#group/${encodeURIComponent(g.key)}"><b>Send them together</b></a>: one email, every PO attached, one page to approve them all.</p>`; }).catch(() => {});
+  $('#spx') && ($('#spx').onchange = guard(async () => { const p = specPick($('#spx').value); if (!p) return; await api(`order/${id}/edit`, {updated: o.updated, specialist: p.email, specialistName: p.name}); flash(`Reassigned to ${p.name}.`); reload(); }));
   $('#manual') && ($('#manual').onclick = guard(() => sendManual(false)));
   $('#remanual') && ($('#remanual').onclick = guard(() => sendManual(true)));
   $('#resend') && ($('#resend').onclick = guard(() => send(true)));

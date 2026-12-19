@@ -467,7 +467,13 @@ export async function handle(req, env) {
       let stores = [];
       try { stores = (await q(env, 'SELECT name,rep,route FROM stores ORDER BY name').all()).results; } catch {}
       const accts = (await q(env, 'SELECT store,data FROM vmi_accounts').all()).results.map(r => ({store: r.store, ...JSON.parse(r.data)}));
-      return json({specialists: people.filter(p => p.roles.includes('vmi') || p.roles.includes('lead')), people, stores, accounts: accts});
+      // Who can own a store: anyone on the Users page who does VMI work, plus specialists the lead engine named
+      // who aren't on the Users page yet (kept by name until an Admin adds them).
+      const specialists = people.filter(p => p.roles.some(r => ['vmi', 'lead', 'manager'].includes(r))).map(({email, name}) => ({email, name}));
+      const first = s => String(s || '').toLowerCase().split(/[\s·]+/)[0];
+      const recent = (await q(env, 'SELECT data FROM vmi_orders WHERE week>=?', addDays(weekOf(), -28)).all()).results.map(r => JSON.parse(r.data).specialist).filter(s => s && !s.email && s.name);
+      for (const s of recent) if (!specialists.some(p => first(p.name) === first(s.name))) specialists.push({email: '', name: s.name, nameOnly: true});
+      return json({specialists, people, stores, accounts: accts});
     }
 
     if (path === 'week' && req.method === 'GET') {
@@ -484,7 +490,7 @@ export async function handle(req, env) {
         const store = clean(row.store, 160); if (!store || existing.has(store.toLowerCase())) continue;
         const acct = await account(env, store);
         if (acct.pauseUntil && acct.pauseUntil > week) continue;
-        const o = {specialist: {email: clean(row.specialist, 254) || me.email, name: clean(row.specialistName, 120) || clean(row.specialist, 120) || me.name}, rep: clean(row.rep, 120) || acct.rep || '', buyerName: acct.buyerName || '', buyers: addresses(acct.buyers || []), cc: addresses(acct.cc || []), rules: acct.rules || '', auto: !!acct.auto, decisions: {}};
+        const o = {specialist: row.specialist || row.specialistName ? {email: clean(row.specialist, 254), name: clean(row.specialistName, 120) || clean(row.specialist, 120)} : {email: me.email, name: me.name}, rep: clean(row.rep, 120) || acct.rep || '', buyerName: acct.buyerName || '', buyers: addresses(acct.buyers || []), cc: addresses(acct.cc || []), rules: acct.rules || '', auto: !!acct.auto, decisions: {}};
         await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), week, store, 'assigned', null, JSON.stringify(o), now(), now()).run();
         existing.add(store.toLowerCase()); added++;
       }
@@ -527,7 +533,7 @@ export async function handle(req, env) {
     const reply = async () => { const evs = await events(env, o.id); return json({order: staffView(o), detail: {rows: applyDecisions(o).rows, summary: summary(o), rules: o.rules || '', events: evs, recLines: o.rec?.lines || [], poLines: o.po?.lines || []}}); };
 
     if (action === 'edit') {
-      if (b.specialist) o.specialist = {email: clean(b.specialist, 254), name: clean(b.specialistName, 120) || clean(b.specialist, 120)};
+      if (b.specialist || b.specialistName) { const was = o.specialist?.name; o.specialist = {email: clean(b.specialist, 254), name: clean(b.specialistName, 120) || clean(b.specialist, 120)}; if (was !== o.specialist.name) await event(env, o.id, me.name, 'staff', 'history', `Reassigned from ${was || 'nobody'} to ${o.specialist.name}`); }
       if (b.rep !== undefined) o.rep = clean(b.rep, 120);
       if (b.note !== undefined) o.note = clean(b.note, 600);
       if (b.buyers !== undefined) { const nb = addresses(b.buyers); if (nb.join() !== (o.buyers || []).join()) o.contact = null; o.buyers = nb; }
