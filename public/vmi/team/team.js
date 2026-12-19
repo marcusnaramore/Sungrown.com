@@ -40,6 +40,8 @@ function lock() {
   if (!me || !me.can || me.can.work) return;
   const keyOk = me.can.key;
   app.querySelectorAll('#add').forEach(f => f.remove());
+  // Say so plainly: greyed-out buttons with no explanation look like a bug.
+  if (!app.querySelector('.viewonly')) app.insertAdjacentHTML('afterbegin', `<p class="warnbox viewonly" style="margin-top:14px"><b>You're signed in as ${esc(me.email)}, which is view only.</b> You can see every order and comment, but not upload POs or send. An Admin can add this account to the VMI Specialist team on the Users page${(me.roles || []).includes('lead') ? ' (<a href="/admin/users/">open Users</a>)' : ''}.</p>`);
   app.querySelectorAll('button,input,select,textarea').forEach(el => {
     if (el.matches(ALWAYS) || (keyOk && el.matches('#keyed,[data-keyed],#confirmed,[data-conf]'))) return;
     el.disabled = true; el.title = 'View only';
