@@ -143,7 +143,7 @@ function staffView(o) {
   return {id: o.id, week: o.week, store: o.store, status: o.status, specialist: o.specialist, rep: o.rep, buyerName: o.buyerName, buyers: o.buyers || [], cc: o.cc || [], note: o.note || '', auto: !!o.auto,
     rec: o.rec ? {lines: o.rec.lines.length, selected: o.rec.lines.filter(l => l.rec > 0).length, units: o.rec.lines.reduce((x, l) => x + (l.rec || 0), 0), at: o.rec.at, by: o.rec.by, asOf: o.rec.asOf || ''} : null,
     po: o.po ? {orderNo: o.po.orderNo, store: o.po.store, lines: o.po.lines.length, units: o.po.units, total: o.po.total, discount: o.po.discount, file: o.po.fileName, at: o.po.at, by: o.po.by} : null,
-    lead: o.lead || null, contact: o.contact || null, sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, confirmed: o.confirmed || null, skip: o.skip || null, viewed: o.viewed || null, stage: stageOf(o),
+    lead: o.lead || null, contact: o.contact || null, sent: o.sent || null, reminders: o.reminders || [], approval: o.approval || null, keyed: o.keyed || null, confirmed: o.confirmed || null, cultCancelled: o.cultCancelled || null, skip: o.skip || null, viewed: o.viewed || null, stage: stageOf(o),
     total: o.po ? o.po.total : null, changes: a.changed.length, lastBuyer: o.lastBuyer || null, updated: o._updated};
 }
 function buyerView(o, evs) {
@@ -469,7 +469,7 @@ export async function handle(req, env) {
     const me = {email: s.email, name: s.name || s.email, roles, csrf: s.csrf, can};
     if (!['GET', 'HEAD'].includes(req.method) && path !== 'demo-seed') {
       const act = (path.match(/^order\/[0-9a-f-]{36}\/([a-z-]+)$/) || [])[1];
-      const need = act === 'comment' ? null : ['keyed', 'confirmed'].includes(act) ? 'key' : 'work';
+      const need = act === 'comment' ? null : ['keyed', 'confirmed', 'cultcancel'].includes(act) ? 'key' : 'work';
       if (need && !can[need]) fail(need === 'key' ? 'Your team cannot mark orders as keyed in.' : 'View only: you can see orders and comment. An Admin can add you to the VMI Specialist team on the Users page.', 403);
     }
     if (path === 'me') return json({staff: me, email: emailEnabled(env), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live'});
@@ -540,6 +540,11 @@ export async function handle(req, env) {
         return json({ok: true, id: r.id, to: me.email});
       } catch (e) { fail(e.message || 'The test email did not send.', 502); }
     }
+    // Cancelled orders still open in Cultivera, from any recent week (they're easy to miss once the week moves on).
+    if (path === 'cultivera/cancels' && req.method === 'GET') {
+      const {results} = await q(env, "SELECT * FROM vmi_orders WHERE week>=? AND status IN ('cancelled','skipped','no-response')", addDays(weekOf(), -56)).all();
+      return json({orders: results.map(r => staffView({id: r.id, week: r.week, store: r.store, status: r.status, ...JSON.parse(r.data), _updated: r.updated})).filter(o => o.po && !o.cultCancelled).sort((a, b) => a.week.localeCompare(b.week) || a.store.localeCompare(b.store))});
+    }
     if (path === 'groups' && req.method === 'GET') { const w = weekOf(url.searchParams.get('w')), stats = {}, gs = await weekGroups(env, w, stats); return json({week: w, ...stats, groups: gs.map(g => ({key: g.key, name: g.name, buyers: g.buyers, buyerName: g.buyerName, orders: g.orders.map(groupRow)}))}); }
     if (path === 'group/send' && req.method === 'POST') { const b = await body(); await guardWeek(env, weekOf(b.week)); return json(await sendGroup(env, url, me, b)); }
     if (path === 'contacts' && req.method === 'GET') return json(await contactStatus(env));
@@ -558,7 +563,7 @@ export async function handle(req, env) {
     const m = path.match(/^order\/([0-9a-f-]{36})(?:\/([a-z-]+))?$/);
     if (!m) fail('Not found.', 404);
     let o = await withContact(env, await load(env, m[1])); const action = m[2] || '';
-    if (req.method !== 'GET' && !['comment', 'keyed', 'confirmed'].includes(action)) await guardWeek(env, o.week);
+    if (req.method !== 'GET' && !['comment', 'keyed', 'confirmed', 'cultcancel'].includes(action)) await guardWeek(env, o.week);
     if (!action && req.method === 'GET') {
       const evs = await events(env, o.id);
       return json({order: staffView(o), detail: {rows: applyDecisions(o).rows, summary: summary(o), rules: o.rules || '', events: evs, recLines: o.rec?.lines || [], poLines: o.po?.lines || []}});
@@ -634,6 +639,8 @@ export async function handle(req, env) {
       await event(env, o.id, me.name, 'staff', 'history', `Cleared the PO (${was})${wasSent ? '; the buyer link sent earlier no longer works' : ''}`);
       return reply();
     }
+    // A cancelled order whose PO was built in Cultivera still has to be cancelled there by hand.
+    if (action === 'cultcancel') { if (stageOf(o) !== 'cancelled' || !o.po) fail('Only cancelled orders with a Cultivera PO need this.'); o.cultCancelled = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', `Cancelled in Cultivera${o.po.orderNo ? ' (#' + o.po.orderNo + ')' : ''}`); return reply(); }
     if (action === 'confirmed') { if (!o.keyed) fail('Input the approval or edits into Cultivera first.'); o.confirmed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Marked approved on Cultivera'); return reply(); }
     if (action === 'keyed') { if (!o.approval) fail('The buyer has not approved yet.'); o.keyed = {at: now(), by: me.name}; o = await save(env, o, b.updated); await event(env, o.id, me.name, 'staff', 'history', 'Approval / edits input to Cultivera'); return reply(); }
     if (action === 'status') {

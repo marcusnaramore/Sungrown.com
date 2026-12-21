@@ -140,3 +140,4 @@ Orders in the same week with the same buyer email(s) form a group (`groupKey`). 
 
 - `order/:id/clearpo` removes the PO (and its stored PDF), clears saved buyer decisions and the send, and puts the order back to Ready to build. If it had been sent, the buyer link is revoked. Not allowed once approved.
 - `week/finalize {week, cancelUnanswered}` stores `configuration['vmi_week_final:<week>']` and can cancel every order still at "Order sent" with "Buyer didn't respond". A finalized week refuses staff changes (assign, send, edit, reminders, group send) except comments and Cultivera steps 5 and 6, and refuses every buyer change. `week/reopen` (Admins and managers) removes the mark.
+- Cancelled orders with a PO need cancelling in Cultivera: `order/:id/cultcancel` marks it (`cultCancelled`); `cultivera/cancels` lists the open ones from the last 8 weeks for the Cultivera tab. Allowed for Fulfillment and in finalized weeks.

@@ -353,3 +353,20 @@ test('clear a PO, and finalize a week so nobody works it by accident', async () 
   assert.equal((await t.vmi('week/reopen', {week}, lead)).status, 200);
   assert.equal((await t.vmi(`order/${a.id}/edit`, {updated: a.updated, note: 'x'}, auth)).status, 200);
 });
+
+test('cancelled orders with a Cultivera PO wait to be cancelled in Cultivera', async () => {
+  const t = setup(), auth = await t.login('vmi'), ful = await t.login('fulfillment'), mk = await t.login('marketing'), week = weekOf();
+  await t.vmi('assign', {week, rows: [{store: 'Built Then Cancelled - Fictional'}, {store: 'Never Built - Fictional'}]}, auth);
+  let [b, n] = (await t.vmi('week?w=' + week, undefined, auth)).body.orders.sort((x, y) => x.store.localeCompare(y.store));
+  b = (await t.vmi(`order/${b.id}/po`, {updated: b.updated, fileName: 'po.pdf', pdf: fakePO(LINES).toString('base64')}, auth)).body.order;
+  b = (await t.vmi(`order/${b.id}/status`, {updated: b.updated, to: 'cancelled', code: 'no-budget'}, auth)).body.order;
+  n = (await t.vmi(`order/${n.id}/status`, {updated: n.updated, to: 'cancelled', code: 'no-need'}, auth)).body.order;
+  let list = (await t.vmi('cultivera/cancels', undefined, auth)).body.orders;
+  assert.deepEqual(list.map(o => o.store), ['Built Then Cancelled - Fictional'], 'only orders that reached Cultivera');
+  assert.equal((await t.vmi(`order/${n.id}/cultcancel`, {updated: n.updated}, auth)).status, 400);
+  assert.equal((await t.vmi(`order/${b.id}/cultcancel`, {updated: b.updated}, mk)).status, 403);
+  await t.vmi('week/finalize', {week}, auth);
+  const r = await t.vmi(`order/${b.id}/cultcancel`, {updated: b.updated}, ful); assert.equal(r.status, 200, 'works after the week is finalized, by fulfillment too');
+  assert.ok(r.body.order.cultCancelled);
+  assert.equal((await t.vmi('cultivera/cancels', undefined, auth)).body.orders.length, 0);
+});

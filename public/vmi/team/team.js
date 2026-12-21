@@ -41,7 +41,7 @@ function lock() {
   if (frozen && me) {
     app.querySelectorAll('#add,#planbtn,#copy2,label[for=po],#clearpo').forEach(f => f.remove());
     if (!app.querySelector('.frozen')) app.insertAdjacentHTML('afterbegin', `<p class="warnbox frozen" style="margin-top:14px"><b>This week was finalized</b> by ${esc(frozen.by)} on ${esc(when(frozen.at))}. It's read-only: comments and the Cultivera steps still work. ${(me.roles || []).some(r => ['lead', 'manager'].includes(r)) ? '<button class="btn quiet sm" id="reopenwk">Reopen week</button>' : 'An Admin or manager can reopen it.'}</p>`);
-    app.querySelectorAll('button,input,select,textarea').forEach(el => { if (el.matches(ALWAYS + ',#keyed,[data-keyed],#confirmed,[data-conf],#reopenwk,#cpmail,#cp') || el.closest('#cm')) return; el.disabled = true; el.title = 'Week finalized'; });
+    app.querySelectorAll('button,input,select,textarea').forEach(el => { if (el.matches(ALWAYS + ',#keyed,[data-keyed],#confirmed,[data-conf],#cultcancel,[data-cxl],#reopenwk,#cpmail,#cp') || el.closest('#cm')) return; el.disabled = true; el.title = 'Week finalized'; });
     const ro = $('#reopenwk'); if (ro && !ro.onclick) ro.onclick = guard(async () => { await api('week/reopen', {week: frozenWeek}); frozen = null; flash('Week reopened.'); await loadWeek(); route(); });
     return;
   }
@@ -51,7 +51,7 @@ function lock() {
   // Say so plainly: greyed-out buttons with no explanation look like a bug.
   if (!app.querySelector('.viewonly')) app.insertAdjacentHTML('afterbegin', `<p class="warnbox viewonly" style="margin-top:14px"><b>You're signed in as ${esc(me.email)}, which is view only.</b> You can see every order and comment, but not upload POs or send. An Admin can add this account to the VMI Specialist team on the Users page${(me.roles || []).includes('lead') ? ' (<a href="/admin/users/">open Users</a>)' : ''}.</p>`);
   app.querySelectorAll('button,input,select,textarea').forEach(el => {
-    if (el.matches(ALWAYS) || (keyOk && el.matches('#keyed,[data-keyed],#confirmed,[data-conf]'))) return;
+    if (el.matches(ALWAYS) || (keyOk && el.matches('#keyed,[data-keyed],#confirmed,[data-conf],#cultcancel,[data-cxl]'))) return;
     el.disabled = true; el.title = 'View only';
   });
 }
@@ -126,11 +126,12 @@ const open = o => stage(o) === 'sent';
 const notSent = o => ['build', 'built'].includes(stage(o));
 const toKey = o => stage(o) === 'received';
 const toConfirm = o => stage(o) === 'inputted';
+const toCancel = o => stage(o) === 'cancelled' && o.po && !o.cultCancelled;
 async function route() {
   if (!me) return;
   const [view, id] = (location.hash.slice(1) || 'board').split('/');
   await loadWeek();
-  nav.innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${view === k ? 'on' : ''}">${l}${k === 'due' ? `<b>${data.orders.filter(o => open(o) || notSent(o)).length}</b>` : k === 'key' && data.orders.some(o => toKey(o) || toConfirm(o)) ? `<b>${data.orders.filter(o => toKey(o) || toConfirm(o)).length}</b>` : ''}</a>`).join('');
+  nav.innerHTML = TABS.map(([k, l]) => `<a href="#${k}" class="${view === k ? 'on' : ''}">${l}${k === 'due' ? `<b>${data.orders.filter(o => open(o) || notSent(o)).length}</b>` : k === 'key' && data.orders.some(o => toKey(o) || toConfirm(o) || toCancel(o)) ? `<b>${data.orders.filter(o => toKey(o) || toConfirm(o) || toCancel(o)).length}</b>` : ''}</a>`).join('');
   frozen = ['board', 'due', 'reminders', 'key', 'plan', 'group'].includes(view) || !view ? data?.final || null : frozen; frozenWeek = week;
   ({board, due, reminders, key: keyView, accounts, help: guard(helpView), plan: guard(planView), group: guard(() => groupView(decodeURIComponent(id || ''))), order: () => orderView(id)}[view] || board)();
   app.focus({preventScroll: true});
@@ -148,7 +149,7 @@ function nextStep(o) {
   if (s === 'built') return `<span class="next warn">Send it</span>`;
   if (s === 'received') return `<span class="next warn">${o.changes ? `Input ${o.changes} change${o.changes === 1 ? '' : 's'} into Cultivera` : 'Input the approval into Cultivera'}</span>`;
   if (s === 'inputted') return `<span class="next warn">Mark approved on Cultivera</span>`;
-  if (s === 'cancelled') return `<span class="next">${esc(o.skip?.reason || 'Cancelled')}</span>`;
+  if (s === 'cancelled') return o.po && !o.cultCancelled ? `<span class="next warn">Cancel #${esc(o.po.orderNo || '')} in Cultivera</span>` : `<span class="next">${esc(o.skip?.reason || 'Cancelled')}</span>`;
   if (s === 'confirmed') return `<span class="next">Done</span>`;
   if (open(o)) return `<span class="next${today() > data.lateAfter ? ' warn' : ''}">${today() > data.lateAfter ? 'Late · ' : ''}${o.reminders.length ? esc(o.reminders.map(r => r.kind === 'wed' ? 'Wed late notice' : 'Thu last call').join(', ')) + ' sent' : 'Waiting on buyer'}</span>`;
   return `<span class="next">Closed</span>`;
@@ -266,7 +267,7 @@ function board() {
    <p class="meta" style="margin-top:6px">Approvals due ${esc(data.deadline)} (Tuesday). Wednesday is late; last call ${esc(data.lastCall)}.${cfg.email ? '' : ' Email is off: sending records the proposal and gives you the buyer link to share.'}</p>
    ${os.length ? `<div class="strip" aria-hidden="true">${ORDER.map(k => n(k) ? `<i style="width:${n(k) / os.length * 100}%;background:${COLOR[k]}"></i>` : '').join('')}</div>
    <div class="legend">${ORDER.filter(n).map(k => `<span style="--c:${COLOR[k]}">${STATUS[k]} ${n(k)}</span>`).join('')}</div>
-   <div class="stats"><div class="stat"><b>${money(os.reduce((a, o) => a + (o.total || 0), 0))}</b><span>on POs this week</span></div><div class="stat"><b>${money(approved.reduce((a, o) => a + (o.approval?.total ?? o.total ?? 0), 0))}</b><span>approved</span></div><div class="stat"><b>${os.filter(notSent).length}</b><span>not sent yet</span></div><div class="stat"><b>${os.filter(o => toKey(o) || toConfirm(o)).length}</b><span>to finish in Cultivera</span></div></div>${funnel(os)}` : ''}
+   <div class="stats"><div class="stat"><b>${money(os.reduce((a, o) => a + (o.total || 0), 0))}</b><span>on POs this week</span></div><div class="stat"><b>${money(approved.reduce((a, o) => a + (o.approval?.total ?? o.total ?? 0), 0))}</b><span>approved</span></div><div class="stat"><b>${os.filter(notSent).length}</b><span>not sent yet</span></div><div class="stat"><b>${os.filter(o => toKey(o) || toConfirm(o) || toCancel(o)).length}</b><span>to finish in Cultivera</span></div></div>${funnel(os)}` : ''}
    <form class="add" id="add"><div><label class="f" for="st">Add a store to this week</label><input id="st" type="text" list="stores" placeholder="Store name, as in 5RD" autocomplete="off" required><datalist id="stores">${(people.stores || []).map(s => `<option value="${esc(s.name)}">`).join('')}${(people.accounts || []).map(a => `<option value="${esc(a.store)}">`).join('')}</datalist></div>
     <div><label class="f" for="sp">Specialist</label><select id="sp">${specOptions(me.email)}</select>${specList().some(p => p.nameOnly) ? '<small class="meta" style="display:block;margin-top:4px">Names marked "not on Users page yet" can\'t sign in until an Admin adds them as VMI Specialist.</small>' : ''}</div>
     <div class="actions" style="margin:0"><button class="btn pri" type="submit">Add</button><button class="btn quiet" type="button" id="copy2">Copy from 2 weeks ago</button><button class="btn" type="button" id="planbtn">Import plan from lead engine</button></div></form>
@@ -333,11 +334,12 @@ async function orderView(id) {
      ${o.approval ? `<p class="meta" style="margin-top:10px">${o.approval.as === 'As-is' ? 'Approved as proposed' : `Approved with ${o.changes} change${o.changes === 1 ? '' : 's'}`} · ${esc(o.approval.by || '')}, ${esc(when(o.approval.at))}${o.approval.total !== undefined && o.approval.total !== null ? ' · ' + money(o.approval.total) : ''}</p>` : ''}
      ${o.approval?.signature ? `<p class="meta"><b>Signed by ${esc(o.approval.signature.name)}</b>, ${esc(when(o.approval.signature.at))}${o.approval.signature.ip ? ' · from ' + esc(o.approval.signature.ip) : ''} · link sent to ${esc((o.approval.signature.sentTo || []).join(', ') || 'no email on file')} · record ${esc(o.approval.signature.fingerprint || '')}</p>` : o.approval?.entered ? `<p class="meta">Entered by ${esc(o.approval.entered)} for the buyer (not signed by the buyer).</p>` : ''}
      ${o.keyed ? `<p class="meta">Input to Cultivera: ${esc(o.keyed.by)}, ${esc(when(o.keyed.at))}</p>` : ''}${o.confirmed ? `<p class="meta">Approved on Cultivera: ${esc(o.confirmed.by)}, ${esc(when(o.confirmed.at))}</p>` : ''}
-     ${stage(o) === 'cancelled' && o.skip ? `<p class="meta" style="margin-top:10px"><b>Cancelled:</b> ${esc(o.skip.reason)} · ${esc(o.skip.by || '')}, ${esc(when(o.skip.at))}</p>` : ''}
+     ${stage(o) === 'cancelled' && o.skip ? `<p class="meta" style="margin-top:10px"><b>Cancelled:</b> ${esc(o.skip.reason)} · ${esc(o.skip.by || '')}, ${esc(when(o.skip.at))}${o.cultCancelled ? ` · cancelled in Cultivera by ${esc(o.cultCancelled.by)}, ${esc(when(o.cultCancelled.at))}` : o.po ? ' · <b>still open in Cultivera</b>' : ''}</p>` : ''}
      <div class="actions">
       ${stage(o) === 'sent' || stage(o) === 'built' ? `${buyerPage(o, 'btn pri')}<span class="meta" style="align-self:center">Got the buyer's answer by phone or text? Enter it on the buyer page.</span>` : ''}
       ${stage(o) === 'received' ? `<button class="btn pri" id="keyed">Approval / edits input to Cultivera</button>` : ''}
       ${stage(o) === 'inputted' ? `<button class="btn pri" id="confirmed">Marked approved on Cultivera</button>` : ''}
+      ${toCancel(o) ? `<button class="btn pri" id="cultcancel">Cancelled in Cultivera (#${esc(o.po.orderNo || '')})</button>` : ''}
       ${stage(o) === 'cancelled' || o.approval ? `<button class="btn quiet" data-st="reopen">Reopen</button>` : `<button class="btn quiet" id="cancelbtn">Cancel order…</button>`}
       ${!sent ? '<button class="btn quiet" id="remove">Remove from week</button>' : ''}</div>
      <form id="cancelform" class="edit hidden" style="margin-top:10px"><label class="f">Why is this order cancelled?</label>
@@ -389,6 +391,7 @@ async function orderView(id) {
     flash(r.order.status === 'approved' ? 'Recorded and auto-approved.' : 'Recorded as sent. Now send the email from Gmail.');
   };
   $('#keyed') && ($('#keyed').onclick = guard(async () => { await api(`order/${id}/keyed`, {updated: o.updated}); flash('Marked as input to Cultivera.'); reload(); }));
+  $('#cultcancel') && ($('#cultcancel').onclick = guard(async () => { await api(`order/${id}/cultcancel`, {updated: o.updated}); flash('Marked as cancelled in Cultivera.'); reload(); }));
   $('#confirmed') && ($('#confirmed').onclick = guard(async () => { await api(`order/${id}/confirmed`, {updated: o.updated}); flash('Marked approved on Cultivera. Done.'); reload(); }));
   $('#cancelbtn') && ($('#cancelbtn').onclick = () => { $('#cancelform').classList.remove('hidden'); $('#cancelbtn').disabled = true; });
   $('#cancelno') && ($('#cancelno').onclick = () => { $('#cancelform').classList.add('hidden'); $('#cancelbtn').disabled = false; });
@@ -430,17 +433,22 @@ async function reminders() {
 /* ---------- to key in ---------- */
 async function keyView() {
   const list = data.orders.filter(toKey), done = data.orders.filter(toConfirm);
-  const details = await Promise.all(list.map(o => api('order/' + o.id)));
-  app.innerHTML = `<div class="head"><h1>Cultivera: ${list.length + done.length} order${list.length + done.length === 1 ? '' : 's'} to finish</h1>${weekPicker()}</div>
+  const [details, cx] = await Promise.all([Promise.all(list.map(o => api('order/' + o.id))), api('cultivera/cancels')]);
+  const cancels = cx.orders, total = list.length + done.length + cancels.length;
+  app.innerHTML = `<div class="head"><h1>Cultivera: ${total} order${total === 1 ? '' : 's'} to finish</h1>${weekPicker()}</div>
    <p class="meta" style="margin-top:6px">Step 4 → 5: put the buyer's approval and any edits into Cultivera. Step 5 → 6: once the order is approved on Cultivera, mark it here.</p>
    <h2 style="margin-top:22px">Input into Cultivera <span class="meta">${list.length}</span></h2>
    ${details.map(({order: o, detail: d}) => { const ch = d.rows.filter(r => r.dec === 'rm' || (r.dec === 'adj' && r.adj !== r.units) || r.note); return `<div class="rep"><h2><a href="#order/${o.id}">${esc(o.store)}</a> <span class="meta">#${esc(o.po?.orderNo || '')} · ${esc(o.specialist?.name || '')} · ${o.approval?.as === 'As-is' ? 'approved as proposed' : 'approved with edits'} ${esc(when(o.approval?.at))}</span></h2>
     ${ch.length ? `<div class="scroll"><table><thead><tr><th>Product</th><th class="n">On PO</th><th class="n">Change to</th><th>Buyer note</th></tr></thead><tbody>${ch.map(r => `<tr><td>${esc(r.product)}</td><td class="n">${r.units}</td><td class="n"><b>${r.dec === 'rm' ? 'Remove' : r.dec === 'adj' && r.adj !== r.units ? r.adj : 'No change'}</b></td><td class="meta">${esc(r.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No line changes: the PO stands as built.</p>'}${o.approval?.signature ? `<p class="meta">Signed by ${esc(o.approval.signature.name)}</p>` : o.approval?.entered ? `<p class="meta">Entered by ${esc(o.approval.entered)} for the buyer</p>` : ''}
     <div class="actions"><button class="btn pri" data-keyed="${o.id}" data-u="${esc(o.updated)}">Approval / edits input to Cultivera</button></div></div>`; }).join('') || '<p class="meta">Nothing waiting.</p>'}
+   <h2 style="margin-top:22px">Cancel in Cultivera <span class="meta">${cancels.length} · any week</span></h2>
+   <p class="meta">These orders were cancelled here but their PO was built in Cultivera. Cancel each one there, then mark it.</p>
+   ${cancels.length ? `<div class="scroll"><table class="stack"><tbody>${cancels.map(o => `<tr><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a> <span class="meta">#${esc(o.po?.orderNo || '')} · week of ${esc(label(o.week))}</span></td><td data-l="Why" class="meta">${esc(o.skip?.reason || 'Cancelled')}</td><td><button class="btn pri sm" data-cxl="${o.id}" data-u="${esc(o.updated)}">Cancelled in Cultivera</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">Nothing waiting.</p>'}
    <h2 style="margin-top:22px">Mark approved on Cultivera <span class="meta">${done.length}</span></h2>
    ${done.length ? `<div class="scroll"><table class="stack"><tbody>${done.map(o => `<tr><td data-l="Store"><a href="#order/${o.id}"><b>${esc(o.store)}</b></a> <span class="meta">#${esc(o.po?.orderNo || '')}</span></td><td data-l="Input" class="meta">${esc(o.keyed?.by || '')}, ${esc(when(o.keyed?.at))}</td><td><button class="btn pri sm" data-conf="${o.id}" data-u="${esc(o.updated)}">Marked approved on Cultivera</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">Nothing waiting.</p>'}`;
   bindWeek();
   app.querySelectorAll('[data-keyed]').forEach(b => b.onclick = guard(async () => { await api(`order/${b.dataset.keyed}/keyed`, {updated: b.dataset.u}); flash('Marked as input to Cultivera.'); route(); }));
+  app.querySelectorAll('[data-cxl]').forEach(b => b.onclick = guard(async () => { await api(`order/${b.dataset.cxl}/cultcancel`, {updated: b.dataset.u}); flash('Marked as cancelled in Cultivera.'); route(); }));
   app.querySelectorAll('[data-conf]').forEach(b => b.onclick = guard(async () => { await api(`order/${b.dataset.conf}/confirmed`, {updated: b.dataset.u}); flash('Marked approved on Cultivera.'); route(); }));
 }
 
