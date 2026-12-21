@@ -28,8 +28,6 @@ const ready = new WeakSet();
 async function ensure(env) {
   if (ready.has(env)) return;
   for (const sql of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(env, sql).run();
-  // Dec 2026: returns moved onto the board; drop the old pointer to the retired workspace.
-  await q(env, "UPDATE support_events SET text='Return submitted on sungrown.com/returns.' WHERE kind='created' AND text LIKE '%stay in the Returns workspace%'").run();
   ready.add(env);
 }
 
