@@ -26,6 +26,7 @@ const DDL = [
   'CREATE TABLE IF NOT EXISTS shipments(id TEXT PRIMARY KEY,license TEXT NOT NULL,client TEXT,tsid TEXT NOT NULL,order_number TEXT,product TEXT,units REAL,unit_cents INTEGER,status TEXT,delivered TEXT NOT NULL,imported TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS shipments_tsid ON shipments(tsid)',
   'CREATE INDEX IF NOT EXISTS shipments_delivered ON shipments(delivered)',
+  'CREATE INDEX IF NOT EXISTS shipments_license ON shipments(license, delivered)',
   'CREATE TABLE IF NOT EXISTS rep_requests(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT UNIQUE NOT NULL,idempotency TEXT UNIQUE NOT NULL,data TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 1)',
   "INSERT OR IGNORE INTO configuration VALUES('rep_emails','{}')",
   "INSERT OR IGNORE INTO configuration VALUES('catalog','{}')",
@@ -102,14 +103,22 @@ export async function importStores(h, env, body, s) {
   return { saved: statements.length, removed };
 }
 
+// The shipment totals scan the whole table (100,000+ rows), so they are worked out once per upload and kept.
 export async function catalogSummary(h, env) {
   const c = await config(h, env, 'catalog');
-  const ship = await h.q(env, 'SELECT COUNT(*) n, MIN(delivered) first, MAX(delivered) last, COUNT(DISTINCT license) stores FROM shipments').first();
+  const cached = await config(h, env, 'catalog_summary');
   const stores = await h.q(env, 'SELECT COUNT(*) n, SUM(CASE WHEN license IS NULL THEN 1 ELSE 0 END) unlicensed FROM stores').first();
   const { results: exceptions } = await h.q(env, "SELECT key,name,license,return_window FROM stores WHERE return_window<>'90' ORDER BY name").all();
   const { results: reps } = await h.q(env, "SELECT COALESCE(rep,'(no rep)') rep, COUNT(*) n FROM stores GROUP BY COALESCE(rep,'(no rep)') ORDER BY n DESC").all();
-  const { results: unmatched } = await h.q(env, "SELECT license, MAX(client) client, COUNT(*) n FROM shipments WHERE license NOT IN (SELECT license FROM stores WHERE license IS NOT NULL) GROUP BY license ORDER BY client").all();
-  return { imports: c, shipments: ship, stores, exceptions, reps, repEmails: await config(h, env, 'rep_emails'), unmatched, fallback: repFallback(env) };
+  const stamp = [c.shipments?.importedAt, c.stores?.importedAt].join('|');
+  let ship, unmatched;
+  if (cached.stamp === stamp && cached.ship) ({ ship, unmatched } = cached);
+  else {
+    ship = await h.q(env, 'SELECT COUNT(*) n, MIN(delivered) first, MAX(delivered) last, COUNT(DISTINCT license) stores FROM shipments').first();
+    ({ results: unmatched } = await h.q(env, "SELECT license, MAX(client) client, COUNT(*) n FROM shipments WHERE license NOT IN (SELECT license FROM stores WHERE license IS NOT NULL) GROUP BY license ORDER BY client").all());
+    await saveConfig(h, env, 'catalog_summary', { stamp, ship, unmatched });
+  }
+  return { imports: c, shipments: ship, stores, exceptions, reps, repEmails: await config(h, env, 'rep_emails'), teamEmails: await teamEmails(h, env), unmatched, fallback: repFallback(env) };
 }
 
 export async function saveRepEmails(h, env, body) {
@@ -122,6 +131,41 @@ export async function saveRepEmails(h, env, body) {
   }
   await saveConfig(h, env, 'rep_emails', map);
   return { repEmails: map };
+}
+
+// Returns team and Sales Director addresses for staff notices (Returns settings).
+export async function teamEmails(h, env) {
+  const saved = await config(h, env, 'team_emails');
+  if (env.RETURNS_MODE === 'preview') return { returns: 'owner@demo.example', director: 'lead@demo.example' };
+  return { returns: saved.returns || env.RETURNS_TEAM_EMAIL || 'returns@sungrown.com', director: saved.director || '' };
+}
+export async function saveTeamEmails(h, env, body) {
+  const out = {};
+  for (const k of ['returns', 'director']) {
+    const e = h.email(body[k]);
+    if (e && !/^\S+@\S+\.\S+$/.test(e)) h.fail(`Enter a valid ${k === 'returns' ? 'returns team' : 'Sales Director'} email.`);
+    out[k] = e || '';
+  }
+  await saveConfig(h, env, 'team_emails', out);
+  return { teamEmails: out };
+}
+// Emails staff about a return: who is any of 'returns', 'rep', 'director'. One email per address; safe to call twice with the same key.
+export async function notifyTeam(h, env, req, c, who, key, subject, message) {
+  const team = await teamEmails(h, env), repEmails = await config(h, env, 'rep_emails');
+  const rep = env.RETURNS_MODE === 'preview' ? 'rep@demo.example' : (c.rep && repEmails[c.rep]) || null;
+  const to = [...new Set([who.includes('returns') && team.returns, who.includes('rep') && rep, who.includes('director') && team.director].filter(Boolean).map(x => x.toLowerCase()))];
+  const origin = new URL(req.url).origin, link = `${origin}/support/team/#return/${c.id}`;
+  const amount = c.approvedCents ?? c.requestedCents;
+  const facts = `Store: ${c.store}\nReturn: ${c.ref}${amount != null ? ` · $${(amount / 100).toFixed(2)}` : ''}\nBuyer: ${c.email}\nRep: ${c.rep || 'none on file'}`;
+  const text = `${message}\n\n${facts}\n\nItems:\n${c.product || ''}\n\nOpen it: ${link}`;
+  const html = `<p>${h.html(message)}</p><p>${h.html(facts).replace(/\n/g, '<br>')}</p><pre style="white-space:pre-wrap">${h.html(c.product || '')}</pre><p><a href="${link}">Open the return</a></p>`;
+  for (const addr of to) {
+    const k = `team-${key}-${addr}`;
+    await h.q(env, 'INSERT OR IGNORE INTO outbox(id,claim_id,event_key,recipient,payload) VALUES(?,?,?,?,?)', h.uid(), 'team:' + c.id, k, addr, JSON.stringify({ subject: `${c.store} · ${c.ref} · ${subject}`, text, html, link })).run();
+    const m = await h.q(env, 'SELECT id,state FROM outbox WHERE event_key=?', k).first();
+    if (m.state === 'pending') await h.deliver(env, m.id);
+  }
+  return to;
 }
 
 // ---------- Public store list and package lookup ----------
@@ -176,7 +220,32 @@ export async function productSearch(h, env, store, qInput) {
   return { matches, windowDays: days };
 }
 
-export const ISSUES = ['Won’t fire', 'Leaking or clogged', 'Freshness or quality', 'Other'];
+// Per-item reasons feed the product quality report, so each names the actual problem (Dec 21, 2026: no generic "customer return").
+// A store's return list (CSV, spreadsheet, pasted text or a manifest PDF's text): find barcodes and match them to the store's deliveries.
+// A small number on the same line as a barcode is taken as its quantity; the buyer checks every row before submitting.
+export async function readList(h, env, store, text) {
+  if (!store) h.fail('Choose your store from the list first.');
+  const found = new Map();
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const codes = [...line.matchAll(/\d[\d-]{8,30}\d/g)].map(m => m[0].replace(/\D/g, '')).filter(d => d.length >= 10 && d.length <= 24);
+    for (const tsid of codes) {
+      const rest = line.replace(/\d[\d-]{8,30}\d/g, ' ');
+      const nums = [...rest.matchAll(/(?:^|[\s,;|])(\d{1,4})(?=$|[\s,;|])/g)].map(m => Number(m[1])).filter(n => n > 0 && n < 10000);
+      if (!found.has(tsid)) found.set(tsid, nums.length === 1 ? nums[0] : null);
+    }
+    if (found.size >= 60) break;
+  }
+  if (!found.size) h.fail('We couldn’t find any barcodes in that list. Barcodes are the long numbers on each package label.');
+  const lines = [], missing = [];
+  for (const [tsid, qty] of [...found].slice(0, 50)) {
+    const r = await lookup(h, env, store, tsid);
+    if (r.found) lines.push({ ...r, qty: Math.max(1, Math.min(qty || 1, r.shippedUnits || 9999)), qtyGuessed: !qty });
+    else missing.push(tsid);
+  }
+  return { lines, missing };
+}
+
+export const ISSUES = ['Won’t fire', 'Leaking or clogged', 'Burnt or harsh taste', 'Battery or charging', 'Freshness or quality', 'Damaged packaging or label', 'User error', 'Uncertain', 'Other'];
 export const MIXED_ISSUE = 'Multiple reasons (see items)';
 
 // One reason for the whole return: the shared per-item reason, or a mixed label.
@@ -297,32 +366,43 @@ export async function notifyLargeReturn(h, env, req, c, p) {
   }
 }
 
-// ---------- Pending credits ----------
+// ---------- Payments ledger (checks and credits) ----------
 
-// The credits ledger: every return credit from the moment it is approved until it is used or paid by check.
+// Every approved return from the moment payment is requested until the check is sent or the credit is used.
 // Unused credits are due as a check after CREDIT_CHECK_DAYS (leadership rule, Dec 2026).
 export const CREDIT_CHECK_DAYS = 90;
-export function creditsFrom(claims, today = new Date().toISOString().slice(0, 10)) {
+export function ledgerFrom(claims, today = new Date().toISOString().slice(0, 10)) {
   const age = d => d ? Math.max(0, Math.floor((Date.parse(today) - Date.parse(d)) / DAY)) : null;
   const plus = (d, n) => d ? new Date(Date.parse(d) + n * DAY).toISOString().slice(0, 10) : null;
   return claims
-    .filter(c => c.paymentMethod === 'credit' || c.creditStatus || (c.decision === 'approved' && c.paymentPreference === 'credit' && !c.paymentDate))
+    .filter(c => c.decision === 'approved' && !c.alreadyReimbursed && (c.paymentClockStart || c.paymentMethod || c.creditStatus))
     .map(c => {
-      const approvedOn = c.creditApprovedDate || null, open = c.creditStatus === 'pending', days = open ? age(approvedOn) : null;
-      const state = c.creditStatus === 'applied' ? 'applied' : c.creditStatus === 'converted' ? 'check' : open ? (days >= CREDIT_CHECK_DAYS ? 'due' : 'open') : 'setup';
-      return { id: c.id, ref: c.ref, store: c.store, license: c.license || null, rep: c.rep || null, cents: c.creditCents ?? c.approvedCents, state,
-        status: {applied: 'Applied to an order', check: 'Paid by check', due: 'Check due', open: 'Open · next order', setup: 'Approved · credit not recorded yet'}[state],
-        approvedOn, daysOpen: days, checkDueOn: open ? plus(approvedOn, CREDIT_CHECK_DAYS) : null,
+      const credit = c.paymentMethod === 'credit' || !!c.creditStatus;
+      const method = c.creditStatus === 'converted' ? 'check' : credit ? 'credit' : c.paymentMethod || (c.paymentPreference === 'credit' ? 'credit' : 'check');
+      let state;
+      if (c.creditStatus === 'applied') state = 'applied';
+      else if (c.creditStatus === 'converted' || (c.paymentDate && !credit)) state = 'sent';
+      else if (c.creditStatus === 'pending') state = age(c.creditApprovedDate) >= CREDIT_CHECK_DAYS ? 'due' : 'open';
+      else state = c.paymentTarget && c.paymentTarget < today ? 'late' : 'requested';
+      const done = ['applied', 'sent'].includes(state), overdue = ['due', 'late'].includes(state);
+      const requestedOn = c.paymentClockStart || c.creditApprovedDate || null;
+      return { id: c.id, ref: c.ref, store: c.store, license: c.license || null, rep: c.rep || null, cents: c.creditCents ?? c.approvedCents, method, state,
+        color: done ? 'green' : overdue ? 'red' : 'yellow',
+        status: { applied: 'Credit applied', sent: 'Check sent', due: 'Credit unused 90 days · check due', open: 'Credit pending · next order', late: method === 'credit' ? 'Credit pending · past target' : 'Check pending · past target', requested: method === 'credit' ? 'Credit pending' : 'Check pending' }[state],
+        lane: c.destructionAuthorizedAt ? 'Destroyed at store' : 'Picked up',
+        approvedOn: c.decisionAt ? String(c.decisionAt).slice(0, 10) : null, requestedOn, targetOn: c.paymentTarget || null,
+        creditOn: c.creditApprovedDate || null, daysOpen: c.creditStatus === 'pending' ? age(c.creditApprovedDate) : null,
+        checkDueOn: c.creditStatus === 'pending' ? plus(c.creditApprovedDate, CREDIT_CHECK_DAYS) : null,
         appliedOrder: c.creditOrder || null, appliedOn: c.creditStatus === 'applied' ? c.paymentDate : null,
-        checkNumber: c.creditStatus === 'converted' ? c.paymentReference : null, checkOn: c.creditStatus === 'converted' ? c.paymentDate : null,
-        recordedBy: c.paymentRecordedBy || null };
+        checkNumber: method === 'check' && c.paymentDate ? c.paymentReference || null : null, checkOn: method === 'check' ? c.paymentDate || null : null,
+        invoice: c.invoiceNumber || null, recordedBy: c.paymentRecordedBy || null };
     })
-    .sort((a, b) => ['due', 'setup', 'open', 'applied', 'check'].indexOf(a.state) - ['due', 'setup', 'open', 'applied', 'check'].indexOf(b.state) || String(a.approvedOn || '').localeCompare(String(b.approvedOn || '')));
+    .sort((a, b) => ['red', 'yellow', 'green'].indexOf(a.color) - ['red', 'yellow', 'green'].indexOf(b.color) || String(a.requestedOn || '').localeCompare(String(b.requestedOn || '')));
 }
 const csvCell = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? '"' + s.replace(/^([=+\-@])/, "'$1").replace(/"/g, '""') + '"' : s; };
-export function creditsCsv(rows) {
-  const head = ['Return', 'Store', 'License', 'Rep', 'Amount', 'Status', 'Approved on', 'Days open', 'Check due on', 'Applied to order', 'Applied on', 'Check number', 'Check date', 'Recorded by'];
-  const lines = rows.map(r => [r.ref, r.store, r.license, r.rep, (Number(r.cents || 0) / 100).toFixed(2), r.status, r.approvedOn, r.daysOpen, r.checkDueOn, r.appliedOrder, r.appliedOn, r.checkNumber, r.checkOn, r.recordedBy].map(csvCell).join(','));
+export function ledgerCsv(rows) {
+  const head = ['Return', 'Store', 'License', 'Rep', 'Check or credit', 'Amount', 'Status', 'Lane', 'Approved on', 'Payment requested on', 'Target date', 'Invoice #', 'Check number', 'Check date', 'Credit approved on', 'Applied to order', 'Applied on', 'Check due on (unused credit)', 'Recorded by'];
+  const lines = rows.map(r => [r.ref, r.store, r.license, r.rep, r.method === 'credit' ? 'Credit' : 'Check', (Number(r.cents || 0) / 100).toFixed(2), r.status, r.lane, r.approvedOn, r.requestedOn, r.targetOn, r.invoice, r.checkNumber, r.checkOn, r.creditOn, r.appliedOrder, r.appliedOn, r.checkDueOn, r.recordedBy].map(csvCell).join(','));
   return [head.join(','), ...lines].join('\r\n') + '\r\n';
 }
 

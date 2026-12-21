@@ -115,3 +115,5 @@ a{color:var(--char)}
 .rp-warn{background:#FCE8C9;border-radius:6px;padding:6px 10px;margin:4px 0}
 .rp-err{background:#F9E5E2;color:#A8322A;border-radius:6px;padding:6px 10px}
 .rp details{margin-top:8px;font-size:13px}.rp summary{cursor:pointer;color:var(--body)}
+
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle}.d-red{background:#D9473A}.d-yellow{background:#E8B931}.d-green{background:#3E9B62}

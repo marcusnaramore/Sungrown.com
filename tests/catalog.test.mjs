@@ -180,8 +180,10 @@ test('credit settlement: pending on the next order, applied with an order number
   await act(owner, { action: 'assign', owner: 'owner@demo.example', nextAction: 'Reviewing', nextUpdate: '2026-12-01' });
   await act(owner, { action: 'review', requestedCents: 2400, purchaseValueCents: 2400, deliveryDate: c.deliveryDate, flags: [], checkProduct: true, checkQuantity: true, checkValue: true, checkTiming: true, checkDuplicates: true });
   await act(owner, { action: 'decision', decision: 'approved', approvedCents: 2400, message: 'Approved', nextUpdate: '2026-12-01' });
+  await act(owner, { action: 'transfer', jsonLink: 'https://transfers.example/return.json', manifest: { name: 'manifest.pdf', mime: 'application/pdf', body: btoa('fictional manifest') } });
   await act(owner, { action: 'records', receivedDate: '2026-11-10', recordsDate: '2026-11-10', records: 'Fictional records' });
-  assert.equal((await t.request('admin/credits', undefined, finance)).body.credits[0].state, 'setup', 'on the ledger as soon as it is approved');
+  const first = (await t.request('admin/credits', undefined, finance)).body.rows.find(r => r.ref === ref);
+  assert.equal(first.state, 'late', 'on the ledger as soon as payment is requested; records were in on Nov 10, so it is past the payment target'); assert.equal(first.method, 'credit'); assert.equal(first.color, 'red');
   await act(finance, { action: 'payment', method: 'credit', paymentDate: '2026-11-11', paidCents: 2400 });
   assert.equal(c.creditStatus, 'pending'); assert.equal(c.paymentDate, undefined); assert.match(c.nextAction, /pay the invoice total/);
   assert.equal((await t.request('admin/claims/' + c.id, { version: c.version, action: 'outcome' }, owner)).status, 400, 'cannot close before the credit is applied');
@@ -192,8 +194,8 @@ test('credit settlement: pending on the next order, applied with an order number
   assert.match(c.nextAction, /applied a \$24\.00 credit to order ORD-55001/);
   const kinds = t.db.prepare('SELECT payload FROM outbox WHERE claim_id=? ORDER BY rowid').all(c.id).map(m => JSON.parse(m.payload).subject.split(' · ')[1]);
   assert.ok(kinds.includes('Credit approved') && kinds.includes('Credit applied'));
-  const credits = (await t.request('admin/credits', undefined, lead)).body.credits;
-  assert.equal(credits[0].state, 'applied'); assert.equal(credits[0].appliedOrder, 'ORD-55001');
+  const mine = (await t.request('admin/credits', undefined, lead)).body.rows.find(r => r.ref === ref);
+  assert.equal(mine.state, 'applied'); assert.equal(mine.color, 'green'); assert.equal(mine.appliedOrder, 'ORD-55001');
   const status = claim(t, ref);
   assert.equal(status.paymentReference, 'CREDIT-ORD-55001');
 });
@@ -257,7 +259,7 @@ test('live launch policy applies once from the deploy setting; preview is untouc
   // With no monthly cap the launch gate opens: a live store can submit once intake and approval are on.
   db.prepare("INSERT INTO stores VALUES('L1:storea','1','Store A',NULL,NULL,NULL,NULL,'90','x')").run();
   const r = await handle(new Request('https://sungrown.com/api/returns/claims', { method: 'POST', headers: { origin: 'https://sungrown.com', 'content-type': 'application/json' },
-    body: JSON.stringify({ storeKey: 'L1:storea', email: 'buyer@storea.example', issue: 'Leaking or clogged', product: '2 carts', idempotency: crypto.randomUUID() }) }), { ...env, INTAKE_ENABLED: 'true', POLICY_APPROVED: 'true', RETURNS_DB: adapter(db) });
+    body: JSON.stringify({ storeKey: 'L1:storea', email: 'buyer@storea.example', issue: 'Leaking or clogged', lines: [{ tsid: '1234567890', qty: 2, issue: 'Leaking or clogged' }], idempotency: crypto.randomUUID() }) }), { ...env, INTAKE_ENABLED: 'true', POLICY_APPROVED: 'true', RETURNS_DB: adapter(db) });
   assert.equal(r.status, 201, await r.clone().text());
   // A later manual change is not overwritten by the same launch version on a fresh isolate.
   p.destructionEnabled = false; db.prepare("UPDATE configuration SET data=? WHERE key='policy'").run(JSON.stringify(p));
@@ -318,7 +320,7 @@ test('buyers can find their own deliveries by product name', async () => {
   assert.equal((await t.request('product-search', { storeKey: CEDAR, q: 'a' })).status, 400);
 });
 
-test('credits ledger: open credits age into "check due" after 90 days, pay out by check, and export to CSV', async () => {
+test('payments ledger: open credits age into "check due" after 90 days, pay out by check, and export to CSV', async () => {
   const t = setup(), owner = await t.login('owner'), finance = await t.login('finance');
   const ref = (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 1 }], { paymentPreference: 'credit' }))).body.ref;
   let c = claim(t, ref);
@@ -326,22 +328,23 @@ test('credits ledger: open credits age into "check due" after 90 days, pay out b
   await act(owner, { action: 'assign', owner: 'owner@demo.example', nextAction: 'Reviewing', nextUpdate: '2026-12-01' });
   await act(owner, { action: 'review', requestedCents: 1200, purchaseValueCents: 1200, deliveryDate: c.deliveryDate, flags: [], checkProduct: true, checkQuantity: true, checkValue: true, checkTiming: true, checkDuplicates: true });
   await act(owner, { action: 'decision', decision: 'approved', approvedCents: 1200, message: 'Approved', nextUpdate: '2026-12-01' });
+  await act(owner, { action: 'transfer', jsonLink: 'https://transfers.example/return.json', manifest: { name: 'manifest.pdf', mime: 'application/pdf', body: btoa('fictional manifest') } });
   await act(owner, { action: 'records', receivedDate: '2026-08-01', recordsDate: '2026-08-01', records: 'Fictional records' });
   await act(finance, { action: 'payment', method: 'credit', paymentDate: '2026-08-02', paidCents: 1200 });
   const row = l => l.find(x => x.ref === ref);
   let led = (await t.request('admin/credits', undefined, finance)).body;
   assert.equal(led.checkDays, 90);
-  assert.equal(row(led.credits).state, 'due', 'unused for 90+ days');
-  assert.equal(row(led.credits).checkDueOn, '2026-10-31');
+  assert.equal(row(led.rows).state, 'due', 'unused for 90+ days'); assert.equal(row(led.rows).color, 'red');
+  assert.equal(row(led.rows).checkDueOn, '2026-10-31');
   assert.equal((await t.request('admin/claims/' + c.id, { version: c.version, action: 'credit-to-check', paymentReference: 'CHK-7001', paymentDate: '2026-11-20' }, owner)).status, 403, 'only Finance');
   await act(finance, { action: 'credit-to-check', paymentReference: 'CHK-7001', paymentDate: '2026-11-20' });
   assert.equal(c.creditStatus, 'converted'); assert.equal(c.paymentMethod, 'check'); assert.match(c.nextAction, /paid out as a check \(CHK-7001\)/);
   led = (await t.request('admin/credits', undefined, finance)).body;
-  assert.equal(row(led.credits).state, 'check'); assert.equal(row(led.credits).checkNumber, 'CHK-7001');
+  assert.equal(row(led.rows).state, 'sent'); assert.equal(row(led.rows).method, 'check'); assert.equal(row(led.rows).checkNumber, 'CHK-7001');
   assert.ok(t.db.prepare('SELECT payload FROM outbox WHERE claim_id=?').all(c.id).some(m => /Credit paid by check/.test(JSON.parse(m.payload).subject)));
   const r = await handle(new Request('https://preview.example/api/returns/admin/credits?format=csv', { headers: { cookie: finance.cookie } }), t.env);
-  assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/csv/); assert.match(r.headers.get('content-disposition'), /credits-ledger/);
-  const csv = await r.text(); assert.match(csv, /^Return,Store,License,Rep,Amount,Status/); assert.match(csv, new RegExp(ref + ',.*,12\\.00,Paid by check,2026-08-02'));
+  assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /text\/csv/); assert.match(r.headers.get('content-disposition'), /payments-ledger/);
+  const csv = await r.text(); assert.match(csv, /^Return,Store,License,Rep,Check or credit,Amount,Status/); assert.match(csv, new RegExp(ref + ',.*,Check,12\\.00,Check sent,Picked up'));
   await act(owner, { action: 'outcome' });
   assert.equal(c.status, 'Closed');
 });
@@ -352,4 +355,86 @@ test('store credits stay off in production until CREDITS_ENABLED=true', async ()
   assert.equal((await t.request('config')).body.credits, false);
   t.env.CREDITS_ENABLED = 'true';
   assert.equal((await t.request('config')).body.credits, true);
+});
+
+// ---------- Dec 21, 2026: two lanes, transfer details, list upload, team emails ----------
+
+const linkFor = (t, id) => { const m = t.db.prepare("SELECT payload FROM outbox WHERE claim_id=? ORDER BY rowid DESC").get(id); return new URL(JSON.parse(m.payload).link).hash.slice(7); };
+const teamMail = (t, id) => t.db.prepare("SELECT recipient, payload FROM outbox WHERE claim_id=? ORDER BY rowid").all('team:' + id).map(m => ({ to: m.recipient, subject: JSON.parse(m.payload).subject }));
+
+test('every return from a listed store needs barcodes; reasons name the actual problem', async () => {
+  const t = setup(); await t.login();
+  const bad = await t.request('claims', { storeKey: CEDAR, email: 'buyer@cedar.example', issue: 'Leaking or clogged', product: '3 carts', idempotency: crypto.randomUUID() });
+  assert.equal(bad.status, 400); assert.match(bad.body.error, /barcode/);
+  const ok = await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 1, issue: 'User error' }, { tsid: '9000000000000102', qty: 1, issue: 'Uncertain' }]));
+  assert.equal(ok.status, 201, JSON.stringify(ok.body));
+  assert.equal((await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 1, issue: 'Customer return' }]))).status, 400, 'generic "customer return" is not a reason');
+  const c = claim(t, ok.body.ref);
+  assert.deepEqual(teamMail(t, c.id).map(m => m.to), ['owner@demo.example'], 'the returns team hears about every new return');
+});
+
+test('a pasted or uploaded list finds barcodes and quantities in the store’s own deliveries', async () => {
+  const t = setup(); await t.login();
+  let r = await t.request('list-read', { storeKey: CEDAR, text: 'Package, Qty\n9000-0000-0000-0101, 3\n9000000000000102\n9000000000000201 2\nnot a barcode 12' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.lines.map(l => [l.tsid, l.qty, l.qtyGuessed]), [['9000000000000101', 3, false], ['9000000000000102', 1, true]]);
+  assert.deepEqual(r.body.missing, ['9000000000000201'], 'another store’s package is never added');
+  const pdf = btoa('%PDF-1.4\n1 0 obj<</Length 60>>stream\nBT (9000000000000101   2) Tj ET\nendstream endobj\n%%EOF');
+  r = await t.request('list-read', { storeKey: CEDAR, pdf });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.lines[0].tsid, '9000000000000101');
+  assert.equal((await t.request('list-read', { storeKey: CEDAR, text: 'nothing here' })).status, 400);
+});
+
+test('$200 or less: Alexa authorizes destruction at the store, payment is requested at once, Sales Director copied', async () => {
+  const t = setup(), owner = await t.login('owner'), finance = await t.login('finance');
+  const pol = JSON.parse(t.db.prepare("SELECT data FROM configuration WHERE key='policy'").get().data); pol.destructionEnabled = true;
+  t.db.prepare("UPDATE configuration SET data=? WHERE key='policy'").run(JSON.stringify(pol));
+  const ref = (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 2 }]))).body.ref;
+  let c = claim(t, ref);
+  const act = async (auth, b) => { const r = await t.request('admin/claims/' + c.id, { version: c.version, ...b }, auth); assert.equal(r.status, 200, JSON.stringify(r.body)); c = claim(t, ref); return r; };
+  await act(owner, { action: 'assign', owner: 'owner@demo.example', nextAction: 'Reviewing', nextUpdate: '2026-12-30' });
+  await act(owner, { action: 'review', requestedCents: 2400, purchaseValueCents: 2400, deliveryDate: c.deliveryDate, flags: [], checkProduct: true, checkQuantity: true, checkValue: true, checkTiming: true, checkDuplicates: true });
+  await act(owner, { action: 'decision', decision: 'approved', approvedCents: 2400, message: 'Approved', nextUpdate: '2026-12-30' });
+  await act(owner, { action: 'destruction', message: 'Destroy at your store.', nextUpdate: '2026-12-30' });
+  assert.equal(c.status, 'Check or credit requested'); assert.ok(c.paymentClockStart); assert.equal(c.blocker, 'Finance');
+  assert.ok(teamMail(t, c.id).some(m => m.to === 'lead@demo.example' && /Destroy at the store/.test(m.subject)), 'Sales Director sees it');
+  const s = (await t.request('status', undefined, null, { authorization: 'Bearer ' + linkFor(t, c.id) })).body.claim;
+  assert.equal(s.lane, 'destroy'); assert.equal(s.transfer.needed, false, 'no JSON link or manifest for destruction');
+  await act(finance, { action: 'payment', method: 'check', paymentDate: c.paymentClockStart, paidCents: 2400, paymentReference: 'CHK-9100', invoiceNumber: 'INV-77' });
+  const row = (await t.request('admin/credits', undefined, finance)).body.rows.find(r => r.ref === ref);
+  assert.equal(row.state, 'sent'); assert.equal(row.invoice, 'INV-77'); assert.equal(row.lane, 'Destroyed at store'); assert.equal(row.checkNumber, 'CHK-9100');
+});
+
+test('over $200 is picked up: the store sends its JSON link and CCRS manifest before pickup', async () => {
+  const t = setup(), owner = await t.login('owner'), fulfillment = await t.login('fulfillment');
+  const ref = (await t.request('claims', intake(JUNIPER, [{ tsid: '9000000000000201', qty: 20 }]))).body.ref;
+  let c = claim(t, ref);
+  assert.equal(c.path, 'standard');
+  const act = async (auth, b, status = 200) => { const r = await t.request('admin/claims/' + c.id, { version: c.version, ...b }, auth); assert.equal(r.status, status, JSON.stringify(r.body)); c = claim(t, ref); return r; };
+  await act(owner, { action: 'assign', owner: 'owner@demo.example', nextAction: 'Reviewing', nextUpdate: '2026-12-30' });
+  await act(owner, { action: 'review', requestedCents: 23000, purchaseValueCents: 23000, deliveryDate: c.deliveryDate, flags: [], checkProduct: true, checkQuantity: true, checkValue: true, checkTiming: true, checkDuplicates: true });
+  await act(owner, { action: 'decision', decision: 'approved', approvedCents: 23000, message: 'Approved', nextUpdate: '2026-12-30' });
+  await act(owner, { action: 'pickup', pickupDate: '2026-12-29', message: 'Our driver comes Tuesday.', nextUpdate: '2026-12-29' });
+  assert.match(c.nextAction, /JSON link and CCRS manifest/); assert.equal(c.blocker, 'store transfer details');
+  await act(fulfillment, { action: 'picked-up', pickedUpDate: '2026-12-21', nextUpdate: '2026-12-29' }, 400);
+  await act(owner, { action: 'records', receivedDate: '2026-12-21', recordsDate: '2026-12-21', records: 'x' }, 400);
+  const auth = { authorization: 'Bearer ' + linkFor(t, c.id) };
+  let s = (await t.request('status', undefined, null, auth)).body.claim;
+  assert.equal(s.lane, 'pickup'); assert.equal(s.transfer.needed, true);
+  assert.equal((await t.request('transfer', { jsonLink: 'not a link' }, null, auth)).status, 400);
+  let r = await t.request('transfer', { jsonLink: 'https://transfers.example/juniper.json' }, null, auth);
+  assert.equal(r.status, 200); assert.match(r.body.message, /also attach your CCRS manifest/);
+  r = await t.request('transfer', { manifest: { name: 'ccrs.pdf', mime: 'application/pdf', body: btoa('fictional manifest') } }, null, auth);
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.claim.transfer.needed, false);
+  c = claim(t, ref);
+  assert.equal(c.blocker, 'pickup');
+  assert.deepEqual(teamMail(t, c.id).filter(m => /JSON link/.test(m.subject)).map(m => m.to).sort(), ['lead@demo.example', 'owner@demo.example', 'rep@demo.example'], 'returns, rep and Sales Director');
+  await act(fulfillment, { action: 'picked-up', pickedUpDate: '2026-12-21', nextUpdate: '2026-12-29' });
+  assert.equal(c.status, 'Picked up');
+  await act(owner, { action: 'records', receivedDate: '2026-12-21', recordsDate: '2026-12-21', records: 'All 20 received', alreadyReimbursed: true });
+  assert.equal(c.status, 'Closed'); assert.equal(c.alreadyReimbursed, true);
+  assert.equal((await t.request('admin/credits', undefined, owner)).body.rows.some(r => r.ref === ref), false, 'nothing owed, so not on the payments ledger');
+  // A store update reaches the returns team.
+  await t.request('followup', { message: 'Thanks!', idempotency: crypto.randomUUID() }, null, auth);
+  assert.ok(teamMail(t, c.id).some(m => m.to === 'owner@demo.example' && /Update from the store/.test(m.subject)));
 });
