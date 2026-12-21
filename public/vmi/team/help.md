@@ -54,6 +54,8 @@ Orders the buyer approves **as proposed**, with no line notes, have nothing to i
 
 **Cancelled orders that already had a PO** were built in Cultivera, so they must be cancelled there too. They show up on the **Cultivera** tab under **Cancel in Cultivera** (from any recent week) until someone clicks **Cancelled in Cultivera**.
 
+**A store changes its mind after a cancel?** Click **Reopen** on the order. It goes back to Order sent, and you enter the buyer's answer on the **Buyer page** as usual. If it was already cancelled in Cultivera, the order tells you to reinstate it there (or rebuild the PO) and gives you a **Reinstated in Cultivera** button. A finalized week has to be reopened first.
+
 **Cancelled** needs a reason: buyer didn't respond, buyer doesn't see a need to replenish, buyer doesn't have budget, or other (with a note). Buyers can cancel from their page too. **Reopen** on the order page undoes a cancel or an approval.
 
 ## The tabs

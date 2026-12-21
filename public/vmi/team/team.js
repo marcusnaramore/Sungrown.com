@@ -41,7 +41,7 @@ function lock() {
   if (frozen && me) {
     app.querySelectorAll('#add,#planbtn,#copy2,label[for=po],#clearpo').forEach(f => f.remove());
     if (!app.querySelector('.frozen')) app.insertAdjacentHTML('afterbegin', `<p class="warnbox frozen" style="margin-top:14px"><b>This week was finalized</b> by ${esc(frozen.by)} on ${esc(when(frozen.at))}. It's read-only: comments and the Cultivera steps still work. ${(me.roles || []).some(r => ['lead', 'manager'].includes(r)) ? '<button class="btn quiet sm" id="reopenwk">Reopen week</button>' : 'An Admin or manager can reopen it.'}</p>`);
-    app.querySelectorAll('button,input,select,textarea').forEach(el => { if (el.matches(ALWAYS + ',#keyed,[data-keyed],#confirmed,[data-conf],#cultcancel,[data-cxl],#reopenwk,#cpmail,#cp') || el.closest('#cm')) return; el.disabled = true; el.title = 'Week finalized'; });
+    app.querySelectorAll('button,input,select,textarea').forEach(el => { if (el.matches(ALWAYS + ',#keyed,[data-keyed],#confirmed,[data-conf],#cultcancel,[data-cxl],#reinstated,#reopenwk,#cpmail,#cp') || el.closest('#cm')) return; el.disabled = true; el.title = 'Week finalized'; });
     const ro = $('#reopenwk'); if (ro && !ro.onclick) ro.onclick = guard(async () => { await api('week/reopen', {week: frozenWeek}); frozen = null; flash('Week reopened.'); await loadWeek(); route(); });
     return;
   }
@@ -51,7 +51,7 @@ function lock() {
   // Say so plainly: greyed-out buttons with no explanation look like a bug.
   if (!app.querySelector('.viewonly')) app.insertAdjacentHTML('afterbegin', `<p class="warnbox viewonly" style="margin-top:14px"><b>You're signed in as ${esc(me.email)}, which is view only.</b> You can see every order and comment, but not upload POs or send. An Admin can add this account to the VMI Specialist team on the Users page${(me.roles || []).includes('lead') ? ' (<a href="/admin/users/">open Users</a>)' : ''}.</p>`);
   app.querySelectorAll('button,input,select,textarea').forEach(el => {
-    if (el.matches(ALWAYS) || (keyOk && el.matches('#keyed,[data-keyed],#confirmed,[data-conf],#cultcancel,[data-cxl]'))) return;
+    if (el.matches(ALWAYS) || (keyOk && el.matches('#keyed,[data-keyed],#confirmed,[data-conf],#cultcancel,[data-cxl],#reinstated'))) return;
     el.disabled = true; el.title = 'View only';
   });
 }
@@ -330,7 +330,7 @@ async function orderView(id) {
      <div id="mail"></div><div id="link"></div><div id="grouphint"></div></section>
    </div><div>
     ${d.rules ? `<section class="step"><h3>Store rules</h3><ul class="meta" style="padding-left:18px;margin:6px 0 0">${d.rules.split('\n').filter(Boolean).map(r => `<li>${esc(r)}</li>`).join('')}</ul></section>` : ''}
-    <section class="step"><h3>Status</h3>${stagesBox(o)}
+    <section class="step"><h3>Status</h3>${o.reinstate ? `<p class="warnbox"><b>This order was cancelled in Cultivera</b> (${esc(when(o.reinstate.cancelledAt))}) and then reopened by ${esc(o.reinstate.by)}. Reinstate it in Cultivera, or rebuild the PO there, before inputting the buyer's answer. <button class="btn pri sm" id="reinstated">Reinstated in Cultivera</button></p>` : ''}${stagesBox(o)}
      ${o.approval ? `<p class="meta" style="margin-top:10px">${o.approval.as === 'As-is' ? 'Approved as proposed' : `Approved with ${o.changes} change${o.changes === 1 ? '' : 's'}`} · ${esc(o.approval.by || '')}, ${esc(when(o.approval.at))}${o.approval.total !== undefined && o.approval.total !== null ? ' · ' + money(o.approval.total) : ''}</p>` : ''}
      ${o.approval?.signature ? `<p class="meta"><b>Signed by ${esc(o.approval.signature.name)}</b>, ${esc(when(o.approval.signature.at))}${o.approval.signature.ip ? ' · from ' + esc(o.approval.signature.ip) : ''} · link sent to ${esc((o.approval.signature.sentTo || []).join(', ') || 'no email on file')} · record ${esc(o.approval.signature.fingerprint || '')}</p>` : o.approval?.entered ? `<p class="meta">Entered by ${esc(o.approval.entered)} for the buyer (not signed by the buyer).</p>` : ''}
      ${o.keyed ? `<p class="meta">Input to Cultivera: ${esc(o.keyed.by)}, ${esc(when(o.keyed.at))}</p>` : ''}${o.confirmed ? `<p class="meta">Approved on Cultivera: ${esc(o.confirmed.by)}, ${esc(when(o.confirmed.at))}</p>` : ''}
@@ -391,6 +391,7 @@ async function orderView(id) {
     flash(r.order.status === 'approved' ? 'Recorded and auto-approved.' : 'Recorded as sent. Now send the email from Gmail.');
   };
   $('#keyed') && ($('#keyed').onclick = guard(async () => { await api(`order/${id}/keyed`, {updated: o.updated}); flash('Marked as input to Cultivera.'); reload(); }));
+  $('#reinstated') && ($('#reinstated').onclick = guard(async () => { await api(`order/${id}/reinstated`, {updated: o.updated}); flash('Marked as reinstated in Cultivera.'); reload(); }));
   $('#cultcancel') && ($('#cultcancel').onclick = guard(async () => { await api(`order/${id}/cultcancel`, {updated: o.updated}); flash('Marked as cancelled in Cultivera.'); reload(); }));
   $('#confirmed') && ($('#confirmed').onclick = guard(async () => { await api(`order/${id}/confirmed`, {updated: o.updated}); flash('Marked approved on Cultivera. Done.'); reload(); }));
   $('#cancelbtn') && ($('#cancelbtn').onclick = () => { $('#cancelform').classList.remove('hidden'); $('#cancelbtn').disabled = true; });
@@ -439,7 +440,7 @@ async function keyView() {
    <p class="meta" style="margin-top:6px">Step 4 → 5: put the buyer's approval and any edits into Cultivera. Step 5 → 6: once the order is approved on Cultivera, mark it here.</p>
    <h2 style="margin-top:22px">Input into Cultivera <span class="meta">${list.length}</span></h2>
    ${details.map(({order: o, detail: d}) => { const ch = d.rows.filter(r => r.dec === 'rm' || (r.dec === 'adj' && r.adj !== r.units) || r.note); return `<div class="rep"><h2><a href="#order/${o.id}">${esc(o.store)}</a> <span class="meta">#${esc(o.po?.orderNo || '')} · ${esc(o.specialist?.name || '')} · ${o.approval?.as === 'As-is' ? 'approved as proposed' : 'approved with edits'} ${esc(when(o.approval?.at))}</span></h2>
-    ${ch.length ? `<div class="scroll"><table><thead><tr><th>Product</th><th class="n">On PO</th><th class="n">Change to</th><th>Buyer note</th></tr></thead><tbody>${ch.map(r => `<tr><td>${esc(r.product)}</td><td class="n">${r.units}</td><td class="n"><b>${r.dec === 'rm' ? 'Remove' : r.dec === 'adj' && r.adj !== r.units ? r.adj : 'No change'}</b></td><td class="meta">${esc(r.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No line changes: the PO stands as built.</p>'}${o.approval?.signature ? `<p class="meta">Signed by ${esc(o.approval.signature.name)}</p>` : o.approval?.entered ? `<p class="meta">Entered by ${esc(o.approval.entered)} for the buyer</p>` : ''}
+    ${ch.length ? `<div class="scroll"><table><thead><tr><th>Product</th><th class="n">On PO</th><th class="n">Change to</th><th>Buyer note</th></tr></thead><tbody>${ch.map(r => `<tr><td>${esc(r.product)}</td><td class="n">${r.units}</td><td class="n"><b>${r.dec === 'rm' ? 'Remove' : r.dec === 'adj' && r.adj !== r.units ? r.adj : 'No change'}</b></td><td class="meta">${esc(r.note)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No line changes: the PO stands as built.</p>'}${o.reinstate ? '<p class="warnbox">This order was cancelled in Cultivera earlier: reinstate it or rebuild the PO there first.</p>' : ''}${o.approval?.signature ? `<p class="meta">Signed by ${esc(o.approval.signature.name)}</p>` : o.approval?.entered ? `<p class="meta">Entered by ${esc(o.approval.entered)} for the buyer</p>` : ''}
     <div class="actions"><button class="btn pri" data-keyed="${o.id}" data-u="${esc(o.updated)}">Approval / edits input to Cultivera</button></div></div>`; }).join('') || '<p class="meta">Nothing waiting.</p>'}
    <h2 style="margin-top:22px">Cancel in Cultivera <span class="meta">${cancels.length} · any week</span></h2>
    <p class="meta">These orders were cancelled here but their PO was built in Cultivera. Cancel each one there, then mark it.</p>

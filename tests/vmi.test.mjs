@@ -370,3 +370,17 @@ test('cancelled orders with a Cultivera PO wait to be cancelled in Cultivera', a
   assert.ok(r.body.order.cultCancelled);
   assert.equal((await t.vmi('cultivera/cancels', undefined, auth)).body.orders.length, 0);
 });
+
+test('a store that changes its mind after a Cultivera cancel', async () => {
+  const t = setup(), auth = await t.login('vmi'), week = weekOf();
+  await t.vmi('assign', {week, rows: [{store: 'Changed Mind - Fictional'}]}, auth);
+  let o = (await t.vmi('week?w=' + week, undefined, auth)).body.orders[0];
+  o = (await t.vmi(`order/${o.id}/po`, {updated: o.updated, fileName: 'po.pdf', pdf: fakePO(LINES).toString('base64')}, auth)).body.order;
+  await t.vmi(`order/${o.id}/send`, {manual: true}, auth);
+  o = (await t.vmi('order/' + o.id, undefined, auth)).body.order;
+  o = (await t.vmi(`order/${o.id}/status`, {updated: o.updated, to: 'cancelled', code: 'no-response'}, auth)).body.order;
+  o = (await t.vmi(`order/${o.id}/cultcancel`, {updated: o.updated}, auth)).body.order;
+  o = (await t.vmi(`order/${o.id}/status`, {updated: o.updated, to: 'reopen'}, auth)).body.order;
+  assert.equal(o.stage, 'sent'); assert.equal(o.cultCancelled, null); assert.ok(o.reinstate, 'the team is told to reinstate it in Cultivera');
+  o = (await t.vmi(`order/${o.id}/reinstated`, {updated: o.updated}, auth)).body.order; assert.equal(o.reinstate, null);
+});
