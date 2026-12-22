@@ -34,7 +34,7 @@ async function ensure(env) {
 /* ---------- records ---------- */
 const ref = seq => 'CS-' + (1000 + seq);
 function view(r) { const d = JSON.parse(r.data); return {id: r.id, ref: ref(r.seq), source: r.source, sourceId: r.source_id, stage: r.stage, family: r.family, store: r.store || '', created: r.created, closed: r.closed, updated: r.updated, ...d}; }
-async function load(env, id) { const r = await q(env, 'SELECT * FROM support_tickets WHERE id=?', id).first(); if (!r) fail('Ticket not found.', 404); return view(r); }
+async function load(env, id) { const r = await q(env, 'SELECT * FROM support_tickets WHERE id=?', id).first(); if (!r || r.stage === 'deleted') fail('Ticket not found. It may have been deleted.', 404); return view(r); }
 async function insert(env, t) {
   const {source, sourceId = null, stage = 'new', family = 'Other', store = '', created = now(), closed = null, ...data} = t;
   const id = uid();
@@ -133,6 +133,7 @@ async function syncPortal(env) {
   for (const c of claims) {
     const d = JSON.parse(c.data), stage = /closed/i.test(d.status || '') ? 'resolved' : d.decision ? 'progress' : 'new';
     const existing = await q(env, "SELECT * FROM support_tickets WHERE source='return' AND source_id=?", c.id).first();
+    if (existing && existing.stage === 'deleted') continue;
     if (existing) { const t = view(existing), owner = d.owner ? {email: String(d.owner).toLowerCase(), name: d.ownerName || d.owner} : null, cents = d.decision === 'approved' && Number.isFinite(d.approvedCents) ? d.approvedCents : d.requestedCents; if (existing.stage !== stage || t.returnStatus !== d.status || (t.owner?.email || null) !== (owner?.email || null) || t.resolution !== (d.nextAction || '') || t.cents !== cents) await save(env, {...t, stage, closed: stage === 'resolved' ? (t.closed || now()) : null, returnStatus: d.status, owner, resolution: d.nextAction || '', cents, title: `${d.store || 'Store'} · return SG-${1000 + c.seq}${Number.isFinite(cents) ? ' · $' + (cents / 100).toFixed(2) : ''}`}, existing.updated); continue; }
     const cents = d.decision === 'approved' && Number.isFinite(d.approvedCents) ? d.approvedCents : d.requestedCents;
     const id = await insert(env, {source: 'return', sourceId: c.id, stage, family: 'Returns', store: d.store || '', created: d.created || now(), closed: stage === 'resolved' ? now() : null,
@@ -201,7 +202,7 @@ export async function handle(req, env) {
     if (path === 'board' && req.method === 'GET') {
       await syncPortal(env);
       const since = new Date(Date.now() - OPEN_RESOLVED_DAYS * 86400000).toISOString();
-      const rows = (await q(env, "SELECT * FROM support_tickets WHERE stage!='resolved' OR closed>=? ORDER BY created DESC LIMIT 600", since).all()).results.map(view);
+      const rows = (await q(env, "SELECT * FROM support_tickets WHERE stage NOT IN ('resolved','deleted') OR (stage='resolved' AND closed>=?) ORDER BY created DESC LIMIT 600", since).all()).results.map(view);
       const c = await counts(env, rows.map(r => r.id));
       const archived = (await q(env, "SELECT COUNT(*) n FROM support_tickets WHERE stage='resolved' AND (closed IS NULL OR closed<?)", since).first()).n;
       const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)})).filter(p => !(p.roles.length === 1 && p.roles[0] === 'view'));
@@ -214,10 +215,10 @@ export async function handle(req, env) {
       return json({cards: rows.map(t => card(t))});
     }
     if (path === 'stats' && req.method === 'GET') {
-      const byFamily = (await q(env, "SELECT family, COUNT(*) n, SUM(CASE WHEN stage!='resolved' THEN 1 ELSE 0 END) open FROM support_tickets GROUP BY family ORDER BY n DESC").all()).results;
-      const byMonth = (await q(env, "SELECT substr(created,1,7) month, COUNT(*) n FROM support_tickets GROUP BY month ORDER BY month DESC LIMIT 18").all()).results.reverse();
-      const topStores = (await q(env, "SELECT store, COUNT(*) n FROM support_tickets WHERE store!='' GROUP BY store ORDER BY n DESC LIMIT 12").all()).results;
-      const days = (await q(env, "SELECT AVG(julianday(closed)-julianday(created)) d FROM support_tickets WHERE closed IS NOT NULL AND created>=?", new Date(Date.now() - 90 * 86400000).toISOString()).first()).d;
+      const byFamily = (await q(env, "SELECT family, COUNT(*) n, SUM(CASE WHEN stage!='resolved' THEN 1 ELSE 0 END) open FROM support_tickets WHERE stage!='deleted' GROUP BY family ORDER BY n DESC").all()).results;
+      const byMonth = (await q(env, "SELECT substr(created,1,7) month, COUNT(*) n FROM support_tickets WHERE stage!='deleted' GROUP BY month ORDER BY month DESC LIMIT 18").all()).results.reverse();
+      const topStores = (await q(env, "SELECT store, COUNT(*) n FROM support_tickets WHERE store!='' AND stage!='deleted' GROUP BY store ORDER BY n DESC LIMIT 12").all()).results;
+      const days = (await q(env, "SELECT AVG(julianday(closed)-julianday(created)) d FROM support_tickets WHERE closed IS NOT NULL AND stage!='deleted' AND created>=?", new Date(Date.now() - 90 * 86400000).toISOString()).first()).d;
       return json({byFamily, byMonth, topStores, avgDaysToClose: days == null ? null : Math.round(days * 10) / 10});
     }
     const bySource = path.match(/^by-source\/(return|request)\/([\w-]{1,64})$/);
@@ -225,8 +226,8 @@ export async function handle(req, env) {
     const one = path.match(/^tickets\/([0-9a-f-]{36})(?:\/(\w+))?$/);
     if (one && req.method === 'GET' && !one[2]) {
       const t = await load(env, one[1]);
-      const history = t.store ? (await q(env, "SELECT * FROM support_tickets WHERE store=? AND id!=? ORDER BY created DESC LIMIT 12", t.store, t.id).all()).results.map(view).map(x => card(x)) : [];
-      const total = t.store ? (await q(env, 'SELECT COUNT(*) n FROM support_tickets WHERE store=?', t.store).first()).n : 0;
+      const history = t.store ? (await q(env, "SELECT * FROM support_tickets WHERE store=? AND id!=? AND stage!='deleted' ORDER BY created DESC LIMIT 12", t.store, t.id).all()).results.map(view).map(x => card(x)) : [];
+      const total = t.store ? (await q(env, "SELECT COUNT(*) n FROM support_tickets WHERE store=? AND stage!='deleted'", t.store).first()).n : 0;
       return json({ticket: t, events: await events(env, t.id), history, storeTotal: total, canMove: canMove(t)});
     }
     if (path === 'tickets' && req.method === 'POST') {
@@ -243,6 +244,29 @@ export async function handle(req, env) {
       const b = await body(); let t = await load(env, one[1]); const action = one[2];
       if (action === 'comment') { const text = clean(b.text, 4000); if (!text) fail('Write a comment first.'); await event(env, t.id, me.name, 'comment', text); await save(env, t); }
       else if (action === 'suggest') { const text = clean(b.text, 1000); if (!text) fail('Write the next step first.'); await event(env, t.id, me.name, 'suggestion', text, {state: 'open', by: me.email}); await save(env, t); }
+      else if (action === 'delete') {
+        // Admins only. Removes test or mistaken tickets. A return or support-page request is deleted with its ticket,
+        // so it leaves the payments ledger and reports; the ticket row stays as a hidden marker so imports and syncs don't bring it back.
+        if (!me.lead) fail('Only Admins can delete tickets.', 403);
+        if (b.confirm !== t.ref) fail('Confirm with the ticket number to delete it.');
+        if (t.source === 'return' && t.sourceId) {
+          const c = await q(env, 'SELECT seq,data FROM claims WHERE id=?', t.sourceId).first();
+          if (c) {
+            const d = JSON.parse(c.data);
+            if (d.paymentDate || d.creditStatus) fail('This return has a recorded payment or credit, so it can’t be deleted. Ask Finance to reverse it first.', 409);
+            await env.RETURNS_DB.batch([
+              q(env, 'INSERT INTO events VALUES(?,?,?,?,?,?)', uid(), t.sourceId, me.email, 'deleted', now(), JSON.stringify({ref: 'SG-' + (1000 + c.seq), store: d.store, requestedCents: d.requestedCents ?? null, ticket: t.ref})),
+              q(env, 'DELETE FROM claim_links WHERE claim_id=?', t.sourceId),
+              q(env, 'DELETE FROM attachments WHERE claim_id=?', t.sourceId),
+              q(env, "DELETE FROM outbox WHERE state IN ('pending','failed') AND (claim_id=? OR claim_id=? OR claim_id=?)", t.sourceId, 'team:' + t.sourceId, 'large-return:' + t.sourceId),
+              q(env, 'DELETE FROM claims WHERE id=?', t.sourceId),
+            ]);
+          }
+        }
+        if (t.source === 'request' && t.sourceId) await q(env, 'DELETE FROM rep_requests WHERE id=?', t.sourceId).run();
+        t.stage = 'deleted'; t.movedOnBoard = true; t.deletedBy = me.email; t.deletedAt = now();
+        t = await save(env, t); await event(env, t.id, me.name, 'deleted', `${me.name} deleted this ticket`);
+      }
       else {
         if (!canMove(t)) fail(`Only ${t.owner?.name || 'the owner'} or a manager can change this ticket. You can comment or suggest a next step.`, 403);
         if (b.version && b.version !== t.updated) fail('Someone else just changed this ticket. Refresh and try again.', 409);
