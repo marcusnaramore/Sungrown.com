@@ -438,3 +438,21 @@ test('over $200 is picked up: the store sends its JSON link and CCRS manifest be
   await t.request('followup', { message: 'Thanks!', idempotency: crypto.randomUUID() }, null, auth);
   assert.ok(teamMail(t, c.id).some(m => m.to === 'owner@demo.example' && /Update from the store/.test(m.subject)));
 });
+
+test('$200 or less in one step: Returns Department approval authorizes destruction and asks Finance, with one email to the store', async () => {
+  const t = setup(), owner = await t.login('owner');
+  const pol = JSON.parse(t.db.prepare("SELECT data FROM configuration WHERE key='policy'").get().data); pol.destructionEnabled = true;
+  t.db.prepare("UPDATE configuration SET data=? WHERE key='policy'").run(JSON.stringify(pol));
+  const ref = (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 2 }]))).body.ref;
+  let c = claim(t, ref);
+  const before = t.db.prepare('SELECT COUNT(*) n FROM outbox WHERE claim_id=?').get(c.id).n;
+  const r = await t.request('admin/claims/' + c.id, { version: c.version, action: 'approve-destroy', approvedCents: 2400, message: 'Destroy at your store.', nextUpdate: '2026-12-30' }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  c = claim(t, ref);
+  assert.equal(c.decision, 'approved'); assert.equal(c.approvedCents, 2400); assert.equal(c.owner, 'owner@demo.example');
+  assert.equal(c.status, 'Check or credit requested'); assert.ok(c.destructionAuthorizedAt); assert.ok(c.paymentClockStart);
+  assert.equal(t.db.prepare('SELECT COUNT(*) n FROM outbox WHERE claim_id=?').get(c.id).n - before, 1, 'one email to the store');
+  assert.ok(teamMail(t, c.id).some(m => m.to === 'lead@demo.example'), 'Sales Director copied');
+  const big = claim(t, (await t.request('claims', intake(JUNIPER, [{ tsid: '9000000000000201', qty: 20 }]))).body.ref);
+  assert.equal((await t.request('admin/claims/' + big.id, { version: big.version, action: 'approve-destroy', message: 'x', nextUpdate: '2026-12-30' }, owner)).status, 403, 'over $200 is a pickup unless leadership says otherwise');
+});

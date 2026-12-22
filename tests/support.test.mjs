@@ -100,3 +100,33 @@ test('returns are worked from the board: the ticket follows the return and can b
   assert.equal(after.owner.email, 'owner@demo.example');
   assert.equal((await t.support('tickets/' + ret.id, undefined, lead)).body.ticket.resolution, 'Review the lines');
 });
+
+test('Admins delete test tickets; a deleted return leaves the board, ledger and reports and doesn’t come back', async () => {
+  const t = setup();
+  const lead = await login(t, 'lead'), owner = await login(t, 'owner');
+  await t.returns('admin/claims', undefined, lead);
+  const cards = (await t.support('board', undefined, lead)).body.cards;
+  const ret = cards.find(c => c.source === 'return' && c.returnStatus !== 'Closed');
+  assert.equal((await t.support(`tickets/${ret.id}/delete`, {confirm: ret.ref}, owner)).status, 403, 'Admins only');
+  assert.equal((await t.support(`tickets/${ret.id}/delete`, {confirm: 'CS-0'}, lead)).status, 400, 'needs the ticket number');
+  const r = await t.support(`tickets/${ret.id}/delete`, {confirm: ret.ref}, lead);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(t.db.prepare('SELECT COUNT(*) n FROM claims WHERE id=?').get(ret.sourceId).n, 0, 'the return is gone');
+  assert.equal(t.db.prepare("SELECT COUNT(*) n FROM events WHERE claim_id=? AND kind='deleted'").get(ret.sourceId).n, 1, 'an audit record stays');
+  const after = (await t.support('board', undefined, lead)).body.cards;
+  assert.equal(after.some(c => c.id === ret.id), false, 'not recreated by the next sync');
+  assert.equal((await t.support('tickets/' + ret.id, undefined, lead)).status, 404);
+  const paid = after.find(c => c.source === 'return' && c.returnStatus === 'Closed');
+  if (paid) assert.equal((await t.support(`tickets/${paid.id}/delete`, {confirm: paid.ref}, lead)).status, 409, 'a paid return can’t be deleted');
+  const staffTicket = await t.support('tickets', {title: 'Test ticket', family: 'Other'}, lead);
+  const ref = (await t.support('tickets/' + staffTicket.body.id, undefined, lead)).body.ticket.ref;
+  assert.equal((await t.support(`tickets/${staffTicket.body.id}/delete`, {confirm: ref}, lead)).status, 200);
+});
+
+test('Asana tickets keep a marker so the board can show where they came from', async () => {
+  const t = setup({RETURNS_MODE: 'live'});
+  await support(new Request('https://x.example/api/support/config'), t.env);
+  await _importAsana(t.env, [{'Task ID': '901', Name: 'Shop Z - Wrong labels', 'Created At': '2026-11-01', 'Section/Column': 'New Tickets'}], 'admin');
+  const row = t.db.prepare("SELECT source FROM support_tickets WHERE source_id='901'").get();
+  assert.equal(row.source, 'asana');
+});

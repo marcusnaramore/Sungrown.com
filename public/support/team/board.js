@@ -82,7 +82,7 @@ function cardHtml(c) {
   const dueTxt = c.stage === 'resolved' ? (c.closed ? 'Done ' + shortDay(c.closed) : 'Done') : c.due ? (c.due === today() ? 'Today' : shortDay(c.due)) : '';
   return `<button class="card${c.id === sel ? ' sel' : ''}" data-id="${c.id}" draggable="${mayMove(c)}">
     <span class="t"><span class="chk${c.stage === 'resolved' ? ' done' : ''}" aria-hidden="true"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg></span><span>${esc(c.title)}</span></span>
-    <span class="tags">${c.priority && c.priority !== 'Medium' ? `<span class="tag p-${esc(c.priority)}">${esc(c.priority)}</span>` : ''}<span class="tag f-${esc(c.family)}">${esc(c.family)}</span>${c.source === 'request' ? '<span class="tag">From support page</span>' : c.source === 'return' ? `<span class="tag">${esc(c.returnStatus || 'Return')}</span>` : ''}</span>
+    <span class="tags">${c.priority && c.priority !== 'Medium' ? `<span class="tag p-${esc(c.priority)}">${esc(c.priority)}</span>` : ''}<span class="tag f-${esc(c.family)}">${esc(c.family)}</span>${c.source === 'asana' ? '<span class="tag t-asana">Asana</span>' : ''}${c.source === 'request' ? '<span class="tag">From support page</span>' : c.source === 'return' ? `<span class="tag">${esc(c.returnStatus || 'Return')}</span>` : ''}</span>
     <span class="foot">${avatar(c.owner)}<span class="${due}">${esc(dueTxt)}</span><span class="cnt">${c.suggestions ? `<span title="Suggested next steps">↳ ${c.suggestions}</span>` : ''}<span title="Comments"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg> ${c.comments}</span></span></span>
   </button>`;
 }
@@ -126,7 +126,7 @@ async function openPane(id, host = '#pane') {
   const sys = events.filter(e => !['comment', 'suggestion'].includes(e.kind));
   pane.innerHTML = `<div class="pane-bar">
       ${isReturn ? '<span class="meta">Moves on its own as the return is worked below</span>' : edMove ? `<button class="btn" id="mv"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>${t.stage === 'resolved' ? 'Reopen' : 'Move to ' + STAGES.find(s => s[0] === next)[1]}</button>` : `<span class="meta">${t.owner ? 'Only ' + esc(t.owner.name) + ' or a manager can move this ticket' : 'View only'}</span>`}
-      <span class="ref">${esc(t.ref)}${t.source === 'asana' ? ' · from Asana' : ''}</span></div>
+      <span class="ref">${t.source === 'asana' ? '<span class="tag t-asana">Asana</span> ' : ''}${esc(t.ref)}</span></div>
     <div class="pane-body"><h2>${esc(t.title)}</h2>
       <div class="fields">
         <span>Owner</span><span>${edOwner ? `<select id="own"><option value="">No owner yet</option>${people.map(p => `<option value="${esc(p.email)}"${t.owner?.email === p.email ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}${t.owner && !people.some(p => p.email === t.owner.email) ? `<option value="${esc(t.owner.email)}" selected>${esc(t.owner.name)}</option>` : ''}</select>` : `<span style="display:inline-flex;gap:8px;align-items:center">${avatar(t.owner)}${esc(t.owner?.name || 'No owner yet')}</span>`}</span>
@@ -147,6 +147,7 @@ async function openPane(id, host = '#pane') {
       <div class="sec"><h3>Comments</h3>${talk.map(e => `<div class="ev"><span class="av" style="background:${color(e.who)}">${esc(initials(e.who))}</span><div><b>${esc(e.who)}</b> <span class="meta">${esc(when(e.at))}</span><br>${esc(e.text)}</div></div>`).join('')}
         ${sys.map(e => `<div class="ev sys">${esc(e.text)} · ${esc(when(e.at))}</div>`).join('')}
         <textarea class="comment-box" id="cm" placeholder="Add a comment" aria-label="Add a comment"></textarea><div style="margin-top:8px"><button class="btn sm pri" id="send-cm">Comment</button></div></div>
+      ${me.lead ? `<div class="sec danger"><h3>Delete ticket</h3><p class="meta">For test or mistaken tickets. ${isReturn ? 'This also deletes the return, so it leaves the payments ledger and reports. Returns with a recorded payment or credit can’t be deleted.' : t.source === 'request' ? 'This also deletes the support-page request.' : 'It won’t come back on the next Asana import.'} Admins only.</p><button class="btn sm" id="del">Delete ${esc(t.ref)}</button></div>` : ''}
     </div>`;
   const reload = async msg => { if (msg) flash(msg); if (tab === 'board' || tab === 'mine') { await loadBoard(); await board(false); } else openPane(id, host); };
   const edit = async (patch, msg) => { await api(`tickets/${t.id}/edit`, {...patch, version: t.updated}); await reload(msg); };
@@ -162,6 +163,7 @@ async function openPane(id, host = '#pane') {
   pane.querySelectorAll('[data-acc],[data-dis]').forEach(b => b.onclick = guard(async () => { await api(`tickets/${t.id}/decide`, {eventId: b.dataset.acc || b.dataset.dis, accept: !!b.dataset.acc, version: t.updated}); await reload(b.dataset.acc ? 'Added to the resolution' : 'Dismissed'); }));
   pane.querySelectorAll('[data-open]').forEach(a => a.onclick = e => { e.preventDefault(); sel = a.dataset.open; openPane(sel, host); });
   $('#sug').onkeydown = guard(async e => { if (e.key !== 'Enter' || !e.target.value.trim()) return; await api(`tickets/${t.id}/suggest`, {text: e.target.value}); await reload('Suggestion added. The owner will see it.'); });
+  if ($('#del')) $('#del').onclick = guard(async () => { const b = $('#del'); if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Click again to delete ' + t.ref + ' permanently'; b.classList.add('pri'); return; } await api(`tickets/${t.id}/delete`, {confirm: t.ref}); sel = null; pane.innerHTML = '<p class="meta pad">Ticket deleted.</p>'; flash(t.ref + ' deleted'); if (tab === 'board' || tab === 'mine') { await loadBoard(); await board(false); } });
   $('#send-cm').onclick = guard(async () => { const v = $('#cm').value.trim(); if (!v) return; await api(`tickets/${t.id}/comment`, {text: v}); await reload('Comment added'); });
 }
 
@@ -191,7 +193,7 @@ async function archive() {
     <div class="filters" style="margin-top:12px"><input class="search" id="aq" placeholder="Search the archive" style="width:280px"><select id="af" class="pill"><option value="">All issue types</option>${FAMILIES.map(f => `<option>${f}</option>`).join('')}</select></div><div id="ares"><p class="meta">Loading…</p></div></div>
     <aside class="pane" id="apane"><p class="meta pad">Pick a ticket to see it.</p></aside></div>`;
   const run = guard(async () => { const r = await api(`archive?q=${encodeURIComponent($('#aq').value)}&family=${encodeURIComponent($('#af').value)}`);
-    $('#ares').innerHTML = r.cards.length ? `<table class="table"><thead><tr><th>Ticket</th><th>Store</th><th>Type</th><th>Closed</th><th>Owner</th></tr></thead><tbody>${r.cards.map(c => `<tr class="click" data-id="${c.id}"><td>${esc(c.title)} <span class="meta">${esc(c.ref)}</span></td><td>${esc(c.store)}</td><td><span class="tag f-${esc(c.family)}">${esc(c.family)}</span></td><td>${esc(shortDay(c.closed || c.created))}</td><td>${esc(c.owner?.name || '')}</td></tr>`).join('')}</tbody></table>${r.cards.length === 200 ? '<p class="meta">Showing the newest 200. Search to narrow it down.</p>' : ''}` : '<p class="meta" style="margin-top:12px">Nothing matches.</p>';
+    $('#ares').innerHTML = r.cards.length ? `<table class="table"><thead><tr><th>Ticket</th><th>Store</th><th>Type</th><th>Closed</th><th>Owner</th></tr></thead><tbody>${r.cards.map(c => `<tr class="click" data-id="${c.id}"><td>${c.source === 'asana' ? '<span class="tag t-asana">Asana</span> ' : ''}${esc(c.title)} <span class="meta">${esc(c.ref)}</span></td><td>${esc(c.store)}</td><td><span class="tag f-${esc(c.family)}">${esc(c.family)}</span></td><td>${esc(shortDay(c.closed || c.created))}</td><td>${esc(c.owner?.name || '')}</td></tr>`).join('')}</tbody></table>${r.cards.length === 200 ? '<p class="meta">Showing the newest 200. Search to narrow it down.</p>' : ''}` : '<p class="meta" style="margin-top:12px">Nothing matches.</p>';
     app.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => openPane(tr.dataset.id, '#apane')); });
   $('#aq').oninput = () => { clearTimeout(run.t); run.t = setTimeout(run, 300); }; $('#af').onchange = run; run();
 }
