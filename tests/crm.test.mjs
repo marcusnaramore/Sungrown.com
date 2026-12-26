@@ -248,3 +248,17 @@ test('people import reads the Pipedrive People export columns and tidies phones 
   assert.deepEqual(r.phones, ['(425) 233-4844']);
   assert.equal(r.role, 'Buyer'); assert.ok(r.leadBuyer); assert.equal(r.pipedriveOrgId, '2720');
 });
+
+test('cadence dashboard data: current 30 / 90, recover and resuscitate, trend; lead engine follows the market switch', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep');
+  await t.crm('orgs/import', {csv: STORES}, lead); await t.crm('orders/import', {csv: ORDERS}, lead);
+  const c = (await t.crm('cadence', undefined, rep)).body;
+  assert.ok(c.asOf && c.months.length === 6);
+  const alpha = c.rows.find(r => r.id === 'WA - 1');
+  assert.equal(alpha.status, 'current'); assert.ok(alpha.o90 >= 1 && alpha.r90 > 0);
+  assert.ok(c.rows.every(r => ['current', 'recover', 'resuscitate', 'never'].includes(r.status)));
+  assert.ok(c.rows.every(r => ['preferred', 'partner', 'prospect'].includes(r.tier)));
+  const wa = (await t.crm('engine/preview', {start: START, asOf: AS_OF, market: 'WA'}, lead)).body;
+  const nj = (await t.crm('engine/preview', {start: START, asOf: AS_OF, market: 'NJ'}, lead)).body;
+  assert.ok(wa.leads.length > 0); assert.equal(nj.leads.length, 0); assert.equal(wa.market, 'WA');
+});

@@ -146,13 +146,15 @@ async function runEngine(env, b) {
   const start = mondayOf(isDate(b.start) ? b.start : today());
   const asOf = isDate(b.asOf) ? b.asOf : today();
   const settings = {...ENGINE_DEFAULTS, ...(await setting(env, 'engine', {}))};
-  const orgs = await allOrgs(env);
-  if (!orgs.length) fail('Import the store list first (Organizations → Import).', 409);
+  const market = ['WA', 'NJ'].includes(b.market) ? b.market : null;
+  const all = await allOrgs(env);
+  if (!all.length) fail('Import the store list first (Organizations → Import).', 409);
+  const orgs = market ? all.filter(o => o.market === market) : all;
   const orders = (await q(env, 'SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE date>=? AND date<=?', addDays(asOf, -400), asOf).all()).results;
   const res = buildBlock({orgs, orders, start, asOf, ...settings});
   const keys = new Set((await q(env, 'SELECT key FROM crm_deals WHERE block=?', start).all()).results.map(r => r.key));
   res.leads.forEach(l => { l.exists = keys.has(l.key); });
-  res.label = blockLabel(start);
+  res.label = blockLabel(start); res.market = market || 'All';
   return res;
 }
 
@@ -213,6 +215,36 @@ async function closeBlock(env, me, b) {
 }
 
 /* ---------- views ---------- */
+/* ---------- Cadence dashboard ---------- */
+// One row per buying account (every store, plus a group that orders as a group), with 30 / 90-day activity and the
+// trend against the 90 days before. "As of" is the latest order imported, so a late import doesn't make everyone look lapsed.
+// Status: Current 30 = ordered in the last 30 days; Recover = last order 31-90 days ago; Resuscitate = nothing in 90+ days.
+// Trend: last 90 days' revenue against the 90 before, increasing/declining past 15% either way.
+export const TREND = 0.15;
+const tierOf = o => { const s = String(o.segment || '').toLowerCase(); return /closed/.test(s) ? 'closed' : (/preferred|key account/.test(s) || /^y/i.test(o.partner || '')) ? 'preferred' : /prospect/.test(s) ? 'prospect' : /partner/.test(s) ? 'partner' : 'prospect'; };
+const isVmiOrg = o => /^(yes|auto)$/i.test(String(o.vmiStatus || '').trim());
+async function cadenceData(env) {
+  const orgs = (await allOrgs(env)).filter(o => !o.closed && tierOf(o) !== 'closed');
+  const asOf = (await q(env, 'SELECT MAX(date) d FROM crm_orders').first())?.d || today();
+  const d30 = addDays(asOf, -30), d90 = addDays(asOf, -90), d180 = addDays(asOf, -180);
+  const months = []; { let m = asOf.slice(0, 7); for (let i = 0; i < 6; i++) { months.unshift(m); const [y, mo] = m.split('-').map(Number); m = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; } }
+  const lastEver = new Map((await q(env, 'SELECT org_id, MAX(date) d FROM crm_orders WHERE org_id IS NOT NULL AND total>0 GROUP BY org_id').all()).results.map(r => [r.org_id, r.d]));
+  const by = new Map();
+  for (const r of (await q(env, 'SELECT org_id,date,total FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND date>? AND date<=?', addDays(months[0] + '-01', -1), asOf).all()).results) { if (!by.has(r.org_id)) by.set(r.org_id, []); by.get(r.org_id).push(r); }
+  const sum = l => Math.round(l.reduce((a, x) => a + x.total, 0));
+  const rows = orgs.filter(o => o.kind === 'store' || lastEver.has(o.id)).map(o => {
+    const os = by.get(o.id) || [], last = lastEver.get(o.id) || '';
+    const o30 = os.filter(x => x.date > d30), o90 = os.filter(x => x.date > d90), p90 = os.filter(x => x.date > d180 && x.date <= d90);
+    const r90 = sum(o90), rp = sum(p90);
+    const trend = rp > 0 ? (r90 >= rp * (1 + TREND) ? 'increasing' : r90 <= rp * (1 - TREND) ? 'declining' : 'steady') : r90 > 0 ? 'new' : '';
+    const m = {}; for (const x of os) { const k = x.date.slice(0, 7); m[k] ??= [0, 0]; m[k][0]++; m[k][1] += x.total; }
+    return {id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep || '', parent: o.parentName || '', tier: tierOf(o), growth: !!o.growth, vmi: isVmiOrg(o),
+      last, o30: o30.length, r30: sum(o30), o90: o90.length, r90, rp90: rp, trend, trendPct: rp > 0 ? Math.round((r90 - rp) / rp * 100) : null,
+      status: last > d30 ? 'current' : last > d90 ? 'recover' : last ? 'resuscitate' : 'never', months: Object.fromEntries(Object.entries(m).map(([k, [n, v]]) => [k, [n, Math.round(v)]]))};
+  });
+  return {asOf, months, trendPct: TREND * 100, rows};
+}
+
 /* ---------- Pipedrive import: deals (open + last 180 days) and activities (open + last 90 days) ---------- */
 // Imported deals use the key "pd:<Pipedrive deal id>" and activities the id "pd-<Pipedrive activity id>", so running it again
 // updates them instead of adding copies. Until the cutover Pipedrive is the source: a re-import overwrites stage, status,
@@ -569,11 +601,13 @@ export async function handle(req, env) {
     }
     if (path === 'blocks/close' && P) { need('admin'); return json(await closeBlock(env, me, await body())); }
 
+    if (path === 'cadence' && G) return json(await cadenceData(env));
+
     /* people */
     if (path === 'people/list' && G) {
-      const orgs = new Map((await q(env, 'SELECT id,name FROM crm_orgs').all()).results.map(r => [r.id, r.name]));
+      const orgRows = (await q(env, "SELECT id,name,json_extract(data,'$.market') market FROM crm_orgs").all()).results, orgs = new Map(orgRows.map(r => [r.id, r.name])), mkts = new Map(orgRows.map(r => [r.id, r.market]));
       const rows = (await q(env, 'SELECT * FROM crm_people ORDER BY name').all()).results.map(personRow);
-      return json({people: rows.map(p => ({id: p.id, name: p.name, orgId: p.orgId, orgName: orgs.get(p.orgId) || '', company: p.company || '', role: p.role || '', email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer, archived: !!p.archived, pipedriveId: p.pipedriveId || ''}))});
+      return json({people: rows.map(p => ({id: p.id, name: p.name, orgId: p.orgId, orgName: orgs.get(p.orgId) || '', market: mkts.get(p.orgId) || '', company: p.company || '', role: p.role || '', email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer, archived: !!p.archived, pipedriveId: p.pipedriveId || ''}))});
     }
     if (path === 'person' && G) return json(await personDetail(env, clean(url.searchParams.get('id'), 40)));
     if (path === 'person' && P) {

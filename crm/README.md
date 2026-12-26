@@ -139,3 +139,10 @@ On Organizations → Import (managers and leadership). Import organizations and 
 - **Boards and stages** are matched by Pipedrive stage id (API) or board + stage name (CSV). Unknown stages are skipped and listed. **Owners** are matched to staff accounts by name; unmatched owners are kept by name and listed in the preview.
 - **Activity types** are Pipedrive's (Call, Meeting, Demo Meeting, Store Visit, Samples, Buyer Experience, Email, Text, Shelf Snapshot, Vendor Day) plus Task, with Pipedrive's outcomes.
 - Pipedrive leads aren't imported: the lead engine creates monthly leads straight onto the boards.
+
+## Market switch and dashboard
+
+- **Market switch** (NJ / WA / All, top right) filters every page: the boards offered on Deals and Analytics, Organizations, People, the Dashboard and the Lead engine (a WA run only builds WA leads).
+- **Dashboard** (cadence): accounts, Current 30 (ordered in the last 30 days), Current 90, orders and dollars per month per account (last 90 days, accounts that ordered), revenue against the prior 90 days. "As of" is the latest order imported. Broken out by Growth, Preferred partners, Regular partners and Prospects, plus the last 6 months and a store list.
+- **Filters**: attributes (Growth, VMI, Preferred Partner, Prospect) and cadence (Declining or Increasing over the last 90 days by 15%+, Recover = last order 31-90 days ago, Resuscitate = nothing in 90+ days). Boxes in one row widen the list; the two rows narrow each other.
+- **Deal card**: the stage is a progress bar; click a segment to move the deal there.
