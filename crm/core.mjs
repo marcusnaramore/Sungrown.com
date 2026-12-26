@@ -5,6 +5,7 @@ import {staffSession, staffDirectory, rolesOf} from '../returns/core.mjs';
 import {readSheetTab, matchSpecialist} from '../vmi/plan.mjs';
 import {SCHEMA as VMI_SCHEMA} from '../vmi/core.mjs';
 import {csvRows, parseStores, parseOrders, parsePeople} from './import.mjs';
+import {writeSheetTab} from '../vmi/plan.mjs';
 import {parseDealsCsv, parseActivitiesCsv, pullPipedrive, DEAL_DAYS, ACTIVITY_DAYS} from './pipedrive.mjs';
 import {buildBlock, mondayOf, addDays, isoWeek, blockMondays, norm} from './engine.mjs';
 
@@ -238,7 +239,7 @@ async function cadenceData(env) {
     const r90 = sum(o90), rp = sum(p90);
     const trend = rp > 0 ? (r90 >= rp * (1 + TREND) ? 'increasing' : r90 <= rp * (1 - TREND) ? 'declining' : 'steady') : r90 > 0 ? 'new' : '';
     const m = {}; for (const x of os) { const k = x.date.slice(0, 7); m[k] ??= [0, 0]; m[k][0]++; m[k][1] += x.total; }
-    return {id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep || '', parent: o.parentName || '', tier: tierOf(o), growth: !!o.growth, vmi: isVmiOrg(o),
+    return {id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep || '', parent: o.parentName || '', territory: o.territory || '', tier: tierOf(o), growth: !!o.growth, vmi: isVmiOrg(o),
       last, o30: o30.length, r30: sum(o30), o90: o90.length, r90, rp90: rp, trend, trendPct: rp > 0 ? Math.round((r90 - rp) / rp * 100) : null,
       status: last > d30 ? 'current' : last > d90 ? 'recover' : last ? 'resuscitate' : 'never', months: Object.fromEntries(Object.entries(m).map(([k, [n, v]]) => [k, [n, Math.round(v)]]))};
   });
@@ -481,7 +482,7 @@ export async function handle(req, env) {
     const need = k => { if (!can[k]) fail(k === 'admin' ? 'Only Managers and Admins can do this.' : 'View only: ask an Admin to add you to the Sales Team on the Users page.', 403); };
     const G = req.method === 'GET', P = req.method === 'POST';
 
-    if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, pipedriveImport: await setting(env, 'pipedrive-import', null), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
+    if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, sheetExport: !!(env.CRM_EXPORT_SHEET_ID && (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY)), pipedriveImport: await setting(env, 'pipedrive-import', null), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
       lastRun: await setting(env, 'last-run', null), storesImport: await setting(env, 'stores-import', null), ordersImport: await setting(env, 'orders-import', null), peopleImport: await setting(env, 'people-import', null)});
     if (path === 'demo-seed' && P) { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
     if (path === 'people' && G) {
@@ -493,7 +494,7 @@ export async function handle(req, env) {
     if (path === 'orgs' && G) {
       const orgs = await allOrgs(env);
       const last = new Map((await q(env, 'SELECT org_id,MAX(date) d,COUNT(*) n FROM crm_orders WHERE org_id IS NOT NULL GROUP BY org_id').all()).results.map(r => [r.org_id, r]));
-      return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
+      return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, county: o.county, territory: o.territory, route: o.route, tier: tierOf(o), vmi: isVmiOrg(o), closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
     }
     if (path === 'org' && G) return json(await orgDetail(env, clean(url.searchParams.get('id'), 40)));
     if (path === 'org' && P) {
@@ -602,6 +603,14 @@ export async function handle(req, env) {
     if (path === 'blocks/close' && P) { need('admin'); return json(await closeBlock(env, me, await body())); }
 
     if (path === 'cadence' && G) return json(await cadenceData(env));
+    if (path === 'export/sheet' && P) {
+      const b = await body();
+      if (!env.CRM_EXPORT_SHEET_ID) fail('Google Sheets export isn\'t set up yet (CRM_EXPORT_SHEET_ID). Use CSV for now.', 409);
+      const rows = Array.isArray(b.rows) ? b.rows.slice(0, 10001).map(r => (Array.isArray(r) ? r : []).slice(0, 40).map(v => String(v ?? '').slice(0, 2000))) : [];
+      if (rows.length < 2) fail('Nothing to export.');
+      const title = `${clean(b.title, 60) || 'CRM export'} · ${new Date().toLocaleString('en-US', {timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})} · ${me.name}`.replace(/[\[\]*?:\/\\']/g, ' ');
+      return json({url: await writeSheetTab(env, env.CRM_EXPORT_SHEET_ID, title, rows)});
+    }
 
     /* people */
     if (path === 'people/list' && G) {

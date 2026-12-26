@@ -146,3 +146,9 @@ On Organizations → Import (managers and leadership). Import organizations and 
 - **Dashboard** (cadence): accounts, Current 30 (ordered in the last 30 days), Current 90, orders and dollars per month per account (last 90 days, accounts that ordered), revenue against the prior 90 days. "As of" is the latest order imported. Broken out by Growth, Preferred partners, Regular partners and Prospects, plus the last 6 months and a store list.
 - **Filters**: attributes (Growth, VMI, Preferred Partner, Prospect) and cadence (Declining or Increasing over the last 90 days by 15%+, Recover = last order 31-90 days ago, Resuscitate = nothing in 90+ days). Boxes in one row widen the list; the two rows narrow each other.
 - **Deal card**: the stage is a progress bar; click a segment to move the deal there.
+
+## Lists, filters and export
+
+- Organizations and People show the full list. The filter panel (attributes, cadence, rep, territory, search) is shared with the Dashboard, so a view set up on one page carries to the others; People filter by their store's attributes.
+- **Export CSV** downloads exactly the filtered rows. **Open in Google Sheets** appears once `CRM_EXPORT_SHEET_ID` is set: each export becomes a new tab in that sheet (share it with the site's service account as Editor; the account can't create files in someone's Drive).
+- The Dashboard keeps the summary and the 10 biggest declines, with a link to the full filtered list on Organizations.

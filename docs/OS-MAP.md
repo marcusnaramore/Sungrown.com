@@ -103,6 +103,7 @@ Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 26, 2026 (branch `crm-lead-engine`, not merged):** CRM Organizations and People get the Dashboard's filters (shared), territory, last 30/90 days, CSV export and optional Google Sheets export (`CRM_EXPORT_SHEET_ID`, service account as Editor). Dashboard trimmed to summary + biggest declines.
 - **Dec 26, 2026 (branch `crm-lead-engine`, not merged):** CRM master market switch (NJ / WA / All), cadence Dashboard (Current 30 / 90, orders and $ per month per account, by segment, attribute and cadence filters), stage progress bar on deals, sheet-style lead list on the Lead engine.
 - **Dec 26, 2026 (branch `crm-lead-engine`, not merged):** CRM Pipedrive import: open deals + 180 days, open activities + 90 days, from CSV export or the Pipedrive API (`PIPEDRIVE_API_TOKEN`); re-runs update instead of doubling; lead-engine deals for the same store and week take the Pipedrive id. Activity types and outcomes now match Pipedrive.
 - **Dec 26, 2026 (branch `crm-lead-engine`, not merged):** CRM boards copied stage for stage from Pipedrive: WA / NJ Monthly Orders, WA / NJ New Business, New Market Opportunities (labels, lost reasons, Date Approved, Finalized Date & Amount). Group cards stack a company's store deals per stage, other reps' deals dimmed, with a whole-company panel.

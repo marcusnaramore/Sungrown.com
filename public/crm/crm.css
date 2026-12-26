@@ -94,3 +94,11 @@ main.wrap{padding-top:28px;padding-bottom:80px}
 tr.total td{font-weight:600;border-top:2px solid var(--line)}
 .tag.pref{background:#efe3fb;color:#5b2d8a}
 .chip.st-current{background:#e2f2e7;color:#2f7d4c}.chip.st-recover{background:#fff1dd;color:#9a5b00}.chip.st-resuscitate{background:#fde4e1;color:#a2291b}.chip.st-never{background:#eee;color:#666}
+
+.listbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 6px}
+.listbar .meta{margin:0}
+details.imports{margin-top:28px}
+details.imports summary{cursor:pointer;list-style:none}
+details.imports summary h2{display:inline}
+details.imports summary::before{content:'▸ ';color:var(--meta)}
+details.imports[open] summary::before{content:'▾ '}

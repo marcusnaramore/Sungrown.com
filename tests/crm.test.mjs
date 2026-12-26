@@ -262,3 +262,12 @@ test('cadence dashboard data: current 30 / 90, recover and resuscitate, trend; l
   const nj = (await t.crm('engine/preview', {start: START, asOf: AS_OF, market: 'NJ'}, lead)).body;
   assert.ok(wa.leads.length > 0); assert.equal(nj.leads.length, 0); assert.equal(wa.market, 'WA');
 });
+
+test('Google Sheets export says so when it is not set up; org list carries territory and attributes', async () => {
+  const t = setup(), lead = await t.login('lead');
+  await t.crm('orgs/import', {csv: STORES}, lead);
+  const r = await t.crm('export/sheet', {title: 'Organizations', rows: [['a'], ['b']]}, lead);
+  assert.equal(r.status, 409); assert.match(r.body.error, /CSV/);
+  const o = (await t.crm('orgs', undefined, lead)).body.orgs[0];
+  assert.ok('territory' in o && 'tier' in o && 'vmi' in o);
+});

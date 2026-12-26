@@ -19,6 +19,7 @@ const keep = () => { try { sessionStorage.setItem('crm-f', JSON.stringify(f)); i
 
 async function api(path, body) {
   const init = {credentials: 'same-origin', headers: {}};
+  if (body !== undefined && !/preview|export\//.test(path)) storeCache = null;   // any change can move the store numbers
   if (body !== undefined) { init.method = 'POST'; init.headers['content-type'] = 'application/json'; init.headers['x-csrf-token'] = me?.csrf || ''; init.body = JSON.stringify(body); }
   const r = await fetch('/api/crm/' + path, init); let d = {}; try { d = await r.json(); } catch {}
   if (!r.ok) throw Object.assign(new Error(d.error || 'Request failed.'), {status: r.status});
@@ -285,76 +286,109 @@ async function preview() {
 // Current 30 / 90 stores, orders and dollars per account per month, by segment; filters below the market switch.
 const ATTRS = [['growth', 'Growth'], ['vmi', 'VMI'], ['preferred', 'Preferred Partner'], ['prospect', 'Prospect']];
 const CADENCE = [['declining', 'Declining (last 90)'], ['increasing', 'Increasing (last 90)'], ['recover', 'Recover (no order in 30 days)'], ['resuscitate', 'Resuscitate (no order in 90+ days)']];
-let dash = {attrs: [], cad: [], rep: '', q: '', sort: 'r90'};
+// One set of filters shared by the Dashboard, Organizations and People, so a view set up on one page carries to the others.
+let dash = {attrs: [], cad: [], rep: '', territory: '', q: '', sort: 'r90'};
 try { Object.assign(dash, JSON.parse(sessionStorage.getItem('crm-dash') || '{}')); } catch {}
+const saveDash = () => { try { sessionStorage.setItem('crm-dash', JSON.stringify(dash)); } catch {} };
+const STATUS_NAME = {current: 'Current', recover: 'Recover', resuscitate: 'Resuscitate', never: 'No orders yet'};
+const matchStore = (r, opts = {}) => (!dash.attrs.length || dash.attrs.some(a => hasAttr(r, a))) && (!dash.cad.length || dash.cad.some(c => hasCad(r, c)))
+  && (opts.noRep || !dash.rep || r.rep === dash.rep) && (!dash.territory || r.territory === dash.territory);
+const attrTags = r => [r.growth && '<span class="tag growth">Growth</span>', r.vmi && '<span class="tag vmi">VMI</span>', r.tier === 'preferred' && '<span class="tag pref">Preferred</span>', r.tier === 'prospect' && '<span class="tag">Prospect</span>'].filter(Boolean).join(' ');
+function filterPanel(rows, {search = 'Store or group', extra = ''} = {}) {
+  const reps = [...new Set(rows.map(r => r.rep).filter(Boolean))].sort(), terrs = [...new Set(rows.map(r => r.territory).filter(Boolean))].sort();
+  return `<div class="section dfilters"><div><p class="f">Attributes</p><div class="checks">${ATTRS.map(([k, l]) => `<label class="check"><input type="checkbox" data-attr="${k}" ${dash.attrs.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+    <div><p class="f">Cadence</p><div class="checks">${CADENCE.map(([k, l]) => `<label class="check"><input type="checkbox" data-cad="${k}" ${dash.cad.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
+    <div class="filters" style="margin:0"><div><label class="f" for="frep2">Rep</label><select id="frep2"><option value="">Everyone</option>${reps.map(r => `<option ${dash.rep === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
+    <div><label class="f" for="fter">Territory</label><select id="fter"><option value="">All territories</option>${terrs.map(r => `<option ${dash.territory === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>${extra}
+    <div class="grow"><label class="f" for="fq2">Search</label><input type="text" id="fq2" value="${esc(dash.q)}" placeholder="${esc(search)}"></div>
+    <div><label class="f">&nbsp;</label><button class="btn quiet" id="fclear">Clear filters</button></div></div>
+    <p class="meta" style="margin:6px 0 0">Ticked boxes in the same row widen the list (Growth or VMI); the two rows narrow each other (Growth and Declining). These filters carry across Dashboard, Organizations and People.</p></div>`;
+}
+function bindFilterPanel(draw, rerender) {
+  app.querySelectorAll('[data-attr]').forEach(c => c.onchange = () => { dash.attrs = [...app.querySelectorAll('[data-attr]:checked')].map(x => x.dataset.attr); saveDash(); draw(); });
+  app.querySelectorAll('[data-cad]').forEach(c => c.onchange = () => { dash.cad = [...app.querySelectorAll('[data-cad]:checked')].map(x => x.dataset.cad); saveDash(); draw(); });
+  $('#frep2').onchange = e => { dash.rep = e.target.value; saveDash(); rerender ? rerender() : draw(); };
+  $('#fter').onchange = e => { dash.territory = e.target.value; saveDash(); draw(); };
+  $('#fq2').oninput = e => { dash.q = e.target.value; saveDash(); draw(); };
+  $('#fclear').onclick = () => { dash = {attrs: [], cad: [], rep: '', territory: '', q: '', sort: dash.sort}; saveDash(); rerender ? rerender() : route(); };
+}
+// Export: CSV download always; a new tab in the shared export sheet when Google Sheets export is set up.
+const toCsv = rows => rows.map(r => r.map(v => { v = String(v ?? ''); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\n');
+const exportBar = id => `<div class="actions" style="margin:0"><button class="btn quiet sm" id="${id}-csv">Export CSV</button>${meta.sheetExport ? `<button class="btn quiet sm" id="${id}-sheet">Open in Google Sheets</button>` : ''}</div>`;
+function bindExport(id, title, getRows) {
+  $(`#${id}-csv`).onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([toCsv(getRows())], {type: 'text/csv'})); a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${meta.today}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+  if ($(`#${id}-sheet`)) $(`#${id}-sheet`).onclick = guard(async () => { const w = window.open('', '_blank'); const r = await api('export/sheet', {title, rows: getRows()}); if (w) w.location = r.url; else location.href = r.url; });
+}
+// Every organization with its 30 / 90-day numbers (cached for a minute).
+let storeCache = null;
+async function storeRows() {
+  if (storeCache && storeCache.at > Date.now() - 60000) return storeCache;
+  const [{orgs}, cad] = await Promise.all([api('orgs'), api('cadence')]);
+  const byId = new Map(cad.rows.map(r => [r.id, r]));
+  const rows = orgs.map(o => ({...o, parent: o.parentName || '', o30: 0, r30: 0, o90: 0, r90: 0, rp90: 0, trend: '', trendPct: null, status: 'never', months: {}, last: o.lastOrder || '', ...(byId.get(o.id) || {}), rep: o.rep || '', territory: o.territory || ''}));
+  return (storeCache = {at: Date.now(), asOf: cad.asOf, months: cad.months, trendPct: cad.trendPct, rows});
+}
 const hasAttr = (r, a) => a === 'growth' ? r.growth : a === 'vmi' ? r.vmi : a === 'preferred' ? r.tier === 'preferred' : a === 'prospect' ? r.tier === 'prospect' : false;
 const hasCad = (r, c) => c === 'declining' || c === 'increasing' ? r.trend === c || (c === 'increasing' && r.trend === 'new') : r.status === c;
 function summarize(rows) {
   const c30 = rows.filter(r => r.status === 'current').length, a90 = rows.filter(r => r.o90 > 0), o90 = a90.reduce((a, r) => a + r.o90, 0), r90 = a90.reduce((a, r) => a + r.r90, 0), rp = rows.reduce((a, r) => a + r.rp90, 0);
   return {n: rows.length, c30, c90: a90.length, perMo: a90.length ? o90 / 3 / a90.length : 0, usdMo: a90.length ? r90 / 3 / a90.length : 0, r90, vs: rp ? Math.round((r90 - rp) / rp * 100) : null};
 }
-let cadenceCache = null;
 async function dashboardView() {
-  const data = cadenceCache && cadenceCache.at > Date.now() - 60000 ? cadenceCache : (cadenceCache = {...(await api('cadence')), at: Date.now()});
-  const base = data.rows.filter(r => inMarket(r.market));
-  const reps = [...new Set(base.map(r => r.rep).filter(Boolean))].sort();
+  const data = await storeRows();
+  const base = data.rows.filter(r => inMarket(r.market) && !r.closed && r.tier !== 'closed' && (r.kind === 'store' || r.last));
   const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
   const vs = v => v === null ? '—' : `<span class="${v < 0 ? 'down' : v > 0 ? 'up' : ''}">${v > 0 ? '+' : ''}${v}%</span>`;
-  const statusName = {current: 'Current', recover: 'Recover', resuscitate: 'Resuscitate', never: 'No orders yet'};
   app.innerHTML = `<div class="head"><div><h1>Dashboard</h1><p class="meta">${market === 'All' ? 'NJ and WA' : market} · orders through ${label(data.asOf)}. Current 30 = ordered in the last 30 days; Current 90 = in the last 90. Trend compares the last 90 days with the 90 before (±${data.trendPct}%).</p></div></div>
-    <div class="section dfilters"><div><p class="f">Attributes</p><div class="checks">${ATTRS.map(([k, l]) => `<label class="check"><input type="checkbox" data-attr="${k}" ${dash.attrs.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
-      <div><p class="f">Cadence</p><div class="checks">${CADENCE.map(([k, l]) => `<label class="check"><input type="checkbox" data-cad="${k}" ${dash.cad.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div></div>
-      <div class="filters" style="margin:0"><div><label class="f" for="drep">Rep</label><select id="drep"><option value="">Everyone</option>${reps.map(r => `<option ${dash.rep === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
-      <div class="grow"><label class="f" for="dq">Search</label><input type="text" id="dq" value="${esc(dash.q)}" placeholder="Store or group"></div>
-      <div><label class="f">&nbsp;</label><button class="btn quiet" id="dclear">Clear filters</button></div></div>
-      <p class="meta" style="margin:6px 0 0">Ticked boxes in the same row widen the list (Growth or VMI); the two rows narrow each other (Growth and Declining).</p></div>
+    ${filterPanel(base)}
     <div id="dkpi"></div>
-    <div class="section"><h2>By segment</h2><p class="meta">For ${market === 'All' ? 'both markets' : market}${dash.rep ? ', ' + esc(dash.rep) : ''}; the attribute and cadence boxes don't apply here.</p><div class="scroll"><table><thead><tr><th>Segment</th><th class="n">Accounts</th><th class="n">Current 30</th><th class="n">Current 90</th><th class="n">% current 90</th><th class="n">Orders / month / account</th><th class="n">$ / month / account</th><th class="n">Revenue, last 90</th><th class="n">vs prior 90</th></tr></thead><tbody id="dseg"></tbody></table></div></div>
+    <div class="section"><h2>By segment</h2><p class="meta">For ${market === 'All' ? 'both markets' : market}${dash.rep ? ', ' + esc(dash.rep) : ''}${dash.territory ? ', ' + esc(dash.territory) : ''}; the attribute and cadence boxes don't apply here.</p><div class="scroll"><table><thead><tr><th>Segment</th><th class="n">Accounts</th><th class="n">Current 30</th><th class="n">Current 90</th><th class="n">% current 90</th><th class="n">Orders / month / account</th><th class="n">$ / month / account</th><th class="n">Revenue, last 90</th><th class="n">vs prior 90</th></tr></thead><tbody id="dseg"></tbody></table></div></div>
     <div class="section"><h2>Last 6 months</h2><div class="scroll"><table><thead><tr><th>Month</th><th class="n">Accounts ordering</th><th class="n">Orders</th><th class="n">Revenue</th><th class="n">Orders / account</th></tr></thead><tbody id="dmon"></tbody></table></div></div>
-    <div class="section"><div class="head" style="margin:0"><h2>Stores <span class="meta" id="dcount"></span></h2><div><label class="f" for="dsort">Sort</label><select id="dsort">${[['r90', 'Revenue, last 90'], ['last', 'Last order (oldest first)'], ['trend', 'Biggest decline'], ['name', 'Name']].map(([k, l]) => `<option value="${k}" ${dash.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
-      <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Rep</th><th>Attributes</th><th>Last order</th><th class="n">Orders 30</th><th class="n">Orders 90</th><th class="n">Revenue 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="drows"></tbody></table></div></div>`;
+    <div class="section"><div class="head" style="margin:0"><div><h2 style="margin:0">Biggest declines</h2><p class="meta" id="dcount"></p></div><a class="btn quiet" href="#orgs">See the full list on Organizations</a></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Rep</th><th>Last order</th><th class="n">Revenue 90</th><th class="n">Prior 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="drows"></tbody></table></div></div>`;
   const draw = () => {
-    try { sessionStorage.setItem('crm-dash', JSON.stringify(dash)); } catch {}
-    const scoped = base.filter(r => !dash.rep || r.rep === dash.rep);
-    const rows = scoped.filter(r => (!dash.attrs.length || dash.attrs.some(a => hasAttr(r, a))) && (!dash.cad.length || dash.cad.some(c => hasCad(r, c))) && (!dash.q || (r.name + ' ' + r.parent).toLowerCase().includes(dash.q.toLowerCase())));
+    const scoped = base.filter(r => (!dash.rep || r.rep === dash.rep) && (!dash.territory || r.territory === dash.territory));
+    const rows = scoped.filter(r => matchStore(r) && (!dash.q || (r.name + ' ' + r.parent).toLowerCase().includes(dash.q.toLowerCase())));
     const k = summarize(rows);
     $('#dkpi').innerHTML = `<div class="stats"><div class="stat"><b>${k.n}</b><span>accounts</span></div><div class="stat"><b>${k.c30}</b><span>Current 30 · ${pct(k.c30, k.n)}</span></div><div class="stat"><b>${k.c90}</b><span>Current 90 · ${pct(k.c90, k.n)}</span></div><div class="stat"><b>${k.perMo.toFixed(2)}</b><span>orders / month / account</span></div><div class="stat"><b>${usd(k.usdMo)}</b><span>$ / month / account</span></div><div class="stat"><b>${usd(k.r90)}</b><span>revenue, last 90 · ${k.vs === null ? '—' : (k.vs > 0 ? '+' : '') + k.vs + '%'}</span></div></div>`;
     const segs = [['Growth', scoped.filter(r => r.growth)], ['Preferred partners', scoped.filter(r => r.tier === 'preferred')], ['Regular partners', scoped.filter(r => r.tier === 'partner')], ['Prospects', scoped.filter(r => r.tier === 'prospect')], ['All accounts', scoped]];
     $('#dseg').innerHTML = segs.map(([n, l]) => { const x = summarize(l); return `<tr class="${n === 'All accounts' ? 'total' : ''}"><td>${n}</td><td class="n">${x.n}</td><td class="n">${x.c30}</td><td class="n">${x.c90}</td><td class="n">${pct(x.c90, x.n)}</td><td class="n">${x.perMo.toFixed(2)}</td><td class="n">${usd(x.usdMo)}</td><td class="n">${usd(x.r90)}</td><td class="n">${vs(x.vs)}</td></tr>`; }).join('');
     $('#dmon').innerHTML = data.months.slice().reverse().map(m => { const act = rows.filter(r => r.months[m]); const n = act.reduce((a, r) => a + r.months[m][0], 0), v = act.reduce((a, r) => a + r.months[m][1], 0); return `<tr><td>${new Date(m + '-15').toLocaleDateString('en-US', {month: 'short', year: 'numeric'})}${m === data.asOf.slice(0, 7) ? ' <span class="meta">so far</span>' : ''}</td><td class="n">${act.length}</td><td class="n">${n}</td><td class="n">${usd(v)}</td><td class="n">${act.length ? (n / act.length).toFixed(2) : '—'}</td></tr>`; }).join('');
-    const sorted = rows.slice().sort(dash.sort === 'name' ? (a, b) => a.name.localeCompare(b.name) : dash.sort === 'last' ? (a, b) => (a.last || '0').localeCompare(b.last || '0') : dash.sort === 'trend' ? (a, b) => (a.trendPct ?? 999) - (b.trendPct ?? 999) : (a, b) => b.r90 - a.r90);
-    $('#dcount').textContent = `${rows.length}`;
-    $('#drows').innerHTML = sorted.slice(0, 400).map(r => `<tr class="go" data-org="${esc(r.id)}"><td data-l="Store">${esc(r.name)}${r.parent && r.kind === 'store' ? `<br><span class="meta">${esc(r.parent)}</span>` : ''}</td><td data-l="Rep">${esc(r.rep)}</td><td data-l="Attributes">${[r.growth && '<span class="tag growth">Growth</span>', r.vmi && '<span class="tag vmi">VMI</span>', r.tier === 'preferred' && '<span class="tag pref">Preferred</span>', r.tier === 'prospect' && '<span class="tag">Prospect</span>'].filter(Boolean).join(' ')}</td><td data-l="Last order">${r.last ? label(r.last) : '—'}</td><td data-l="Orders 30" class="n">${r.o30}</td><td data-l="Orders 90" class="n">${r.o90}</td><td data-l="Revenue 90" class="n">${usd(r.r90)}</td><td data-l="vs prior 90" class="n">${r.trend === 'new' ? '<span class="up">new</span>' : vs(r.trendPct)}</td><td data-l="Status"><span class="chip st-${r.status}">${statusName[r.status]}</span></td></tr>`).join('') || '<tr><td colspan="9" class="meta">No stores match.</td></tr>';
+    const drops = rows.filter(r => r.rp90 > 0 && r.r90 < r.rp90).sort((a, b) => (a.r90 - a.rp90) - (b.r90 - b.rp90)).slice(0, 10);
+    $('#dcount').textContent = `${rows.length} stores match these filters; the 10 with the biggest dollar drop are here.`;
+    $('#drows').innerHTML = drops.map(r => `<tr class="go" data-org="${esc(r.id)}"><td data-l="Store">${esc(r.name)} ${attrTags(r)}</td><td data-l="Rep">${esc(r.rep)}</td><td data-l="Last order">${r.last ? label(r.last) : '—'}</td><td data-l="Revenue 90" class="n">${usd(r.r90)}</td><td data-l="Prior 90" class="n">${usd(r.rp90)}</td><td data-l="vs prior 90" class="n">${vs(r.trendPct)}</td><td data-l="Status"><span class="chip st-${r.status}">${STATUS_NAME[r.status]}</span></td></tr>`).join('') || '<tr><td colspan="7" class="meta">No declines in this view.</td></tr>';
     app.querySelectorAll('#drows [data-org]').forEach(t => t.onclick = guard(() => orgPanel(t.dataset.org)));
   };
-  app.querySelectorAll('[data-attr]').forEach(c => c.onchange = () => { dash.attrs = [...app.querySelectorAll('[data-attr]:checked')].map(x => x.dataset.attr); draw(); });
-  app.querySelectorAll('[data-cad]').forEach(c => c.onchange = () => { dash.cad = [...app.querySelectorAll('[data-cad]:checked')].map(x => x.dataset.cad); draw(); });
-  $('#drep').onchange = e => { dash.rep = e.target.value; dashboardView(); };
-  $('#dsort').onchange = e => { dash.sort = e.target.value; draw(); };
-  $('#dq').oninput = e => { dash.q = e.target.value; draw(); };
-  $('#dclear').onclick = () => { dash = {attrs: [], cad: [], rep: '', q: '', sort: dash.sort}; dashboardView(); };
+  bindFilterPanel(draw, dashboardView);
   draw();
 }
 
 /* ---------- Organizations ---------- */
 async function orgsView() {
-  const {orgs} = await api('orgs');
-  const q = sessionStorage.getItem('crm-oq') || '';
-  const draw = () => {
-    const t = $('#oq').value.toLowerCase(); sessionStorage.setItem('crm-oq', $('#oq').value);
-    const rows = orgs.filter(o => inMarket(o.market)).filter(o => !t || (o.name + ' ' + o.id + ' ' + (o.rep || '') + ' ' + (o.city || '')).toLowerCase().includes(t));
-    $('#olist').innerHTML = rows.slice(0, 400).map(o => `<tr class="go" data-org="${esc(o.id)}"><td data-l="Name">${esc(o.name)}${o.closed ? ' <span class="tag lost">Closed</span>' : ''}${o.parentName ? `<br><span class="meta">${esc(o.parentName)}</span>` : ''}</td><td data-l="ID">${esc(o.id)}</td><td data-l="Rep">${esc(o.rep)}</td><td data-l="Cadence">${esc(o.cadence ? o.cadence + ' wk' : '')}</td><td data-l="VMI">${esc([o.vmiStatus, o.vmiWeek].filter(Boolean).join(' · '))}</td><td data-l="Last order">${label(o.lastOrder)}</td></tr>`).join('');
-    $('#ocount').textContent = `${rows.length} of ${orgs.filter(o => inMarket(o.market)).length}${market === 'All' ? '' : ' in ' + market}`;
-    app.querySelectorAll('[data-org]').forEach(r => r.onclick = guard(() => orgPanel(r.dataset.org)));
-  };
-  app.innerHTML = `<div class="head"><div><h1>Organizations</h1><p class="meta">The store list: stores, parent groups, reps, cadence and VMI settings. This replaces the 5rd tab.</p></div></div>
-    ${me.can.admin ? `<div class="section" style="margin-top:14px"><h2>Import</h2><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID; notes and closed marks made here are kept.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
+  const data = await storeRows();
+  const all = data.rows.filter(r => inMarket(r.market));
+  const vs = v => v === null ? '—' : `<span class="${v < 0 ? 'down' : v > 0 ? 'up' : ''}">${v > 0 ? '+' : ''}${v}%</span>`;
+  let shown = [];
+  app.innerHTML = `<div class="head"><div><h1>Organizations</h1><p class="meta">The store list (replaces the 5rd tab): every store and group with its rep, territory, cadence, VMI settings and last 30 / 90 days. Orders through ${label(data.asOf)}.</p></div></div>
+    ${filterPanel(all, {search: 'Name, Sungrown ID, city or group', extra: `<div><label class="f" for="fclosed">Closed</label><select id="fclosed"><option value="">Hide closed</option><option value="1" ${dash.closed ? 'selected' : ''}>Show closed</option></select></div>`})}
+    <div class="listbar"><p class="meta" id="ocount"></p>${exportBar('ox')}</div>
+    <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>ID</th><th>Rep</th><th>Territory</th><th>Attributes</th><th class="n">Cadence</th><th>Last order</th><th class="n">Orders 90</th><th class="n">Revenue 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="olist"></tbody></table></div>
+    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID; notes and closed marks made here are kept.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
     <div><p class="meta">Orders (Cultivera Order Summary). Upserted by order number.</p><div class="actions"><label class="btn quiet">Upload orders CSV<input type="file" id="of" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="os">Read orders from Google</button></div><div id="oout"></div></div></div>
     <h2 style="margin-top:18px">Pipedrive deals &amp; activities</h2><p class="meta">Brings in open deals plus deals closed or updated in the last 180 days, and open activities plus those due or done in the last 90 days (older history belongs in the BigQuery vault). Import organizations and people first so everything links up. Running it again updates what's already here; a lead-engine deal for the same store and week takes the Pipedrive deal's place instead of doubling.${meta.pipedriveImport ? ' Last: ' + ['deals', 'activities'].filter(k => meta.pipedriveImport[k]).map(k => `${k} ${when(meta.pipedriveImport[k].at)} (${meta.pipedriveImport[k].count}, ${esc(meta.pipedriveImport[k].source)})`).join(' · ') + '.' : ''}</p>
-    <div class="actions"><label class="btn quiet">Upload deals CSV<input type="file" id="pdd" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload activities CSV<input type="file" id="pda" accept=".csv,text/csv" hidden></label>${meta.pipedriveApi ? '<button class="btn quiet" id="pdapid">Pull deals from Pipedrive</button><button class="btn quiet" id="pdapia">Pull activities from Pipedrive</button>' : '<span class="meta">Pulling straight from Pipedrive needs an API token (PIPEDRIVE_API_TOKEN).</span>'}</div><div id="pdout"></div></div>` : ''}
-    <div class="filters"><div class="grow"><label class="f" for="oq">Search</label><input type="text" id="oq" value="${esc(q)}" placeholder="Name, Sungrown ID, rep or city"></div><p class="meta" id="ocount"></p></div>
-    <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>ID</th><th>Rep</th><th>Cadence</th><th>VMI</th><th>Last order</th></tr></thead><tbody id="olist"></tbody></table></div>`;
-  $('#oq').oninput = draw; draw();
+    <div class="actions"><label class="btn quiet">Upload deals CSV<input type="file" id="pdd" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload activities CSV<input type="file" id="pda" accept=".csv,text/csv" hidden></label>${meta.pipedriveApi ? '<button class="btn quiet" id="pdapid">Pull deals from Pipedrive</button><button class="btn quiet" id="pdapia">Pull activities from Pipedrive</button>' : '<span class="meta">Pulling straight from Pipedrive needs an API token (PIPEDRIVE_API_TOKEN).</span>'}</div><div id="pdout"></div></details>` : ''}`;
+  const draw = () => {
+    const t = dash.q.toLowerCase();
+    shown = all.filter(r => (dash.closed || !r.closed) && matchStore(r) && (!t || (r.name + ' ' + r.id + ' ' + (r.city || '') + ' ' + r.parent).toLowerCase().includes(t)));
+    $('#olist').innerHTML = shown.map(o => `<tr class="go" data-org="${esc(o.id)}"><td data-l="Name">${esc(o.name)}${o.closed ? ' <span class="tag lost">Closed</span>' : ''}${o.kind === 'parent' ? ' <span class="tag">Group</span>' : ''}${o.parent && o.kind === 'store' ? `<br><span class="meta">${esc(o.parent)}</span>` : ''}</td><td data-l="ID">${esc(o.id)}</td><td data-l="Rep">${esc(o.rep)}</td><td data-l="Territory">${esc(o.territory)}</td><td data-l="Attributes">${attrTags(o)}</td><td data-l="Cadence" class="n">${esc(o.cadence || '')}</td><td data-l="Last order">${o.last ? label(o.last) : '—'}</td><td data-l="Orders 90" class="n">${o.o90}</td><td data-l="Revenue 90" class="n">${usd(o.r90)}</td><td data-l="vs prior 90" class="n">${o.trend === 'new' ? '<span class="up">new</span>' : vs(o.trendPct)}</td><td data-l="Status"><span class="chip st-${o.status}">${STATUS_NAME[o.status]}</span></td></tr>`).join('') || '<tr><td colspan="11" class="meta">No organizations match.</td></tr>';
+    $('#ocount').textContent = `${shown.length} of ${all.filter(r => dash.closed || !r.closed).length} organizations${market === 'All' ? '' : ' in ' + market}`;
+    app.querySelectorAll('#olist [data-org]').forEach(r => r.onclick = guard(() => orgPanel(r.dataset.org)));
+  };
+  bindFilterPanel(draw);
+  $('#fclosed').onchange = e => { dash.closed = !!e.target.value; saveDash(); draw(); };
+  bindExport('ox', 'Organizations', () => [['Sungrown ID', 'Name', 'Market', 'Kind', 'Group', 'Rep', 'Territory', 'Route', 'City', 'Segment', 'Growth', 'VMI', 'VMI week', 'Cadence (weeks)', 'Last order', 'Orders 30', 'Revenue 30', 'Orders 90', 'Revenue 90', 'Revenue prior 90', 'vs prior 90 %', 'Status', 'Closed'],
+    ...shown.map(o => [o.id, o.name, o.market, o.kind, o.parent, o.rep, o.territory, o.route || '', o.city || '', o.segment || '', o.growth ? 'yes' : '', o.vmi ? 'yes' : '', o.vmiWeek || '', o.cadence || '', o.last || '', o.o30, o.r30, o.o90, o.r90, o.rp90, o.trendPct ?? '', STATUS_NAME[o.status], o.closed ? 'yes' : ''])]);
+  draw();
   if (!me.can.admin) return;
   const stores = async body => {
     const p = await api('orgs/preview', body);
@@ -413,21 +447,28 @@ async function orgPanel(id) {
 let orgCache = null;
 const orgList = async () => orgCache || (orgCache = (await api('orgs')).orgs.filter(o => !o.closed));
 async function peopleView() {
-  const {people} = await api('people/list');
-  const st = {q: sessionStorage.getItem('crm-pq') || '', show: sessionStorage.getItem('crm-pshow') || 'all'};
-  app.innerHTML = `<div class="head"><div><h1>People</h1><p class="meta">Buyers and contacts at each store and group. ${meta.peopleImport ? `Last import ${when(meta.peopleImport.at)} by ${esc(meta.peopleImport.by)}.` : 'Not imported yet.'}</p></div><div class="actions">${me.can.work ? '<button class="btn quiet" id="padd">Add a person</button>' : ''}</div></div>
-    ${me.can.admin ? `<div class="section" style="margin-top:14px"><h2>Import</h2><p class="meta">Upload the Master Contacts sheet or a Pipedrive People export as a CSV. People are matched by Contact ID, Pipedrive ID or email, and linked to an organization by Pipedrive org ID or company name. Rows marked archived or merge are skipped; changes made here (lead buyer, notes, archived) are kept.</p><div class="actions"><label class="btn quiet">Upload people CSV<input type="file" id="pf" accept=".csv,text/csv" hidden></label></div><div id="pout"></div></div>` : ''}
-    <div class="filters"><div class="grow"><label class="f" for="pq">Search</label><input type="text" id="pq" value="${esc(st.q)}" placeholder="Name, store, email or phone"></div>
-    <div><label class="f" for="ps">Show</label><select id="ps">${[['all', 'Everyone'], ['buyers', 'Lead buyers'], ['nolink', 'Not linked to a store'], ['archived', 'Archived']].map(([v, l]) => `<option value="${v}" ${st.show === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div><p class="meta" id="pcount"></p></div>
-    <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Organization</th><th>Role</th><th>Email</th><th>Phone</th></tr></thead><tbody id="plist"></tbody></table></div>`;
+  const [{people}, data] = await Promise.all([api('people/list'), storeRows()]);
+  const byOrg = new Map(data.rows.map(r => [r.id, r]));
+  // Each person carries their store's attributes, rep and territory, so the same filters work here.
+  const all = people.filter(x => market === 'All' || x.market === market || !x.orgId).map(x => { const o = byOrg.get(x.orgId) || {}; return {...x, rep: o.rep || '', territory: o.territory || '', tier: o.tier, growth: o.growth, vmi: o.vmi, trend: o.trend, status: o.status || 'never'}; });
+  const st = {show: sessionStorage.getItem('crm-pshow') || 'all'};
+  let shown = [];
+  app.innerHTML = `<div class="head"><div><h1>People</h1><p class="meta">Buyers and contacts at each store and group. Attributes, cadence, rep and territory come from the person's store. ${meta.peopleImport ? `Last import ${when(meta.peopleImport.at)} by ${esc(meta.peopleImport.by)}.` : 'Not imported yet.'}</p></div><div class="actions">${me.can.work ? '<button class="btn quiet" id="padd">Add a person</button>' : ''}</div></div>
+    ${filterPanel(all, {search: 'Name, store, email or phone', extra: `<div><label class="f" for="ps">Show</label><select id="ps">${[['all', 'Everyone'], ['buyers', 'Lead buyers'], ['nolink', 'Not linked to a store'], ['archived', 'Archived']].map(([v, l]) => `<option value="${v}" ${st.show === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`})}
+    <div class="listbar"><p class="meta" id="pcount"></p>${exportBar('px')}</div>
+    <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Organization</th><th>Role</th><th>Rep</th><th>Territory</th><th>Email</th><th>Phone</th></tr></thead><tbody id="plist"></tbody></table></div>
+    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><p class="meta">Upload the Master Contacts sheet or a Pipedrive People export as a CSV. People are matched by Contact ID, Pipedrive ID or email, and linked to an organization by Pipedrive org ID or company name. Rows marked archived or merge are skipped; changes made here (lead buyer, notes, archived) are kept.</p><div class="actions"><label class="btn quiet">Upload people CSV<input type="file" id="pf" accept=".csv,text/csv" hidden></label></div><div id="pout"></div></details>` : ''}`;
   const draw = () => {
-    const t = $('#pq').value.toLowerCase(), sh = $('#ps').value; sessionStorage.setItem('crm-pq', $('#pq').value); sessionStorage.setItem('crm-pshow', sh);
-    const rows = people.filter(x => market === 'All' || x.market === market || !x.orgId).filter(x => (sh === 'archived' ? x.archived : !x.archived) && (sh !== 'buyers' || x.leadBuyer) && (sh !== 'nolink' || !x.orgId) && (!t || [x.name, x.orgName, x.company, x.email, x.phone].join(' ').toLowerCase().includes(t)));
-    $('#plist').innerHTML = rows.slice(0, 500).map(x => `<tr class="go" data-person="${x.id}"><td data-l="Name">${esc(x.name)}${x.leadBuyer ? ' <span class="tag vmi">Lead buyer</span>' : ''}</td><td data-l="Organization">${esc(x.orgName || (x.company ? x.company + ' (not linked)' : ''))}</td><td data-l="Role">${esc(x.role)}</td><td data-l="Email">${esc(x.email)}</td><td data-l="Phone">${esc(x.phone)}</td></tr>`).join('');
-    $('#pcount').textContent = `${rows.length} of ${people.length}`;
-    app.querySelectorAll('[data-person]').forEach(r => r.onclick = guard(() => personPanel(r.dataset.person)));
+    const t = dash.q.toLowerCase(), sh = $('#ps').value; sessionStorage.setItem('crm-pshow', sh);
+    shown = all.filter(x => (sh === 'archived' ? x.archived : !x.archived) && (sh !== 'buyers' || x.leadBuyer) && (sh !== 'nolink' || !x.orgId) && ((!dash.attrs.length && !dash.cad.length) || x.orgId) && matchStore(x) && (!t || [x.name, x.orgName, x.company, x.email, x.phone].join(' ').toLowerCase().includes(t)));
+    $('#plist').innerHTML = shown.map(x => `<tr class="go" data-person="${x.id}"><td data-l="Name">${esc(x.name)}${x.leadBuyer ? ' <span class="tag vmi">Lead buyer</span>' : ''}</td><td data-l="Organization">${esc(x.orgName || (x.company ? x.company + ' (not linked)' : ''))}</td><td data-l="Role">${esc(x.role)}</td><td data-l="Rep">${esc(x.rep)}</td><td data-l="Territory">${esc(x.territory)}</td><td data-l="Email">${esc(x.email)}</td><td data-l="Phone">${esc(x.phone)}</td></tr>`).join('') || '<tr><td colspan="7" class="meta">No people match.</td></tr>';
+    $('#pcount').textContent = `${shown.length} of ${all.filter(x => !x.archived).length} people${market === 'All' ? '' : ' in ' + market}`;
+    app.querySelectorAll('#plist [data-person]').forEach(r => r.onclick = guard(() => personPanel(r.dataset.person)));
   };
-  $('#pq').oninput = draw; $('#ps').onchange = draw; draw();
+  bindFilterPanel(draw);
+  $('#ps').onchange = draw;
+  bindExport('px', 'People', () => [['Name', 'Organization', 'Role', 'Lead buyer', 'Email', 'Phone', 'Rep', 'Territory', 'Pipedrive ID'], ...shown.map(x => [x.name, x.orgName || x.company, x.role, x.leadBuyer ? 'yes' : '', x.email, x.phone, x.rep, x.territory, x.pipedriveId])]);
+  draw();
   if ($('#padd')) $('#padd').onclick = guard(() => personPanel(null));
   if ($('#pf')) $('#pf').onchange = guard(async e => {
     const csv = await readFile(e.target.files[0]); const pv = await api('people/preview', {csv});
