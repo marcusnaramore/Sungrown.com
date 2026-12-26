@@ -70,3 +70,32 @@ export function parseOrders(table, market = 'WA') {
   });
   return {orders, problems};
 }
+
+/* ---------- People: Master Contacts sheet or a Pipedrive People export ---------- */
+// Either file works; columns are found by header. Rows marked archived ("y", "merge", "yes") in Master Contacts are skipped.
+const splitList = v => String(v ?? '').split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
+export function parsePeople(table) {
+  if (!table.length) return {people: [], problems: ['The file is empty.']};
+  const head = table[0].map(key), get = columns(table[0]);
+  if (!head.includes('name') && !head.includes('person - name')) return {people: [], problems: ['Missing column: Name. Export Master Contacts or Pipedrive People with the header row.']};
+  const people = [], problems = [];
+  let skipped = 0;
+  table.slice(1).forEach((r, i) => {
+    const name = get(r, 'Name', 'Person - Name');
+    if (!name) return;
+    if (/^(y|yes|merge)$/i.test(get(r, 'Archive'))) { skipped++; return; }
+    const emails = [...new Set([...splitList(get(r, 'Email', 'Person - Email', 'Email - Work')), ...splitList(get(r, 'Other emails'))].map(e => e.toLowerCase()).filter(e => e.includes('@')))];
+    const phones = [...new Set([...splitList(get(r, 'Phone', 'Person - Phone', 'Phone - Work')), ...splitList(get(r, 'Other phones'))])];
+    const labels = splitList(get(r, 'Pipedrive labels', 'Labels', 'Person - Labels'));
+    const pd = (get(r, 'Pipedrive person ID(s)', 'Person - ID', 'ID').match(/\d+/) || [''])[0];
+    people.push({
+      key: get(r, 'Contact ID') || (pd && 'pd' + pd) || emails[0] || '',
+      contactId: get(r, 'Contact ID'), pipedriveId: pd, name,
+      org: get(r, 'Company / Store', 'Organization', 'Person - Organization'), pipedriveOrgId: (get(r, 'Organization ID', 'Person - Organization ID').match(/\d+/) || [''])[0],
+      role: get(r, 'Role / Title', 'Job title', 'Person - Job title'), emails, phones, labels,
+      leadBuyer: labels.some(l => /lead buyer/i.test(l)), type: get(r, 'Contact type'), notes: get(r, 'Notes').slice(0, 4000),
+    });
+    if (!people[people.length - 1].key) problems.push(`Row ${i + 2} (${name}): no Contact ID, Pipedrive ID or email, so re-importing would add it again.`);
+  });
+  return {people, skipped, problems};
+}

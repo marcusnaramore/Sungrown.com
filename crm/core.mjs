@@ -4,7 +4,7 @@
 import {staffSession, staffDirectory, rolesOf} from '../returns/core.mjs';
 import {readSheetTab, matchSpecialist} from '../vmi/plan.mjs';
 import {SCHEMA as VMI_SCHEMA} from '../vmi/core.mjs';
-import {csvRows, parseStores, parseOrders} from './import.mjs';
+import {csvRows, parseStores, parseOrders, parsePeople} from './import.mjs';
 import {buildBlock, mondayOf, addDays, isoWeek, blockMondays, norm} from './engine.mjs';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow'}});
@@ -42,7 +42,10 @@ CREATE INDEX IF NOT EXISTS crm_activities_deal ON crm_activities(deal_id);
 CREATE INDEX IF NOT EXISTS crm_activities_owner ON crm_activities(owner,done,due);
 CREATE TABLE IF NOT EXISTS crm_events(id TEXT PRIMARY KEY,deal_id TEXT NOT NULL,at TEXT NOT NULL,who TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS crm_events_deal ON crm_events(deal_id,at);
-CREATE TABLE IF NOT EXISTS crm_settings(key TEXT PRIMARY KEY,data TEXT NOT NULL,updated TEXT NOT NULL)`;
+CREATE TABLE IF NOT EXISTS crm_settings(key TEXT PRIMARY KEY,data TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS crm_people(id TEXT PRIMARY KEY,key TEXT,name TEXT NOT NULL,org_id TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS crm_people_key ON crm_people(key);
+CREATE INDEX IF NOT EXISTS crm_people_org ON crm_people(org_id)`;
 let ready = false;
 async function ensure(env) { if (ready) return; for (const sql of (SCHEMA + ';' + VMI_SCHEMA).split(';').map(s => s.trim()).filter(Boolean)) await q(env, sql).run(); ready = true; }
 
@@ -179,6 +182,49 @@ async function closeBlock(env, me, b) {
 }
 
 /* ---------- views ---------- */
+/* ---------- people ---------- */
+const personRow = r => ({id: r.id, key: r.key, name: r.name, orgId: r.org_id, ...JSON.parse(r.data), created: r.created, _updated: r.updated});
+const PERSON_FIELDS = ['role', 'notes', 'type'];
+// Links each person to a store or group: Pipedrive org ID first, then the company name or an alias.
+async function linker(env) {
+  const orgs = await allOrgs(env), byPd = new Map(), byName = new Map();
+  for (const o of orgs) {
+    if (o.pipedriveId) byPd.set(String(Math.round(Number(o.pipedriveId))), o.id);
+    for (const n of [o.name, ...(o.aliases || [])]) if (norm(n) && !byName.has(norm(n))) byName.set(norm(n), o.id);
+  }
+  return p => (p.pipedriveOrgId && byPd.get(p.pipedriveOrgId)) || byName.get(norm(String(p.org || '').replace(/^\(closed\)\s*/i, ''))) || null;
+}
+async function importPeople(env, me, b, commit) {
+  if (typeof b.csv !== 'string' || !b.csv.trim()) fail('Upload Master Contacts or a Pipedrive People export as a CSV.');
+  const {people, skipped, problems} = parsePeople(csvRows(b.csv.slice(0, 6000000)));
+  const link = await linker(env);
+  const existing = new Map((await q(env, 'SELECT * FROM crm_people').all()).results.map(r => [r.key, personRow(r)]));
+  let added = 0, changed = 0, linked = 0; const stmts = [], at = now();
+  for (const p of people) {
+    const orgId = link(p); if (orgId) linked++;
+    const old = p.key && existing.get(p.key);
+    // Fields edited in the app (lead buyer, notes, archived) win over the file once the person exists.
+    const data = old ? {...old, emails: p.emails.length ? p.emails : old.emails, phones: p.phones.length ? p.phones : old.phones, role: p.role || old.role, labels: p.labels, pipedriveId: p.pipedriveId || old.pipedriveId, contactId: p.contactId || old.contactId, company: p.org || old.company}
+      : {emails: p.emails, phones: p.phones, role: p.role, labels: p.labels, leadBuyer: p.leadBuyer, pipedriveId: p.pipedriveId, contactId: p.contactId, company: p.org, type: p.type, notes: p.notes, archived: false};
+    for (const k of ['id', 'key', 'name', 'orgId', 'created', '_updated']) delete data[k];
+    if (old) { changed++; stmts.push(q(env, 'UPDATE crm_people SET name=?,org_id=COALESCE(org_id,?),data=?,updated=? WHERE id=?', p.name, orgId, JSON.stringify(data), at, old.id)); }
+    else { added++; stmts.push(q(env, 'INSERT INTO crm_people VALUES(?,?,?,?,?,?,?)', uid(), p.key || null, p.name, orgId, JSON.stringify(data), at, at)); }
+  }
+  if (commit) {
+    for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
+    await setSetting(env, 'people-import', {at: now(), by: me.name, count: people.length});
+  }
+  return {count: people.length, added, changed, linked, unlinked: people.length - linked, skipped, problems: problems.slice(0, 20)};
+}
+async function personDetail(env, id) {
+  const r = await q(env, 'SELECT * FROM crm_people WHERE id=?', id).first(); if (!r) fail('Person not found.', 404);
+  const p = personRow(r);
+  const org = p.orgId ? await q(env, 'SELECT id,name,kind FROM crm_orgs WHERE id=?', p.orgId).first() : null;
+  const activities = (await q(env, "SELECT * FROM crm_activities WHERE json_extract(data,'$.personId')=? ORDER BY COALESCE(due,created) DESC LIMIT 40", p.id).all()).results.map(activityRow);
+  const deals = p.orgId ? (await q(env, "SELECT * FROM crm_deals WHERE org_id=? AND status='open' ORDER BY due LIMIT 20", p.orgId).all()).results.map(dealRow).map(dealView) : [];
+  return {person: p, org, activities, deals};
+}
+
 async function orgDetail(env, id) {
   const r = await q(env, 'SELECT * FROM crm_orgs WHERE id=?', id).first(); if (!r) fail('Organization not found.', 404);
   const org = orgRow(r);
@@ -188,7 +234,8 @@ async function orgDetail(env, id) {
   const orders = (await q(env, `SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE org_id IN (${marks}) ORDER BY date DESC LIMIT 60`, ...ids).all()).results;
   const deals = (await q(env, `SELECT * FROM crm_deals WHERE org_id IN (${marks}) ORDER BY due DESC LIMIT 40`, ...ids).all()).results.map(dealRow).map(dealView);
   const activities = (await q(env, `SELECT * FROM crm_activities WHERE org_id IN (${marks}) ORDER BY COALESCE(due,created) DESC LIMIT 40`, ...ids).all()).results.map(activityRow);
-  return {org, members, orders, deals, activities};
+  const people = (await q(env, `SELECT * FROM crm_people WHERE org_id IN (${marks}) ORDER BY name`, ...ids).all()).results.map(personRow).filter(p => !p.archived);
+  return {org, members, orders, deals, activities, people};
 }
 const activityRow = r => ({id: r.id, dealId: r.deal_id, orgId: r.org_id, due: r.due, done: !!r.done, owner: r.owner, ...JSON.parse(r.data), created: r.created});
 
@@ -219,11 +266,21 @@ WA,WA - 903,,Cascade North - Fictional,,Cascade Group - All (Fictional),3 Preten
 WA,WA - 904,,Cascade South - Fictional,,Cascade Group - All (Fictional),4 Pretend Way,Parent Company,Sam · Sales rep,Support,Casey Fictional,,,,,
 WA,WA - 905,,Ridge Cannabis - Fictional,,,5 Pretend Way,,Sam · Sales rep,,Drew Fictional,,4,,,`;
 async function demoSeed(env, me) {
-  if ((await q(env, 'SELECT COUNT(*) n FROM crm_orgs').first()).n) return;
+  if ((await q(env, 'SELECT COUNT(*) n FROM crm_orgs').first()).n) return seedPeople(env, me);
   await importStores(env, me, {csv: DEMO_CSV}, true);
   const t = today(), rows = [['Evergreen Leaf - Fictional', 6, 1800], ['Evergreen Leaf - Fictional', 20, 2100], ['Harbor Buds - Fictional', 12, 2600], ['Cascade North - Fictional', 4, 1500], ['Cascade South - Fictional', 4, 1200], ['Cascade North - Fictional', 18, 1700], ['Ridge Cannabis - Fictional', 50, 900]];
   const csv = 'Order #,Submitted Date,Client,Status,Grand Total\n' + rows.map(([c, ago, v], i) => `${90000 + i},${addDays(t, -ago)},${c},Invoiced,${v}`).join('\n');
   await importOrders(env, me, {csv});
+  await seedPeople(env, me);
+}
+async function seedPeople(env, me) {
+  if ((await q(env, 'SELECT COUNT(*) n FROM crm_people').first()).n) return;
+  await importPeople(env, me, {csv: `Contact ID,Name,Company / Store,Role / Title,Email,Phone,Pipedrive labels
+D-1,Avery Fictional,Evergreen Leaf - Fictional,Buyer,avery@demo.example,555-0101,Lead Buyer
+D-2,Blake Fictional,Harbor Buds - Fictional,Inventory manager,blake@demo.example,555-0102,Lead Buyer
+D-3,Casey Fictional,Cascade Group - All (Fictional),Owner,casey@demo.example,555-0103,Lead Buyer
+D-4,Drew Fictional,Ridge Cannabis - Fictional,Buyer,drew@demo.example,,
+D-5,Emery Fictional,Some Other Shop,Buyer,emery@demo.example,,`}, true);
 }
 
 export async function handle(req, env) {
@@ -243,7 +300,7 @@ export async function handle(req, env) {
     const G = req.method === 'GET', P = req.method === 'POST';
 
     if (path === 'me') return json({staff: me, stages: STAGES.map(([key, name]) => ({key, name})), activityTypes: ACTIVITY_TYPES, lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
-      lastRun: await setting(env, 'last-run', null), storesImport: await setting(env, 'stores-import', null), ordersImport: await setting(env, 'orders-import', null)});
+      lastRun: await setting(env, 'last-run', null), storesImport: await setting(env, 'stores-import', null), ordersImport: await setting(env, 'orders-import', null), peopleImport: await setting(env, 'people-import', null)});
     if (path === 'demo-seed' && P) { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
     if (path === 'people' && G) {
       const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
@@ -302,7 +359,8 @@ export async function handle(req, env) {
       const acts = (await q(env, 'SELECT * FROM crm_activities WHERE deal_id=? ORDER BY done,COALESCE(due,created)', d.id).all()).results.map(activityRow);
       const hist = (await q(env, 'SELECT at,who,kind,text FROM crm_events WHERE deal_id=? ORDER BY at DESC LIMIT 100', d.id).all()).results;
       const orders = d.orgId ? (await q(env, 'SELECT order_no orderNo,client,date,total FROM crm_orders WHERE (org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE json_extract(data,\'$.rollsUp\')=1 AND json_extract(data,\'$.parentName\')=(SELECT name FROM crm_orgs WHERE id=?))) AND date>=? ORDER BY date DESC LIMIT 20', d.orgId, d.orgId, addDays(d.block || d.due || today(), -56)).all()).results : [];
-      return json({deal: dealView(d), activities: acts, history: hist, orders});
+      const people = d.orgId ? (await q(env, "SELECT * FROM crm_people WHERE org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE name=(SELECT json_extract(data,'$.parentName') FROM crm_orgs WHERE id=?)) ORDER BY name", d.orgId, d.orgId).all()).results.map(personRow).filter(p => !p.archived).map(p => ({id: p.id, name: p.name, role: p.role, email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer})) : [];
+      return json({deal: dealView(d), activities: acts, history: hist, orders, people});
     }
     if (path === 'deal' && P) {
       need('work'); const b = await body();
@@ -334,6 +392,33 @@ export async function handle(req, env) {
     }
     if (path === 'blocks/close' && P) { need('admin'); return json(await closeBlock(env, me, await body())); }
 
+    /* people */
+    if (path === 'people/list' && G) {
+      const orgs = new Map((await q(env, 'SELECT id,name FROM crm_orgs').all()).results.map(r => [r.id, r.name]));
+      const rows = (await q(env, 'SELECT * FROM crm_people ORDER BY name').all()).results.map(personRow);
+      return json({people: rows.map(p => ({id: p.id, name: p.name, orgId: p.orgId, orgName: orgs.get(p.orgId) || '', company: p.company || '', role: p.role || '', email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer, archived: !!p.archived, pipedriveId: p.pipedriveId || ''}))});
+    }
+    if (path === 'person' && G) return json(await personDetail(env, clean(url.searchParams.get('id'), 40)));
+    if (path === 'person' && P) {
+      need('work'); const b = await body(), at = now();
+      let p;
+      if (b.id) { const r = await q(env, 'SELECT * FROM crm_people WHERE id=?', clean(b.id, 40)).first(); if (!r) fail('Person not found.', 404); p = personRow(r); }
+      else p = {id: uid(), key: 'app-' + uid(), name: '', orgId: null, emails: [], phones: [], labels: [], created: at};
+      if ('name' in b) { const n = clean(b.name, 200); if (!n) fail('Enter a name.'); p.name = n; }
+      if (!p.name) fail('Enter a name.');
+      if ('orgId' in b) { const oid = clean(b.orgId, 40); if (oid && !(await q(env, 'SELECT id FROM crm_orgs WHERE id=?', oid).first())) fail('Pick an organization from the list.'); p.orgId = oid || null; }
+      for (const k of PERSON_FIELDS) if (k in b) p[k] = clean(b[k], k === 'notes' ? 4000 : 200);
+      if ('emails' in b) p.emails = (Array.isArray(b.emails) ? b.emails : String(b.emails).split(/[,;\s]+/)).map(e => clean(e, 254).toLowerCase()).filter(e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)).slice(0, 8);
+      if ('phones' in b) p.phones = (Array.isArray(b.phones) ? b.phones : String(b.phones).split(/[,;]+/)).map(x => clean(x, 40)).filter(Boolean).slice(0, 6);
+      if ('leadBuyer' in b) p.leadBuyer = !!b.leadBuyer;
+      if ('archived' in b) p.archived = !!b.archived;
+      const {id, key, name, orgId, created, _updated, ...data} = p;
+      if (b.id) await q(env, 'UPDATE crm_people SET name=?,org_id=?,data=?,updated=? WHERE id=?', name, orgId, JSON.stringify(data), at, id).run();
+      else await q(env, 'INSERT INTO crm_people VALUES(?,?,?,?,?,?,?)', id, key, name, orgId, JSON.stringify(data), at, at).run();
+      return json(await personDetail(env, id));
+    }
+    if ((path === 'people/preview' || path === 'people/import') && P) { need('admin'); return json(await importPeople(env, me, await body(), path === 'people/import')); }
+
     /* activities */
     if (path === 'activities' && G) {
       const owner = url.searchParams.get('owner') || me.email, mode = url.searchParams.get('show') || 'open';
@@ -358,8 +443,9 @@ export async function handle(req, env) {
       const deal = b.dealId ? await loadDeal(env, clean(b.dealId, 40)) : null;
       const subject = clean(b.subject, 200) || type[0].toUpperCase() + type.slice(1) + (deal ? ' · ' + deal.orgName : '');
       const due = isDate(b.due) ? b.due : today(), done = !!b.done, id = uid(), at = now();
-      const data = {type, subject, note: clean(b.note, 4000), ownerName: me.name, ...(done ? {doneAt: at, doneBy: me.name} : {})};
-      await q(env, 'INSERT INTO crm_activities VALUES(?,?,?,?,?,?,?,?,?)', id, deal ? deal.id : null, deal ? deal.orgId : clean(b.orgId, 40) || null, due, done ? 1 : 0, clean(b.owner, 254) || me.email, JSON.stringify(data), at, at).run();
+      const personOrg = !deal && b.personId ? (await q(env, 'SELECT org_id FROM crm_people WHERE id=?', clean(b.personId, 40)).first())?.org_id : null;
+      const data = {type, subject, note: clean(b.note, 4000), ownerName: me.name, personId: clean(b.personId, 40) || null, ...(done ? {doneAt: at, doneBy: me.name} : {})};
+      await q(env, 'INSERT INTO crm_activities VALUES(?,?,?,?,?,?,?,?,?)', id, deal ? deal.id : null, deal ? deal.orgId : clean(b.orgId, 40) || personOrg || null, due, done ? 1 : 0, clean(b.owner, 254) || me.email, JSON.stringify(data), at, at).run();
       if (deal) await event(env, deal.id, me.name, 'activity', `${done ? '' : 'Planned '}${type}: ${subject}${data.note ? ' — ' + data.note : ''}`);
       return json({activity: {id, dealId: deal?.id || null, due, done, ...data}});
     }

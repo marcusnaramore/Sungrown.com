@@ -76,7 +76,7 @@ test('5rd and Cultivera CSVs are read by header', () => {
 });
 
 /* ---------- the API ---------- */
-const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql', '0010_vmi_contacts.sql', '0011_crm.sql'];
+const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql', '0010_vmi_contacts.sql', '0011_vmi_groups.sql', '0012_crm.sql'];
 const migrations = await Promise.all(migrationNames.map(n => readFile(new URL('../migrations/' + n, import.meta.url), 'utf8')));
 function setup() {
   const db = new DatabaseSync(':memory:'); for (const m of migrations) db.exec(m);
@@ -129,4 +129,34 @@ test('API: import, preview, generate deals and VMI board entries, move a deal, l
   assert.equal(an.body.byRep['Sam · Sales rep'].approved, 2100); assert.equal(an.body.byRep['Sam · Sales rep'].planned > 0, true);
   const c = await t.crm('blocks/close', {block: START}, lead); assert.deepEqual([c.body.won, c.body.lost], [1, 3]);
   const org = await t.crm('org?id=PC - 1', undefined, rep); assert.equal(org.body.members.length, 2); assert.equal(org.body.orders.length, 2);
+});
+
+test('a group whose stores keep different schedules gets one lead per Monday for the stores due', () => {
+  const orgs = [
+    {id: 'PC - 9', name: 'Bay Group - All', kind: 'parent', market: 'WA', rep: 'Rep A'},
+    store('WA - 91', 'Bay Black', {rollsUp: true, parentName: 'Bay Group - All', cadence: '1', vmiStatus: 'Auto', vmiWeek: 'Both'}),
+    store('WA - 92', 'Bay Yellow', {rollsUp: true, parentName: 'Bay Group - All', cadence: '1', vmiStatus: 'Auto', vmiWeek: 'Weekly'}),
+    store('WA - 93', 'Bay Green', {rollsUp: true, parentName: 'Bay Group - All', cadence: '2', vmiStatus: 'Yes', vmiWeek: 'Blue'}),
+  ];
+  const orders = ['Bay Black', 'Bay Yellow', 'Bay Green'].map(n => order(n, '2026-11-30', 2000));
+  const r = buildBlock({orgs, orders, start: START, asOf: AS_OF});
+  const byWeek = Object.fromEntries(r.leads.map(l => [l.week, l.stores.map(s => s.name)]));
+  assert.deepEqual(byWeek[50], ['Bay Black', 'Bay Yellow']);                 // weekly ("Both" = every week)
+  assert.deepEqual(byWeek[51], ['Bay Black', 'Bay Yellow', 'Bay Green']);    // Blue = odd weeks
+  assert.equal(r.leads.length, 4);
+  assert.ok(r.leads.every(l => l.title.includes('VMI | Bay Group - All')));
+  assert.equal(r.leads.find(l => l.week === 51).value, 6000);
+  assert.equal(r.leads.find(l => l.week === 52).value, 4000);
+});
+
+test('people import reads Master Contacts and Pipedrive exports, skips archived rows', async () => {
+  const {parsePeople} = await import('../crm/import.mjs');
+  const mc = parsePeople([['Contact ID', 'Name', 'Company / Store', 'Email', 'Other emails', 'Pipedrive labels', 'Archive'],
+    ['C-1', 'Pat Example', 'Store A', 'Pat@Example.com', 'pat2@example.com', 'Lead Buyer', ''],
+    ['C-2', 'Old Contact', 'Store A', 'old@example.com', '', '', 'merge']]);
+  assert.equal(mc.people.length, 1); assert.equal(mc.skipped, 1);
+  assert.deepEqual(mc.people[0].emails, ['pat@example.com', 'pat2@example.com']);
+  assert.ok(mc.people[0].leadBuyer);
+  const pd = parsePeople([['Person - ID', 'Person - Name', 'Person - Organization', 'Person - Email', 'Person - Organization ID'], ['2101', 'Alex Example', 'Store B', 'alex@example.com', '1568']]);
+  assert.equal(pd.people[0].key, 'pd2101'); assert.equal(pd.people[0].pipedriveOrgId, '1568');
 });

@@ -6,7 +6,7 @@ The Pipedrive replacement. It holds the store list, order history, the lead engi
 - **API:** `crm/core.mjs`, served at `/api/crm/*` through `functions/api/crm/[[path]].js` (listed in `public/_routes.json`)
 - **Lead engine:** `crm/engine.mjs`, which has no storage, so the tests run it directly
 - **Imports:** `crm/import.mjs` reads the 5rd tab and Cultivera's Order Summary by header name
-- **Tables:** `migrations/0011_crm.sql`. The app also creates them on first request.
+- **Tables:** `migrations/0012_crm.sql`. The app also creates them on first request.
 - **Tests:** `tests/crm.test.mjs`, which uses fictional stores only
 
 ## Who can do what
@@ -99,3 +99,12 @@ Deals stay open all block. **Close a block** (Lead engine page) marks deals won 
 - The weekly leads-vs-orders review (Week 50 miss review, automated)
 - New Jersey orders (Apex/Thrills export)
 - Help page and first sign-in walkthrough
+
+## People
+
+- **People** are buyers and contacts, each linked to one store or group (organization). Import the Master Contacts sheet or a Pipedrive People export as a CSV on the People page (managers and leadership). People are matched by Contact ID, Pipedrive person ID or email, so importing again updates them instead of adding copies. Rows marked archived or merge are skipped. Lead buyer, notes and archived set in the app are kept on re-import.
+- People show on their organization and on each deal for that store (or its group). Activities logged on a deal can name the person they were with.
+
+## Groups whose stores keep different schedules
+
+When a group's parent row leaves cadence, VMI status or VMI week blank and its stores disagree (Commencement Bay: Black Norpoint and Yellow Fife weekly, Green 72nd and Red Tacoma on Blue weeks), each store keeps its own schedule. The group still gets one lead per Monday, covering only the stores due that week. VMI week "Both" means every week.

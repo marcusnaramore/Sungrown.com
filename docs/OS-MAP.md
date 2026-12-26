@@ -103,6 +103,7 @@ Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 26, 2026 (branch `crm-lead-engine`, not merged):** CRM People: buyers and contacts linked to organizations, imported from Master Contacts or a Pipedrive People export, shown on organizations and deals; activities can name a person. Table `crm_people` (migration `0012_crm.sql`). Lead engine handles groups whose stores keep different schedules (one lead per Monday for the stores due); VMI week "Both" = weekly.
 - **Dec 18, 2026 (branch `crm-lead-engine`, not merged):** CRM at `/crm/`: store list and orders imported from 5rd and Cultivera, the lead engine rebuilt in code (4-week blocks, recovery, split Point / Support, VMI and Growth tags), a Pipedrive-style deal board with the same seven stages, activities, organizations and block analytics. VMI leads go straight onto the VMI board. Tables `crm_*`; API `/api/crm/*`.
 
 - **Dec 14, 2026:** VMI six stages (Ready to build → Order built → Order sent → Approval / edits received → Input to Cultivera → Approved on Cultivera) plus Cancelled with a reason; "Buyer page" button lets specialists enter a buyer's answer; "To key in" tab renamed Cultivera; Help tab from `help.md`.

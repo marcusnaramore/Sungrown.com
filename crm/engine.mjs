@@ -67,10 +67,10 @@ export function schedule({status, cadence, vmiStatus, vmiWeek, anchor, lastOrder
     const wk = String(vmiWeek ?? '').trim().toLowerCase();
     let a = anchor || null;
     if (!a && /^\d{4}-\d{2}-\d{2}$/.test(wk)) a = wk;
-    if (!a && (wk === 'weekly' || c === 1)) a = VMI_ANCHORS.weekly;
+    if (!a && (wk === 'weekly' || wk === 'both' || c === 1)) a = VMI_ANCHORS.weekly;   // "Both" = Blue and Orange weeks
     if (!a && (wk === 'blue' || wk === 'orange')) { if (c !== 2) return {dues: [], problem: `VMI week ${vmiWeek} needs a 2-week cadence.`}; a = VMI_ANCHORS[wk]; }
     if (!a && /^[1-4]$/.test(wk)) { const due = mondays[Number(wk) - 1]; return {dues: mondays.filter(m => daysBetween(m, due) >= 0 && daysBetween(m, due) % (7 * c) === 0)}; }
-    if (!a) return {dues: [], problem: wk ? `VMI week "${vmiWeek}" isn't a known VMI week (Blue, Orange, Weekly, 1–4 or a start date).` : 'VMI store has no VMI week.'};
+    if (!a) return {dues: [], problem: wk ? `VMI week "${vmiWeek}" isn't a known VMI week (Blue, Orange, Weekly / Both, 1–4 or a start date).` : 'VMI store has no VMI week.'};
     const am = mondayOf(a);
     return {dues: mondays.filter(m => daysBetween(m, am) >= 0 ? daysBetween(m, am) % (7 * c) === 0 : false)};
   }
@@ -141,24 +141,41 @@ export function buildBlock({orgs, orders, start, asOf, recoveryValue = RECOVERY_
     if (!o.id) { row.issue = 'Missing Sungrown ID.'; continue; }
     if ([...reps.keys()].some(k => !k)) { row.issue = 'A store has no rep.'; continue; }
     if (status === 'New' || status === 'Lapsed') continue;
-    let dues, type;
-    if (status === 'Slipping') { dues = [weeks[0]]; type = 'Recovery'; }
-    else {
+    // Which stores are due which Monday. Normally the group's rule covers every store; a group whose stores
+    // keep different schedules (blank parent rule, stores disagree) is scheduled store by store instead.
+    let type, dueStores = new Map();
+    const mixed = isGroup && ['cadence', 'vmiStatus', 'vmiWeek'].some(k => !String(o[k] ?? '').trim() && new Set(b.members.map(m => String(m[k] ?? '').trim())).size > 1);
+    if (status === 'Slipping') { type = 'Recovery'; dueStores.set(weeks[0], b.members); }
+    else if (mixed) {
+      type = 'Scheduled'; const bad = [];
+      for (const m of b.members) {
+        const ml = lastOf(storeOrders.get(m.id) || []);
+        const s = schedule({cadence: m.cadence || o.cadence, vmiStatus: m.vmiStatus || o.vmiStatus, vmiWeek: m.vmiWeek || o.vmiWeek, anchor: anchors[m.id] || anchors[o.id], lastOrder: ml || last}, blockStart);
+        if (s.problem) { bad.push(`${m.name}: ${s.problem}`); continue; }
+        for (const d of s.dues) { if (!dueStores.has(d)) dueStores.set(d, []); dueStores.get(d).push(m); }
+      }
+      row.mode += ' (mixed schedules)';
+      if (bad.length && !dueStores.size) { row.issue = bad.join(' '); continue; }
+      if (bad.length) problems.push({id: o.id, name: o.name, issue: 'Some stores were skipped: ' + bad.join(' ')});
+    } else {
       const s = schedule({status, cadence: r.cadence, vmiStatus: r.vmiStatus, vmiWeek: r.vmiWeek, anchor: anchors[o.id], lastOrder: last}, blockStart);
       if (s.problem) { row.issue = s.problem; continue; }
-      dues = s.dues; type = 'Scheduled';
+      type = 'Scheduled'; for (const d of s.dues) dueStores.set(d, b.members);
     }
-    for (const [rep, stores] of reps) {
-      const role = split ? (stores.some(m => /^support$/i.test(String(m.sharedRole || '').trim())) ? 'Support' : 'Point') : '';
-      const value = type === 'Recovery' ? recoveryValue : (combined(stores, storeOrders) || row.value || recoveryValue);
-      const vmiStores = vmi ? stores.filter(m => m === o || isVmi(m.vmiStatus) || !String(m.vmiStatus ?? '').trim()) : [];
-      for (const due of dues) {
-        const tags = [type === 'Recovery' && 'Recover', vmi && 'VMI', growth && 'Growth'].filter(Boolean);
+    const anyVmi = vmi || (mixed && b.members.some(m => isVmi(m.vmiStatus)));
+    for (const [rep, repStores] of reps) {
+      const role = split ? (repStores.some(m => /^support$/i.test(String(m.sharedRole || '').trim())) ? 'Support' : 'Point') : '';
+      for (const [due, dueList] of [...dueStores].sort()) {
+        const stores = repStores.filter(m => dueList.includes(m));
+        if (!stores.length) continue;
+        const value = type === 'Recovery' ? recoveryValue : (combined(stores, storeOrders) || row.value || recoveryValue);
+        const vmiStores = anyVmi ? stores.filter(m => m === o || isVmi(m.vmiStatus) || (!mixed && !String(m.vmiStatus ?? '').trim())) : [];
+        const tags = [type === 'Recovery' && 'Recover', anyVmi && 'VMI', growth && 'Growth'].filter(Boolean);
         leads.push({
           key: `B${blockStart}|${o.id}|${rep}|${type === 'Recovery' ? 'Recover' : due}`,
           title: `W${isoWeek(due)} | ${tags.map(t => t + ' | ').join('')}${o.name}${role ? ` [${role}]` : ''}`,
           block: blockStart, due, week: isoWeek(due), orgId: o.id, orgName: o.name, pipedriveOrgId: o.pipedriveId || '', market: o.market || '',
-          rep, role, mode: row.mode, type, value, labels: [vmi && 'VMI', growth && 'Growth'].filter(Boolean),
+          rep, role, mode: row.mode, type, value, labels: [anyVmi && 'VMI', growth && 'Growth'].filter(Boolean),
           contact: (isGroup && o.groupContact) || o.contact || '', address: o.address || '',
           stores: stores.map(m => ({id: m.id, name: m.name, value: typicalOrder(storeOrders.get(m.id) || []), specialist: m.vmiSpecialist || o.vmiSpecialist || '', vmi: vmiStores.includes(m)})),
         });
