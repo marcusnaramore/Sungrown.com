@@ -180,3 +180,57 @@ test('five Pipedrive boards: hand-added deals land in the right board, stages st
   assert.equal(list.length, 1); assert.equal(list[0].group, 'Charlie Group - All (Fictional)');
   assert.equal((await t.crm('deals?pipeline=wa-new', undefined, rep)).body.deals.length, 0);
 });
+
+test('Pipedrive import: 180 days of deals and 90 days of activities, no doubles, merges with lead-engine deals', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep');
+  const STORES_PD = STORES.replace('State,Sungrown ID,', 'State,Pipedrive ID,Sungrown ID,').replace(/\nWA,WA - 1,/, '\nWA,1001,WA - 1,').replace(/\nWA - Group,PC - 1,/, '\nWA - Group,,PC - 1,').replace(/\nWA,WA - 3,/, '\nWA,1003,WA - 3,').replace(/\nWA,WA - 4,/, '\nWA,,WA - 4,');
+  await t.crm('orgs/import', {csv: STORES_PD}, lead); await t.crm('orders/import', {csv: ORDERS}, lead);
+  await t.crm('engine/generate', {start: START, asOf: AS_OF}, lead);
+  const today = new Date().toISOString().slice(0, 10), old = addDays(today, -400), recent = addDays(today, -20);
+  const deals = `Deal - ID,Deal - Title,Deal - Value,Deal - Pipeline,Deal - Stage,Deal - Status,Deal - Owner,Deal - Organization,Deal - Organization ID,Deal - Update time,Deal - Deal created,Deal - Label
+501,W51 | Alpha Leaf - Fictional,1900,WA - Monthly Orders,4: Approved - This Week,open,Sam,Alpha Leaf - Fictional,1001,${recent},2026-12-01,Organic
+502,Charlie North · Full Spec AIO,3000,WA - New Business,Proposal Made,open,Ghost Rep,Charlie North - Fictional,1003,${recent},${recent},
+503,Old deal,500,WA - New Business,Order Made,won,Sam,Alpha Leaf - Fictional,1001,${old},${old},
+504,Mystery,100,Old Board,Somewhere,open,Sam,,,${recent},${recent},`;
+  assert.equal((await t.crm('pipedrive/preview', {kind: 'deals', csv: deals}, rep)).status, 403);
+  const pv = (await t.crm('pipedrive/preview', {kind: 'deals', csv: deals}, lead)).body;
+  assert.deepEqual([pv.count, pv.added, pv.merged, pv.older], [2, 1, 1, 1]);
+  assert.equal(pv.owners['Ghost Rep'], 1); assert.equal(Object.values(pv.unknownStages)[0], 1);
+  await t.crm('pipedrive/import', {kind: 'deals', csv: deals}, lead);
+  const again = (await t.crm('pipedrive/preview', {kind: 'deals', csv: deals}, lead)).body;
+  assert.deepEqual([again.added, again.updated], [0, 2]); // re-run updates, never doubles
+  const wa = (await t.crm('deals?block=' + START, undefined, rep)).body.deals;
+  assert.equal(wa.length, 4);
+  const alpha = wa.find(d => d.title.startsWith('W51'));
+  assert.equal(alpha.stage, 'approved'); assert.equal(alpha.pipedriveId, '501'); assert.equal(alpha.value, 1900); assert.ok(alpha.labels.includes('Organic'));
+  const nb = (await t.crm('deals?pipeline=wa-new', undefined, rep)).body.deals;
+  assert.equal(nb.length, 1); assert.equal(nb[0].stage, 'wa-proposal'); assert.equal(nb[0].ownerName, 'Ghost Rep'); assert.equal(nb[0].orgId, 'WA - 3');
+  const acts = `Activity - ID,Activity - Subject,Activity - Type,Activity - Done,Activity - Due date,Activity - Assigned to user,Deal - ID,Activity - Note
+9001,Called buyer,Call,Done,${recent},Sam,501,Approved as-is
+9002,Store visit,Store Visit,To do,${addDays(today, 3)},Sam,502,
+9003,Ancient call,Call,Done,${old},Sam,501,`;
+  const ap = (await t.crm('pipedrive/preview', {kind: 'activities', csv: acts}, lead)).body;
+  assert.deepEqual([ap.count, ap.added, ap.older, ap.linkedDeals], [2, 2, 1, 2]);
+  await t.crm('pipedrive/import', {kind: 'activities', csv: acts}, lead); await t.crm('pipedrive/import', {kind: 'activities', csv: acts}, lead);
+  const full = (await t.crm('deal?id=' + alpha.id, undefined, rep)).body;
+  assert.equal(full.activities.length, 1); assert.equal(full.activities[0].type, 'call');
+  const visit = (await t.crm('deal?id=' + nb[0].id, undefined, rep)).body.activities[0];
+  assert.equal(visit.type, 'visit'); assert.equal(visit.done, false);
+  assert.equal((await t.crm('pipedrive/preview', {kind: 'deals', source: 'api'}, lead)).status, 409); // no token yet
+});
+
+test('Pipedrive API reader maps ids, labels, users and custom fields', async () => {
+  const {pullPipedrive} = await import('../crm/pipedrive.mjs');
+  const calls = [];
+  const env = {PIPEDRIVE_API_TOKEN: 'x', PIPEDRIVE_FETCH: async u => { calls.push(String(u)); const p = new URL(u).pathname;
+    const body = p === '/api/v1/users' ? {data: [{id: 7, name: 'Shannon Smith'}]}
+      : p === '/api/v1/dealFields' ? {data: [{key: 'label', options: [{id: 3, label: 'VMI'}]}, {key: 'abc', name: 'Date Approved'}, {key: 'fin', name: 'Finalized Date & Amoount', options: [{id: 9, label: 'Yes'}]}]}
+      : p === '/api/v2/deals' ? {data: [{id: 1, title: 'W51 | Floyd\'s', value: 900, pipeline_id: 2, stage_id: 14, status: 'open', owner_id: 7, org_id: 55, label_ids: [3], add_time: '2026-12-01T10:00:00Z', update_time: '2026-12-15T10:00:00Z', custom_fields: {abc: '2026-12-16', fin: 9}}], additional_data: {}}
+      : {data: [{id: 2, subject: 'Call', type: 'call', done: true, due_date: '2026-12-15', owner_id: 7, deal_id: 1, note: '<p>Hi <b>there</b></p>'}], additional_data: {}};
+    return {ok: true, json: async () => body}; }};
+  const d = (await pullPipedrive(env, 'deals')).rows[0];
+  assert.deepEqual([d.stageId, d.ownerName, d.labels[0], d.dateApproved, d.finalized, d.orgPdId], ['14', 'Shannon Smith', 'VMI', '2026-12-16', 'Yes', '55']);
+  const a = (await pullPipedrive(env, 'activities')).rows[0];
+  assert.equal(a.note, 'Hi there'); assert.equal(a.dealPdId, '1');
+  assert.ok(calls.every(c => c.startsWith('https://sungrown.pipedrive.com/')));
+});

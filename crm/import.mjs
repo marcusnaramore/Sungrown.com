@@ -3,13 +3,13 @@
 import {csvRows} from '../vmi/plan.mjs';
 export {csvRows};
 
-const key = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
-function columns(head) {
+export const key = s => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+export function columns(head) {
   const at = new Map(); head.forEach((h, i) => { const k = key(h); if (k && !at.has(k)) at.set(k, i); });
   return (r, ...names) => { for (const n of names) { const i = at.get(key(n)); if (i !== undefined && String(r[i] ?? '').trim()) return String(r[i]).trim(); } return ''; };
 }
 const yes = v => /^(y|yes|true|1|x)$/i.test(String(v ?? '').trim());
-const money = v => { const n = Number(String(v ?? '').replace(/[$,\s]/g, '')); return Number.isFinite(n) ? n : 0; };
+export const money = v => { const n = Number(String(v ?? '').replace(/[$,\s]/g, '')); return Number.isFinite(n) ? n : 0; };
 
 // m/d/yyyy, yyyy-mm-dd or a Sheets serial number -> yyyy-mm-dd
 export function isoDate(v) {

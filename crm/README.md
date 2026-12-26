@@ -127,3 +127,15 @@ Five boards, copied stage for stage from Pipedrive (stage ids kept for the mirro
 ## Group cards
 
 On every board, a group's deals in the same stage (several Floyd's stores, owned by different reps) stack into one card: the group total, a line per rep, and a row per store deal. When you own any of them, yours show in full color with an orange edge and the rest are dimmed. "My deals" still shows the rest of any group you work, dimmed, and they don't count in your totals. Click the group name for the whole company on that board: totals by rep and every deal by stage. "Groups: Store by store" turns stacking off.
+
+## Pipedrive import (deals and activities)
+
+On Organizations → Import (managers and leadership). Import organizations and people first so deals and activities link up.
+
+- **Window:** open deals plus deals closed or updated in the last 180 days; open activities plus activities due or done in the last 90 days. Older history is for the BigQuery vault (`pipedrive_archive`, not built yet), not the app.
+- **Sources:** a Pipedrive CSV export (Deals or Activities, with the ID columns) or, once `PIPEDRIVE_API_TOKEN` is set (`PIPEDRIVE_DOMAIN`, default `sungrown`), straight from the Pipedrive API.
+- **No doubles:** imported deals get the key `pd:<deal id>` and activities the id `pd-<activity id>`. Running it again updates them. Until the cutover, Pipedrive wins: stage, status, value and owner are overwritten from Pipedrive.
+- **Lead-engine deals:** a monthly-board deal from Pipedrive for the same store and due week as a lead-engine deal takes over that deal (it gets the Pipedrive id) instead of adding a second one. The due week comes from the "W51 | …" title, else the expected close or created date.
+- **Boards and stages** are matched by Pipedrive stage id (API) or board + stage name (CSV). Unknown stages are skipped and listed. **Owners** are matched to staff accounts by name; unmatched owners are kept by name and listed in the preview.
+- **Activity types** are Pipedrive's (Call, Meeting, Demo Meeting, Store Visit, Samples, Buyer Experience, Email, Text, Shelf Snapshot, Vendor Day) plus Task, with Pipedrive's outcomes.
+- Pipedrive leads aren't imported: the lead engine creates monthly leads straight onto the boards.
