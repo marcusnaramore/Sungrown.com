@@ -78,15 +78,30 @@ export function parsePlan(table, today = new Date()) {
 /* ---------- reading the sheet ---------- */
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const enc = o => b64url(new TextEncoder().encode(typeof o === 'string' ? o : JSON.stringify(o)));
-async function serviceToken(sa) {
+async function serviceToken(sa, scope = 'https://www.googleapis.com/auth/spreadsheets.readonly') {
   const pem = String(sa.private_key || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
   const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), c => c.charCodeAt(0)), {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'}, false, ['sign']);
   const t = Math.floor(Date.now() / 1000);
-  const unsigned = enc({alg: 'RS256', typ: 'JWT'}) + '.' + enc({iss: sa.client_email, scope: 'https://www.googleapis.com/auth/spreadsheets.readonly', aud: 'https://oauth2.googleapis.com/token', iat: t, exp: t + 600});
+  const unsigned = enc({alg: 'RS256', typ: 'JWT'}) + '.' + enc({iss: sa.client_email, scope, aud: 'https://oauth2.googleapis.com/token', iat: t, exp: t + 600});
   const jwt = unsigned + '.' + b64url(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned)));
   const r = await fetch('https://oauth2.googleapis.com/token', {method: 'POST', body: new URLSearchParams({grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt})});
   if (!r.ok) throw Object.assign(new Error('Google refused the service account. Check the VMI_PLAN_SERVICE_ACCOUNT key.'), {status: 502});
   return (await r.json()).access_token;
+}
+
+// Write rows into a new tab of a sheet that's shared with the site's service account as Editor (CRM exports).
+// Returns the tab's link. The service account can't make new files in someone's Drive, so exports go to one shared sheet.
+export async function writeSheetTab(env, sheetId, title, rows) {
+  const key = env.GOOGLE_SA_KEY || env.VMI_PLAN_SERVICE_ACCOUNT;   // the site account (brand-portal-sync@…) first if (!key) throw Object.assign(new Error('No Google service account is set up.'), {status: 409});
+  const sa = JSON.parse(key), token = await serviceToken(sa, 'https://www.googleapis.com/auth/spreadsheets');
+  const api = (path, body, method = 'POST') => fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}${path}`, {method, headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify(body)});
+  const add = await api(':batchUpdate', {requests: [{addSheet: {properties: {title: title.slice(0, 90), index: 0, gridProperties: {rowCount: Math.max(rows.length + 10, 100), columnCount: Math.max(rows[0]?.length || 1, 10), frozenRowCount: 1}}}}]});
+  if (add.status === 403 || add.status === 404) throw Object.assign(new Error(`The export sheet isn't shared with ${sa.client_email} as Editor.`), {status: 502});
+  if (!add.ok) throw Object.assign(new Error('Google Sheets refused the new tab.'), {status: 502});
+  const gid = (await add.json()).replies[0].addSheet.properties.sheetId;
+  const put = await api(`/values/${encodeURIComponent(`'${title.slice(0, 90)}'!A1`)}?valueInputOption=RAW`, {values: rows}, 'PUT');
+  if (!put.ok) throw Object.assign(new Error('Google Sheets refused the rows.'), {status: 502});
+  return `https://docs.google.com/spreadsheets/d/${sheetId}/edit#gid=${gid}`;
 }
 
 export function planSource(env) {

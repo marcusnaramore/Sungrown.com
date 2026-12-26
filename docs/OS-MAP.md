@@ -30,12 +30,13 @@ There are two halves on one site and in one codebase:
 | VMI team | `/vmi/team/` | VMI Specialists, everyone can view | `vmi/`, `public/vmi/team/` | `vmi/README.md`; how-to: `public/vmi/team/help.md` (Help tab) |
 | VMI buyer page | `/vmi/order/` (private link per order) | Store buyers approving VMI orders | `public/vmi/order/` | `vmi/README.md` |
 | Users | `/admin/users/` | Admins | `staff/`, `public/admin/users/` | `vmi/README.md` (Users section) |
+| CRM (Pipedrive replacement) | `/crm/` | Sales team, managers; everyone signed in can view | `crm/`, `public/crm/` | `crm/README.md` |
 
 Every staff tool's server code answers under `/api/<tool>/...` (`functions/api/<tool>/`). **A new tool's API path must be added to `public/_routes.json`.** If it's missing, the API returns "page not found" in production even though it works locally. (This happened at the VMI and Users launch.)
 
 ## Sign-in, people and permissions
 
-- **One Google sign-in for all staff tools**, shared by Returns, Academy, VMI, Users and the customer service board (code in `returns/core.mjs`). Allowed return paths after sign-in: `/admin/returns/`, `/academy/`, `/vmi/team/`, `/admin/users/`, `/support/team/`. Add new tools to `SIGNIN_DESTINATIONS`.
+- **One Google sign-in for all staff tools**, shared by Returns, Academy, VMI, Users and the customer service board (code in `returns/core.mjs`). Allowed return paths after sign-in: `/admin/returns/`, `/academy/`, `/vmi/team/`, `/admin/users/`, `/support/team/`, `/crm/`. Add new tools to `SIGNIN_DESTINATIONS`.
 - **Who can sign in:**
   1. Anyone with a verified Sungrown Google account (`@sungrown.com`, checked against Google's workspace domain) gets in as **View only**.
   2. People added on the **Users page** get teams and a level.
@@ -44,17 +45,17 @@ Every staff tool's server code answers under `/api/<tool>/...` (`functions/api/<
 - **Levels:** View only, Member, Manager / Director, Admin.
 - **What they unlock:** `staff/directory.mjs` turns teams and level into the permission names the apps check:
 
-| Team or level | Permission name | Returns | VMI | Academy |
-|---|---|---|---|---|
-| Sales Team | `rep` | see claims, log returns, credits | full VMI work | learner |
-| Marketing Team | `marketing` | none | view + comment | |
-| Fulfillment Team | `fulfillment` | view claims | view, comment, Cultivera steps 5 and 6 | |
-| Returns Team | `owner` | owns claims and pickups | view + comment | |
-| VMI Specialist | `vmi` | none | full VMI work | |
-| Finance | `finance` | payments, credits, reports | view + comment | |
-| Manager / Director | `manager` | (team's access) | full VMI work | team progress |
-| Admin | `lead` | everything | everything | everything, plus Users page |
-| View only | `view` | none | view + comment | |
+| Team or level | Permission name | Returns | VMI | Academy | CRM |
+|---|---|---|---|---|---|
+| Sales Team | `rep` | see claims, log returns, credits | full VMI work | learner | work deals and activities |
+| Marketing Team | `marketing` | none | view + comment | | view |
+| Fulfillment Team | `fulfillment` | view claims | view, comment, Cultivera steps 5 and 6 | | view |
+| Returns Team | `owner` | owns claims and pickups | view + comment | | view |
+| VMI Specialist | `vmi` | none | full VMI work | | view |
+| Finance | `finance` | payments, credits, reports | view + comment | | view |
+| Manager / Director | `manager` | (team's access) | full VMI work | team progress | everything, plus imports and the lead engine |
+| Admin | `lead` | everything | everything | everything, plus Users page | everything |
+| View only | `view` | none | view + comment | | view |
 
 **Customer service board:** everyone signed in sees every ticket and can comment and suggest next steps. A ticket's owner moves and edits it; anyone except View only can pick up a ticket with no owner. `manager` and `lead` can reassign and move anything. Only `lead` can run the Asana import.
 
@@ -75,6 +76,8 @@ New tools should check permissions with these names and add a row here.
 - **Sign-in:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `RETURNS_STAFF`, `STAFF_DOMAIN` (optional, default sungrown.com).
 - **Email:** `GOOGLE_MAIL_REFRESH_TOKEN`, `RETURNS_FROM`, `RETURNS_REPLY_TO`, `VMI_FROM`, `VMI_REPLY_TO`, `VMI_EMAIL_ENABLED`.
 - **Google service account** (Drive and Sheets reading): `GOOGLE_SA_KEY`. Used by the brand asset portal and, unless `VMI_PLAN_SERVICE_ACCOUNT` is set, by the VMI plan import. Share a sheet with its email to let the site read it.
+- **CRM imports:** `CRM_SOURCE_SHEET_ID` (default: the 2026 Revenue Scorecard workbook), `CRM_STORES_TAB` (default `5rd`), `CRM_ORDERS_TAB` (default `Data - 2026 Cultivera Summary`). Read with the Google service account; CSV upload works without it.
+- **CRM exports:** `CRM_EXPORT_SHEET_ID` (the "CRM Exports" sheet, shared with the `GOOGLE_SA_KEY` account as Editor). Each "Open in Google Sheets" adds a tab.
 - **VMI plan import:** `VMI_PLAN_SHEET_ID`, `VMI_PLAN_TAB` (default: the lead engine sheet's "VMI Plan" tab), or `VMI_PLAN_CSV_URL`.
 - **VMI buyer contacts:** `VMI_CONTACTS_SHEET_ID`, `VMI_CONTACTS_TAB` (default: the Master Store & Product Data Sheet's "VMI Contact Database" tab).
 - **VMI sender:** `RETURNS_MAIL_KEY` (encrypts stored mailbox permissions), `VMI_MAILBOX` (default vmi@sungrown.com). An Admin connects vmi@ under VMI → Accounts.
@@ -85,7 +88,7 @@ New tools should check permissions with these names and add a row here.
 
 - **Cultivera:** no API. Specialists upload the PO PDF to each VMI order. Approved orders are put into Cultivera by hand and then marked approved there (VMI "Cultivera" tab, steps 5 and 6).
 - **Sungrown Dashboard** (Order Assistant, developer Calvin): source of the recommended quantities. Its CSV upload step on VMI orders is hidden until the January integration. Plan: port it onto sungrown.com.
-- **Lead engine** (Google Sheet, "VMI Plan" tab): weekly VMI assignments and lead values. Imported from the VMI Board.
+- **Lead engine** (Google Sheet, "VMI Plan" tab): weekly VMI assignments and lead values. Imported from the VMI Board. Being replaced by the CRM's lead engine (`/crm/#engine`), which creates deals and VMI board entries directly.
 - **Headset:** inventory feed behind the Dashboard.
 - **Asana CSL log:** imported into the customer service board (Admins: Import from Asana; safe to re-run). Comments and attachments stay in Asana because its export doesn't include them.
 - **Pipedrive, Asana:** still in use. They are what the OS is replacing.
@@ -101,6 +104,7 @@ Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 26, 2026:** CRM at `/crm/` (the Pipedrive replacement), on the shared staff sign-in: store list (Organizations) and Cultivera orders, the lead engine in code (4-week blocks, recovery, Point / Support splits, mixed-schedule groups) feeding the boards and the VMI board; five boards copied from Pipedrive with group cards; People; Activities; Analytics; cadence Dashboard; master NJ / WA / All switch; shared attribute and cadence filters; CSV and Google Sheets export (`CRM_EXPORT_SHEET_ID`); Pipedrive import for deals (open + 180 days) and activities (open + 90 days). Tables in `migrations/0012_crm.sql`.
 - **Dec 26, 2026:** Returns: late items count as $0 and no longer change the process. Returns with only late items close without a payment request.
 - **Dec 14, 2026:** VMI six stages (Ready to build → Order built → Order sent → Approval / edits received → Input to Cultivera → Approved on Cultivera) plus Cancelled with a reason; "Buyer page" button lets specialists enter a buyer's answer; "To key in" tab renamed Cultivera; Help tab from `help.md`.
 - **Dec 14, 2026:** Customer service board at `/support/team/`: Asana-style board, one owner per ticket, support-page requests and returns become tickets automatically, Archive, Dashboard, Asana CSL import. Tables `support_tickets` and `support_events`; API `/api/support/*`.
