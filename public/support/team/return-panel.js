@@ -45,7 +45,7 @@ export async function renderReturn(host, claimId, me, onSaved) {
     : c.decision !== 'approved' ? (c.reviewChecks ? pick('decision') : pick('review'))
     : c.paymentClockStart || c.paymentDate ? paying
     : !c.pickupDate ? pick('pickup') : !c.manifestName ? pick('transfer:manifest') : !c.jsonLink ? pick('transfer:json') : !c.pickedUpDate ? pick('picked-up') : pick('records');
-  const steps = lane === 'destroy' ? DESTROY : PICKUP, current = steps.findIndex(([, done]) => !done);
+  const all = lane === 'destroy' ? DESTROY : PICKUP, steps = c.noReimbursement ? [...all.slice(0, -2), ['No reimbursement due', true]] : all, current = steps.findIndex(([, done]) => !done);
   const strip = `<ol class="rp-steps">${steps.map(([l, done], i) => `<li class="${done ? 'done' : i === current ? 'now' : ''}"><span>${done ? '✓' : i + 1}</span>${esc(l)}</li>`).join('')}</ol>`;
   host.innerHTML = `<div class="rp">
     ${closed ? '' : `<p class="meta" style="margin:0 0 6px">${lane === 'destroy' ? '$200 or less · destroy at the store' : 'Over $200 · pickup'}</p>`}${strip}
