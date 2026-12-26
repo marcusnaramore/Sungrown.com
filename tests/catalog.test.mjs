@@ -70,13 +70,45 @@ test('barcode intake prices from order data and routes $200-or-less to the trust
   assert.equal(c.lines[0].orderNumber, 'DEMO-101');
 });
 
-test('late lines are flagged for review; quantities cannot exceed what shipped', async () => {
-  const t = setup(); await t.login();
-  const c = claim(t, (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000102', qty: 99 }]))).body.ref);
-  assert.ok(c.flags.includes('late')); assert.equal(c.path, 'standard');
-  assert.equal(c.requestedCents, 13000, 'capped at the 10 units shipped');
+const allowDestroy = t => { const pol = JSON.parse(t.db.prepare("SELECT data FROM configuration WHERE key='policy'").get().data); pol.destructionEnabled = true; t.db.prepare("UPDATE configuration SET data=? WHERE key='policy'").run(JSON.stringify(pol)); };
+
+test('a late item counts as $0 and never changes the process; quantities cannot exceed what shipped', async () => {
+  const t = setup(), owner = await t.login(); allowDestroy(t);
+  const good = { tsid: '9000000000000101', qty: 2 }, late = { tsid: '9000000000000102', qty: 99 };
+  let c = claim(t, (await t.request('claims', intake(CEDAR, [good, late]))).body.ref);
+  assert.equal(c.requestedCents, 2400, 'only the item inside the window is paid');
+  assert.equal(c.lines[1].lineCents, 0); assert.equal(c.lines[1].valueCents, 13000, 'full value kept for staff, capped at the 10 units shipped');
+  assert.deepEqual(c.flags, []); assert.equal(c.path, 'quick', 'same process as without the late item');
+  const r = await t.request('admin/claims/' + c.id, { version: c.version, action: 'approve-destroy', approvedCents: 2400, message: 'Destroy at your store.', nextUpdate: '2026-12-30' }, owner);
+  assert.equal(r.status, 200, 'no late exception or leadership needed: ' + JSON.stringify(r.body));
   const always = claim(t, (await t.request('claims', intake(CASCADE, [{ tsid: '9000000000000301', qty: 3 }]))).body.ref);
   assert.equal(always.flags.includes('late'), false); assert.equal(always.path, 'quick');
+});
+
+test('a return with only late items closes at $0 without asking Finance', async () => {
+  const t = setup(), owner = await t.login(); allowDestroy(t);
+  const ref = (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000102', qty: 5 }]))).body.ref;
+  let c = claim(t, ref);
+  assert.equal(c.requestedCents, 0); assert.equal(c.path, 'quick');
+  const r = await t.request('admin/claims/' + c.id, { version: c.version, action: 'approve-destroy', approvedCents: 0, message: 'Destroy at your store. No reimbursement is due.', nextUpdate: '2026-12-30' }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  c = claim(t, ref);
+  assert.equal(c.status, 'Closed'); assert.equal(c.noReimbursement, true); assert.equal(c.paymentClockStart, undefined);
+  assert.equal((await t.request('admin/credits', undefined, owner)).body.rows.some(x => x.ref === ref), false, 'not on the payments ledger');
+});
+
+test('paying for a late item anyway still needs a recorded late exception', async () => {
+  const t = setup(), owner = await t.login();
+  const ref = (await t.request('claims', intake(CEDAR, [{ tsid: '9000000000000101', qty: 1 }, { tsid: '9000000000000102', qty: 1 }]))).body.ref;
+  let c = claim(t, ref);
+  const review = cents => ({ version: claim(t, ref).version, action: 'review', requestedCents: cents, purchaseValueCents: 2500, deliveryDate: c.deliveryDate, relatedGroup: c.relatedGroup, flags: [], checkProduct: true, checkQuantity: true, checkValue: true, checkTiming: true, checkDuplicates: true });
+  const decide = more => ({ version: claim(t, ref).version, action: 'decision', decision: 'approved', message: 'Approved.', nextUpdate: '2026-12-30', ...more });
+  assert.equal((await t.request('admin/claims/' + c.id, review(1200), owner)).status, 200);
+  assert.deepEqual(claim(t, ref).flags, [], 'the priced amount needs no exception');
+  assert.equal((await t.request('admin/claims/' + c.id, review(2500), owner)).status, 200);
+  assert.deepEqual(claim(t, ref).flags, ['late']);
+  assert.notEqual((await t.request('admin/claims/' + c.id, decide({ approvedCents: 2500 }), owner)).status, 200);
+  assert.equal((await t.request('admin/claims/' + c.id, decide({ approvedCents: 2500, exceptionReason: 'Agreed with the rep' }), owner)).status, 200);
 });
 
 test('trust tier counts a store’s claims over a rolling 30 days so a return cannot be split under $200', async () => {

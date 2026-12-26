@@ -69,6 +69,10 @@ Decided Nov 17, 2026: 90-day standard window; per-store exceptions (180 / 365 / 
 30 days go to the trust tier (onsite destruction suggested, still needs an owner decision); buyers
 choose check or credit; credits sit on a Pending credits list until Finance applies them to an order.
 
+**Late items (Dec 26, 2026):** an item outside the store's window counts as $0 and stays on the return. It never changes the process or needs an
+exception; the rest of the return is paid as normal. If every item is late, the return closes without asking Finance for payment. Paying more than
+the priced amount on a return with late items still needs a late exception reason.
+
 **Weekly (Owner/Finance/Leadership):** Returns workspace → Order data & stores → upload the OMS
 *Transfer Outbound Details* export as downloaded (.xlsx or .csv, last 7–10 days). The browser reads
 the file and uploads it in chunks; duplicate lines are skipped.

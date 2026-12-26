@@ -101,6 +101,7 @@ Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 26, 2026:** Returns: late items count as $0 and no longer change the process. Returns with only late items close without a payment request.
 - **Dec 14, 2026:** VMI six stages (Ready to build → Order built → Order sent → Approval / edits received → Input to Cultivera → Approved on Cultivera) plus Cancelled with a reason; "Buyer page" button lets specialists enter a buyer's answer; "To key in" tab renamed Cultivera; Help tab from `help.md`.
 - **Dec 14, 2026:** Customer service board at `/support/team/`: Asana-style board, one owner per ticket, support-page requests and returns become tickets automatically, Archive, Dashboard, Asana CSL import. Tables `support_tickets` and `support_events`; API `/api/support/*`.
 - **Dec 14, 2026:** VMI: reads Cultivera's new PO PDF layout; Order Assistant step hidden for now; "Send it myself" (Gmail-ready email); buyer emails from the Master Sheet's VMI Contact Database tab; vmi@sungrown.com can be connected as the sender (Accounts tab, Admins).
