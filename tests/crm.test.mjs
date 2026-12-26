@@ -239,3 +239,12 @@ test('Pipedrive notes lose their HTML but keep line breaks', async () => {
   const {plainNote} = await import('../crm/pipedrive.mjs');
   assert.equal(plainNote("'-store visit\n\n<div>-buyer off&nbsp;today</div>\n<div>-dropped EDU &amp; samples</div>"), '-store visit\n-buyer off today\n-dropped EDU & samples');
 });
+
+test('people import reads the Pipedrive People export columns and tidies phones and emails', async () => {
+  const {parsePeople} = await import('../crm/import.mjs');
+  const r = parsePeople([['Person - ID', 'Person - Name', 'Person - Organization', 'Person - Email - Work', 'Person - Email - Other', 'Person - Phone - Work', 'Person - Phone - Mobile', 'Person - Buyer List Contact', 'Person - Labels', 'Organization - ID'],
+    ['1751', 'Monica', 'Herbal E Scents', 'herbalescents@gmail.com, Brian <brianjworkacct43@gmail.com>', '', '\u202d(425) 233-4844\u202c', '425-233-4844', 'Buyer', 'Lead Buyer', '2720']]).people[0];
+  assert.deepEqual(r.emails, ['herbalescents@gmail.com', 'brianjworkacct43@gmail.com']);
+  assert.deepEqual(r.phones, ['(425) 233-4844']);
+  assert.equal(r.role, 'Buyer'); assert.ok(r.leadBuyer); assert.equal(r.pipedriveOrgId, '2720');
+});

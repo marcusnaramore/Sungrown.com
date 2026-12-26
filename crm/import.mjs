@@ -73,6 +73,8 @@ export function parseOrders(table, market = 'WA') {
 
 /* ---------- People: Master Contacts sheet or a Pipedrive People export ---------- */
 // Either file works; columns are found by header. Rows marked archived ("y", "merge", "yes") in Master Contacts are skipped.
+// US numbers come out as (xxx) xxx-xxxx; anything else (extensions, short numbers) is kept as typed, minus hidden characters.
+export const formatPhone = v => { const raw = String(v ?? '').replace(/[\u200e\u200f\u202a-\u202e]/g, '').trim(); let d = raw.replace(/\D/g, ''); if (d.length === 11 && d[0] === '1') d = d.slice(1); return d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : raw; };
 const splitList = v => String(v ?? '').split(/[,;\n]+/).map(s => s.trim()).filter(Boolean);
 export function parsePeople(table) {
   if (!table.length) return {people: [], problems: ['The file is empty.']};
@@ -84,15 +86,16 @@ export function parsePeople(table) {
     const name = get(r, 'Name', 'Person - Name');
     if (!name) return;
     if (/^(y|yes|merge)$/i.test(get(r, 'Archive'))) { skipped++; return; }
-    const emails = [...new Set([...splitList(get(r, 'Email', 'Person - Email', 'Email - Work')), ...splitList(get(r, 'Other emails'))].map(e => e.toLowerCase()).filter(e => e.includes('@')))];
-    const phones = [...new Set([...splitList(get(r, 'Phone', 'Person - Phone', 'Phone - Work')), ...splitList(get(r, 'Other phones'))])];
+    const emails = [...new Set([...splitList(get(r, 'Email', 'Person - Email', 'Email - Work', 'Person - Email - Work')), ...splitList(get(r, 'Person - Email - Home')), ...splitList(get(r, 'Person - Email - Other')), ...splitList(get(r, 'Other emails'))].flatMap(e => e.split(/\s+/)).map(e => e.replace(/^<|>$/g, '').toLowerCase()).filter(e => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(e)))];
+    const phones = [...new Set([...splitList(get(r, 'Phone', 'Person - Phone', 'Phone - Work', 'Person - Phone - Work')), ...splitList(get(r, 'Person - Phone - Mobile')), ...splitList(get(r, 'Person - Phone - Home')), ...splitList(get(r, 'Person - Phone - Other')), ...splitList(get(r, 'Other phones'))].map(formatPhone).filter(Boolean))];
     const labels = splitList(get(r, 'Pipedrive labels', 'Labels', 'Person - Labels'));
+    const buyerRole = get(r, 'Person - Buyer List Contact');
     const pd = (get(r, 'Pipedrive person ID(s)', 'Person - ID', 'ID').match(/\d+/) || [''])[0];
     people.push({
       key: get(r, 'Contact ID') || (pd && 'pd' + pd) || emails[0] || '',
       contactId: get(r, 'Contact ID'), pipedriveId: pd, name,
       org: get(r, 'Company / Store', 'Organization', 'Person - Organization'), pipedriveOrgId: (get(r, 'Organization ID', 'Person - Organization ID', 'Organization - ID').match(/\d+/) || [''])[0],
-      role: get(r, 'Role / Title', 'Job title', 'Person - Job title'), emails, phones, labels,
+      role: get(r, 'Role / Title', 'Job title', 'Person - Job title') || buyerRole, emails, phones, labels,
       leadBuyer: labels.some(l => /lead buyer/i.test(l)), type: get(r, 'Contact type'), notes: get(r, 'Notes').slice(0, 4000),
     });
     if (!people[people.length - 1].key) problems.push(`Row ${i + 2} (${name}): no Contact ID, Pipedrive ID or email, so re-importing would add it again.`);
