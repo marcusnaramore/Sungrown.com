@@ -7,6 +7,8 @@ import {csvRows, columns, money, isoDate} from './import.mjs';
 export const DEAL_DAYS = 180, ACTIVITY_DAYS = 90;
 const num = v => (String(v ?? '').match(/\d+/) || [''])[0];
 const list = v => String(v ?? '').split(/[,;]+/).map(s => s.trim()).filter(Boolean);
+// Pipedrive notes are HTML: keep the line breaks, drop the tags, decode the usual entities.
+export const plainNote = v => String(v ?? '').replace(/<\s*(br|\/div|\/p|\/li)\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/^'(?=-)/, '').replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n').replace(/\n{2,}/g, '\n').trim();
 const day = v => isoDate(v) || (String(v ?? '').match(/^\d{4}-\d{2}-\d{2}/) || [''])[0];
 
 /* ---------- CSV exports (Pipedrive → Deals / Activities → Export) ---------- */
@@ -33,7 +35,7 @@ export function parseActivitiesCsv(text) {
   const rows = t.slice(1).map(r => ({
     pdId: num(get(r, 'Activity - ID', 'ID')), subject: get(r, 'Activity - Subject', 'Subject'), type: get(r, 'Activity - Type', 'Type'),
     done: /^(done|yes|true|1)$/i.test(get(r, 'Activity - Done', 'Done', 'Activity - Status')), due: day(get(r, 'Activity - Due date', 'Due date')),
-    doneAt: day(get(r, 'Activity - Marked as done time', 'Marked as done time')), note: get(r, 'Activity - Note', 'Note'),
+    doneAt: day(get(r, 'Activity - Marked as done time', 'Marked as done time')), note: plainNote(get(r, 'Activity - Note', 'Note')),
     ownerName: get(r, 'Activity - Assigned to user', 'Assigned to user', 'Activity - Owner', 'Owner'), outcome: get(r, 'Activity - Outcome', 'Outcome'),
     dealPdId: num(get(r, 'Deal - ID', 'Activity - Deal ID', 'Deal ID')), orgPdId: num(get(r, 'Organization - ID', 'Activity - Organization ID', 'Organization ID')),
     personPdId: num(get(r, 'Person - ID', 'Activity - Contact person ID', 'Contact person ID')), orgName: get(r, 'Activity - Organization', 'Organization'),
@@ -83,7 +85,7 @@ export async function pullPipedrive(env, kind) {
   const seen = new Map();
   for (const a of [...await all(env, '/api/v2/activities', {done: false}), ...await all(env, '/api/v2/activities', {updated_since: isoMinus(ACTIVITY_DAYS)})]) seen.set(a.id, a);
   const rows = [...seen.values()].map(a => ({
-    pdId: String(a.id), subject: a.subject || '', type: a.type || '', done: !!a.done, due: day(a.due_date), doneAt: day(a.marked_as_done_time), note: String(a.note || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+    pdId: String(a.id), subject: a.subject || '', type: a.type || '', done: !!a.done, due: day(a.due_date), doneAt: day(a.marked_as_done_time), note: plainNote(a.note),
     ownerName: users.get(String(a.owner_id)) || '', ownerId: String(a.owner_id || ''), dealPdId: String(a.deal_id || ''), orgPdId: String(a.org_id || ''), personPdId: String(a.person_id || ''),
     outcome: '', created: day(a.add_time),
   }));

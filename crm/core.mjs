@@ -248,21 +248,32 @@ async function importPdDeals(env, me, rows, commit) {
   for (const o of orgs) { if (o.pipedriveId) byPd.set(String(Math.round(Number(o.pipedriveId))), o); for (const n of [o.name, ...(o.aliases || [])]) if (norm(n) && !byName.has(norm(n))) byName.set(norm(n), o); }
   const people = new Map((await q(env, "SELECT id,json_extract(data,'$.pipedriveId') pd FROM crm_people WHERE json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(r => [String(r.pd), r.id]));
   const existing = new Map((await q(env, "SELECT * FROM crm_deals WHERE key LIKE 'pd:%' OR json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(dealRow).map(d => [String(d.pipedriveId || d.key.slice(3)), d]));
-  const out = {count: 0, added: 0, updated: 0, merged: 0, older: 0, unknownStages: {}, owners: {}, unlinked: 0};
+  const out = {count: 0, added: 0, updated: 0, merged: 0, older: 0, unknownStages: {}, owners: {}, unlinked: 0, unlinkedNames: []};
+  const claimed = new Set();
   const stmts = [], at = now();
   for (const r of rows) {
     const status = ['won', 'lost', 'open'].includes(r.status) ? r.status : 'open';
-    if (status !== 'open' && ![r.updated, r.closed].some(d => d && d >= since)) { out.older++; continue; }
+    if (status !== 'open' && ![r.updated, r.closed, r.dateApproved, !r.updated && !r.closed ? r.created : ''].some(d => d && d >= since)) { out.older++; continue; }
     const st = stageFor(r); if (!st) { const k = `${r.pipelineName || 'pipeline ' + r.pipelineId} / ${r.stageName || 'stage ' + r.stageId}`; out.unknownStages[k] = (out.unknownStages[k] || 0) + 1; continue; }
     out.count++;
-    const pipe = pipeOf(st[3].pipeline), org = byPd.get(String(r.orgPdId)) || byName.get(norm(r.orgName)) || null; if (!org) out.unlinked++;
+    const pipe = pipeOf(st[3].pipeline), org = byPd.get(String(r.orgPdId)) || byName.get(norm(r.orgName)) || null; if (!org) { out.unlinked++; if (out.unlinkedNames.length < 30 && r.orgName && !out.unlinkedNames.includes(r.orgName)) out.unlinkedNames.push(r.orgName); }
     const who = match(r.ownerName); if (!who && r.ownerName) out.owners[r.ownerName] = (out.owners[r.ownerName] || 0) + 1;
     const ref = r.expectedClose || r.created || r.updated || today();
     const due = mondayOf(dueFromTitle(r.title, ref) || ref);
     const fields = {stage: st[0], status, value: r.value, owner: who ? who.email : `pipedrive:${r.ownerName || r.ownerId || 'unknown'}`, ownerName: who ? who.name : (r.ownerName || 'Pipedrive user'),
       pipelineKey: pipe.key, lostReason: r.lostReason || '', pdLabels: r.labels || [], approvedAt: r.dateApproved || null, finalized: r.finalized || '', personId: people.get(String(r.personPdId)) || null, pdUpdated: r.updated || ''};
     let d = existing.get(String(r.pdId));
-    if (!d && pipe.blocks && org) { const row = await q(env, "SELECT * FROM crm_deals WHERE org_id=? AND due=? AND key NOT LIKE 'pd:%' AND json_extract(data,'$.pipedriveId') IS NULL AND COALESCE(json_extract(data,'$.pipeline'),'monthly') IN (?, 'monthly') LIMIT 1", org.id, due, pipe.key).first(); if (row) { d = dealRow(row); out.merged++; } }
+    // Same store, same due week, same rep: that's the lead-engine deal this Pipedrive deal came from. A split group
+    // (Floyd's, Kush21) has one engine deal per rep, so the rep has to match too, and each engine deal is claimed once.
+    if (!d && pipe.blocks && org) {
+      const first = n => norm(String(n || '').split(/[\s·]+/)[0]);
+      const cands = (await q(env, "SELECT * FROM crm_deals WHERE org_id=? AND due=? AND key NOT LIKE 'pd:%' AND json_extract(data,'$.pipedriveId') IS NULL", org.id, due).all()).results.map(dealRow)
+        .filter(c => !claimed.has(c.id) && c.pipeline === pipe.key);
+      // Rep matches first. Failing that, a store with a single (not split) engine deal that week is the same deal under
+      // another owner, e.g. a Growth account Mattie works while 5rd still lists the store rep; Pipedrive's owner wins.
+      const pick = cands.find(c => c.owner === fields.owner || first(c.ownerName) === first(r.ownerName)) || (cands.length === 1 && !cands[0].role ? cands[0] : null);
+      if (pick) { d = pick; claimed.add(d.id); out.merged++; if (first(d.ownerName) !== first(r.ownerName)) out.reassigned = (out.reassigned || 0) + 1; }
+    }
     else if (d) out.updated++;
     const labels = [...new Set([...((d && d.labels) || []).filter(l => !DEAL_LABELS.includes(l)), ...fields.pdLabels.filter(l => DEAL_LABELS.includes(l))])];
     if (d) {
@@ -283,9 +294,10 @@ async function importPdDeals(env, me, rows, commit) {
 async function importPdActivities(env, me, rows, commit) {
   const since = addDays(today(), -ACTIVITY_DAYS), match = await ownerMatcher(env);
   const deals = new Map((await q(env, "SELECT id,org_id,COALESCE(json_extract(data,'$.pipedriveId'),substr(key,4)) pd FROM crm_deals WHERE key LIKE 'pd:%' OR json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(r => [String(r.pd), r]));
-  const orgs = new Map((await allOrgs(env)).filter(o => o.pipedriveId).map(o => [String(Math.round(Number(o.pipedriveId))), o.id]));
+  const allO = await allOrgs(env), orgs = new Map(allO.filter(o => o.pipedriveId).map(o => [String(Math.round(Number(o.pipedriveId))), o.id])), orgNames = new Map();
+  for (const o of allO) for (const n of [o.name, ...(o.aliases || [])]) if (norm(n) && !orgNames.has(norm(n))) orgNames.set(norm(n), o.id);
   const people = new Map((await q(env, "SELECT id,org_id,json_extract(data,'$.pipedriveId') pd FROM crm_people WHERE json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(r => [String(r.pd), r]));
-  const out = {count: 0, added: 0, older: 0, linkedDeals: 0, noDeal: 0, owners: {}};
+  const out = {count: 0, added: 0, older: 0, linkedDeals: 0, noDeal: 0, linkedOrgs: 0, owners: {}, unlinkedNames: []};
   const have = new Set((await q(env, "SELECT id FROM crm_activities WHERE id LIKE 'pd-%'").all()).results.map(r => r.id));
   const stmts = [], at = now();
   for (const r of rows) {
@@ -297,10 +309,11 @@ async function importPdActivities(env, me, rows, commit) {
     const who = match(r.ownerName); if (!who && r.ownerName) out.owners[r.ownerName] = (out.owners[r.ownerName] || 0) + 1;
     const id = 'pd-' + r.pdId; if (!have.has(id)) out.added++;
     const type = activityType(r.type);
-    const data = {type, subject: r.subject || ACTIVITY_NAMES[type], note: String(r.note || '').slice(0, 4000), ownerName: who ? who.name : (r.ownerName || 'Pipedrive user'), personId: person ? person.id : null, pipedriveId: String(r.pdId),
+    const orgId = deal ? deal.org_id : (orgs.get(String(r.orgPdId)) || orgNames.get(norm(r.orgName)) || (person && person.org_id) || null); if (orgId) out.linkedOrgs++; else if (out.unlinkedNames.length < 30 && r.orgName && !out.unlinkedNames.includes(r.orgName)) out.unlinkedNames.push(r.orgName);
+    const data = {type, subject: r.subject || ACTIVITY_NAMES[type] + (r.orgName ? ' · ' + r.orgName : ''), note: String(r.note || '').slice(0, 4000), ownerName: who ? who.name : (r.ownerName || 'Pipedrive user'), personId: person ? person.id : null, pipedriveId: String(r.pdId),
       outcome: ACTIVITY_OUTCOMES.includes(r.outcome) ? r.outcome : '', source: 'Pipedrive import', ...(r.done ? {doneAt: r.doneAt || when, doneBy: who ? who.name : r.ownerName} : {})};
     stmts.push(q(env, `INSERT INTO crm_activities VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET deal_id=excluded.deal_id,org_id=excluded.org_id,due=excluded.due,done=excluded.done,owner=excluded.owner,data=excluded.data,updated=excluded.updated`,
-      id, deal ? deal.id : null, deal ? deal.org_id : (orgs.get(String(r.orgPdId)) || (person && person.org_id) || null), when || today(), r.done ? 1 : 0, who ? who.email : `pipedrive:${r.ownerName || 'unknown'}`, JSON.stringify(data), (r.created || when || today()) + 'T12:00:00.000Z', at));
+      id, deal ? deal.id : null, orgId, when || today(), r.done ? 1 : 0, who ? who.email : `pipedrive:${r.ownerName || 'unknown'}`, JSON.stringify(data), (r.created || when || today()) + 'T12:00:00.000Z', at));
   }
   if (commit) { for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100)); }
   return out;

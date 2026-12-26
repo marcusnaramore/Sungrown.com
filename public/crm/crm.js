@@ -290,7 +290,8 @@ async function orgsView() {
     $('#pdout').innerHTML = '<p class="meta">Reading…</p>';
     const r = await api('pipedrive/preview', body);
     const owners = Object.entries(r.owners || {}), stages = Object.entries(r.unknownStages || {});
-    $('#pdout').innerHTML = `<p class="meta">${r.rows} ${r.kind} read; <b>${r.count}</b> in the ${r.days}-day window (${r.older} older left for the vault). ${r.kind === 'deals' ? `${r.added} new, ${r.updated} already here, ${r.merged} matched to lead-engine deals; ${r.unlinked} not linked to an organization.` : `${r.added} new; ${r.linkedDeals} linked to a deal, ${r.noDeal} without one.`}</p>
+    $('#pdout').innerHTML = `<p class="meta">${r.rows} ${r.kind} read; <b>${r.count}</b> in the ${r.days}-day window (${r.older} older left for the vault). ${r.kind === 'deals' ? `${r.added} new, ${r.updated} already here, ${r.merged} matched to lead-engine deals${r.reassigned ? ` (${r.reassigned} of them owned by a different rep in Pipedrive, who takes them over)` : ''}; ${r.unlinked} not linked to an organization.` : `${r.added} new; ${r.linkedDeals} linked to a deal, ${r.noDeal} without one; ${r.linkedOrgs} linked to an organization.`}</p>
+      ${(r.unlinkedNames || []).length ? `<p class="meta">Not on the store list (kept, but not linked): ${r.unlinkedNames.map(esc).join(', ')}.</p>` : ''}
       ${owners.length ? `<p class="meta">Owners not matched to a staff account (kept by name, shown in their deals): ${owners.map(([n, c]) => `${esc(n)} (${c})`).join(', ')}.</p>` : ''}
       ${stages.length ? `<ul class="problems">${stages.map(([k, c]) => `<li>${c} skipped: unknown board/stage ${esc(k)}</li>`).join('')}</ul>` : ''}
       ${r.problems.length ? `<ul class="problems">${r.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pdgo">Import ${r.count} ${r.kind}</button>`;

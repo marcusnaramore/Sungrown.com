@@ -234,3 +234,8 @@ test('Pipedrive API reader maps ids, labels, users and custom fields', async () 
   assert.equal(a.note, 'Hi there'); assert.equal(a.dealPdId, '1');
   assert.ok(calls.every(c => c.startsWith('https://sungrown.pipedrive.com/')));
 });
+
+test('Pipedrive notes lose their HTML but keep line breaks', async () => {
+  const {plainNote} = await import('../crm/pipedrive.mjs');
+  assert.equal(plainNote("'-store visit\n\n<div>-buyer off&nbsp;today</div>\n<div>-dropped EDU &amp; samples</div>"), '-store visit\n-buyer off today\n-dropped EDU & samples');
+});

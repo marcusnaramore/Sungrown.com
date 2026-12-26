@@ -91,7 +91,7 @@ export function parsePeople(table) {
     people.push({
       key: get(r, 'Contact ID') || (pd && 'pd' + pd) || emails[0] || '',
       contactId: get(r, 'Contact ID'), pipedriveId: pd, name,
-      org: get(r, 'Company / Store', 'Organization', 'Person - Organization'), pipedriveOrgId: (get(r, 'Organization ID', 'Person - Organization ID').match(/\d+/) || [''])[0],
+      org: get(r, 'Company / Store', 'Organization', 'Person - Organization'), pipedriveOrgId: (get(r, 'Organization ID', 'Person - Organization ID', 'Organization - ID').match(/\d+/) || [''])[0],
       role: get(r, 'Role / Title', 'Job title', 'Person - Job title'), emails, phones, labels,
       leadBuyer: labels.some(l => /lead buyer/i.test(l)), type: get(r, 'Contact type'), notes: get(r, 'Notes').slice(0, 4000),
     });
