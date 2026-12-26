@@ -92,7 +92,7 @@ async function serviceToken(sa, scope = 'https://www.googleapis.com/auth/spreads
 // Write rows into a new tab of a sheet that's shared with the site's service account as Editor (CRM exports).
 // Returns the tab's link. The service account can't make new files in someone's Drive, so exports go to one shared sheet.
 export async function writeSheetTab(env, sheetId, title, rows) {
-  const key = env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY; if (!key) throw Object.assign(new Error('No Google service account is set up.'), {status: 409});
+  const key = env.GOOGLE_SA_KEY || env.VMI_PLAN_SERVICE_ACCOUNT;   // the site account (brand-portal-sync@…) first if (!key) throw Object.assign(new Error('No Google service account is set up.'), {status: 409});
   const sa = JSON.parse(key), token = await serviceToken(sa, 'https://www.googleapis.com/auth/spreadsheets');
   const api = (path, body, method = 'POST') => fetch(`https://sheets.googleapis.com/v4/spreadsheets/${sheetId}${path}`, {method, headers: {authorization: 'Bearer ' + token, 'content-type': 'application/json'}, body: JSON.stringify(body)});
   const add = await api(':batchUpdate', {requests: [{addSheet: {properties: {title: title.slice(0, 90), index: 0, gridProperties: {rowCount: Math.max(rows.length + 10, 100), columnCount: Math.max(rows[0]?.length || 1, 10), frozenRowCount: 1}}}}]});

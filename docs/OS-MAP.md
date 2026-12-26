@@ -77,6 +77,7 @@ New tools should check permissions with these names and add a row here.
 - **Email:** `GOOGLE_MAIL_REFRESH_TOKEN`, `RETURNS_FROM`, `RETURNS_REPLY_TO`, `VMI_FROM`, `VMI_REPLY_TO`, `VMI_EMAIL_ENABLED`.
 - **Google service account** (Drive and Sheets reading): `GOOGLE_SA_KEY`. Used by the brand asset portal and, unless `VMI_PLAN_SERVICE_ACCOUNT` is set, by the VMI plan import. Share a sheet with its email to let the site read it.
 - **CRM imports:** `CRM_SOURCE_SHEET_ID` (default: the 2026 Revenue Scorecard workbook), `CRM_STORES_TAB` (default `5rd`), `CRM_ORDERS_TAB` (default `Data - 2026 Cultivera Summary`). Read with the Google service account; CSV upload works without it.
+- **CRM exports:** `CRM_EXPORT_SHEET_ID` (the "CRM Exports" sheet, shared with the `GOOGLE_SA_KEY` account as Editor). Each "Open in Google Sheets" adds a tab.
 - **VMI plan import:** `VMI_PLAN_SHEET_ID`, `VMI_PLAN_TAB` (default: the lead engine sheet's "VMI Plan" tab), or `VMI_PLAN_CSV_URL`.
 - **VMI buyer contacts:** `VMI_CONTACTS_SHEET_ID`, `VMI_CONTACTS_TAB` (default: the Master Store & Product Data Sheet's "VMI Contact Database" tab).
 - **VMI sender:** `RETURNS_MAIL_KEY` (encrypts stored mailbox permissions), `VMI_MAILBOX` (default vmi@sungrown.com). An Admin connects vmi@ under VMI → Accounts.

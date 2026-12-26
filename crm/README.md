@@ -150,5 +150,5 @@ On Organizations → Import (managers and leadership). Import organizations and 
 ## Lists, filters and export
 
 - Organizations and People show the full list. The filter panel (attributes, cadence, rep, territory, search) is shared with the Dashboard, so a view set up on one page carries to the others; People filter by their store's attributes.
-- **Export CSV** downloads exactly the filtered rows. **Open in Google Sheets** appears once `CRM_EXPORT_SHEET_ID` is set: each export becomes a new tab in that sheet (share it with the site's service account as Editor; the account can't create files in someone's Drive).
+- **Export CSV** downloads exactly the filtered rows. **Open in Google Sheets** appears once `CRM_EXPORT_SHEET_ID` is set: each export becomes a new tab in that sheet. The sheet is "CRM Exports" in Marcus's Sungrown folder, shared with the site's service account (`GOOGLE_SA_KEY`, brand-portal-sync@…) as Editor; the account can't create files in someone's Drive. The Google Sheets API must be on in that account's Google Cloud project.
 - The Dashboard keeps the summary and the 10 biggest declines, with a link to the full filtered list on Organizations.
