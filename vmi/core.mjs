@@ -7,7 +7,7 @@ import {mailConnection} from '../returns/mail-authorization.mjs';
 import {csvRows as planCsv, parsePlan, readPlan, planSource, matchSpecialist, readSheetTab} from './plan.mjs';
 import {parseContacts, matchContact, CONTACTS_SHEET, CONTACTS_TAB} from './contacts.mjs';
 import {parsePO, splitProduct, matchRecommendation} from './po.mjs';
-import {sendMail, emailEnabled, addresses} from './mail.mjs';
+import {sendMail, emailEnabled, addresses, loadMailState, mailMode, mailTest, testAddress, MAIL_KEY} from './mail.mjs';
 
 const DAY = 86400000;
 const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow'}});
@@ -259,6 +259,12 @@ async function sendGroup(env, url, me, b) {
   const base = (env.VMI_PUBLIC_ORIGIN || url.origin).replace(/\/$/, ''), link = `${base}/vmi/order/#g${tok}`;
   const mail = groupEmail({...g, week}, ready, link, ready[0].specialist?.name || me.name);
   const files = []; for (const o of ready) { const f = o.po.fileId ? await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first() : null; if (f) files.push({name: f.name, base64: f.data}); }
+  if (mailTest(env) && b.manual !== true) {
+    const peek = groupEmail({...g, week}, ready, `${base}/vmi/team/#group/${encodeURIComponent(g.key)}`, ready[0].specialist?.name || me.name);
+    await sendMail(env, {to: g.buyers, cc: g.cc, subject: peek.subject, text: peek.text, html: peek.html, attachments: files, messageId: (await sha(id + '|grouptest|' + Date.now())).slice(0, 32)});
+    for (const r of ready) await event(env, r.id, me.name, 'staff', 'history', `Test email for the ${g.name} group sent to ${testAddress(env)} (live, it would go to ${g.buyers.join(', ') || 'no buyer email'}). Nothing was sent to the store and the order did not change.`);
+    return {test: true, emailed: true, to: testAddress(env), sentCount: ready.length, skipped: []};
+  }
   const manual = b.manual === true || !emailEnabled(env); let result = {sent: false};
   if (!manual) result = await sendMail(env, {to: g.buyers, cc: g.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: files, messageId: (await sha(id + '|group|' + Date.now())).slice(0, 32)});
   await saveGroupLink(env, id, week, g.name, ready.map(o => o.id), tok);
@@ -390,6 +396,7 @@ export async function handle(req, env) {
     if (!['GET', 'HEAD'].includes(req.method)) { if (req.headers.get('origin') !== url.origin) fail('Request origin is not allowed.', 403); if (Number(req.headers.get('content-length') || 0) > 2500000) fail('Upload too large.', 413); }
     const body = async () => { const raw = await req.text(); if (raw.length > 2500000) fail('Upload too large.', 413); try { return JSON.parse(raw || '{}'); } catch { fail('Invalid request.'); } };
     await ensure(env);
+    env = {...env, VMI_MAIL_STATE: await loadMailState(env)};
     if (path === 'config') return json({mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live', google: !!env.GOOGLE_CLIENT_ID, email: emailEnabled(env)});
 
     /* ----- buyer side: private link ----- */
@@ -472,7 +479,7 @@ export async function handle(req, env) {
       const need = act === 'comment' ? null : ['keyed', 'confirmed', 'cultcancel', 'reinstated'].includes(act) ? 'key' : 'work';
       if (need && !can[need]) fail(need === 'key' ? 'Your team cannot mark orders as keyed in.' : 'View only: you can see orders and comment. An Admin can add you to the VMI Specialist team on the Users page.', 403);
     }
-    if (path === 'me') return json({staff: me, email: emailEnabled(env), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live'});
+    if (path === 'me') return json({staff: me, email: emailEnabled(env), mailTest: mailTest(env), testTo: testAddress(env), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live'});
     if (path === 'week/finalize' && req.method === 'POST') {
       const b = await body(), week = weekOf(b.week);
       if (await weekFinal(env, week)) fail('This week is already finalized.', 409);
@@ -531,7 +538,17 @@ export async function handle(req, env) {
       return json({added, week});
     }
 
-    if (path === 'mail' && req.method === 'GET') return json({...(await mailConnection(env, 'vmi')), enabled: emailEnabled(env), from: env.VMI_FROM || 'Sungrown VMI Team <vmi@sungrown.com>', admin: roles.includes('lead'), canConnect: env.RETURNS_MODE !== 'preview' && /^[a-f0-9]{64}$/.test(env.RETURNS_MAIL_KEY || '')});
+    if (path === 'mail/mode' && req.method === 'POST') {
+      if (!roles.includes('lead')) fail('Only Admins can change how VMI email is sent.', 403);
+      if (env.RETURNS_MODE === 'preview') fail('Email settings only work on the live site.', 403);
+      const b = await body(); const mode = ['off', 'test', 'live'].includes(b.mode) ? b.mode : fail('Choose off, test or live.');
+      const testTo = mode === 'test' ? (addresses(b.testTo || me.email)[0] || fail('Enter a valid test address.')) : (env.VMI_MAIL_STATE?.testTo || me.email);
+      if (mode !== 'off' && !(await mailConnection(env, 'vmi')).connected) fail('Connect vmi@sungrown.com first.');
+      if (mode !== 'off' && env.VMI_EMAIL_ENABLED === 'false') fail('Email is switched off in Cloudflare (VMI_EMAIL_ENABLED=false). Remove that setting first.');
+      await q(env, 'INSERT INTO configuration(key,data) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data', MAIL_KEY, JSON.stringify({mode, testTo, by: me.email, at: now()})).run();
+      return json({mode, testTo});
+    }
+    if (path === 'mail' && req.method === 'GET') return json({...(await mailConnection(env, 'vmi')), enabled: emailEnabled(env), mode: mailMode(env), testTo: testAddress(env) || me.email, killed: env.VMI_EMAIL_ENABLED === 'false', setBy: env.VMI_MAIL_STATE?.by || '', setAt: env.VMI_MAIL_STATE?.at || '', from: env.VMI_FROM || 'Sungrown VMI Team <vmi@sungrown.com>', admin: roles.includes('lead'), canConnect: env.RETURNS_MODE !== 'preview' && /^[a-f0-9]{64}$/.test(env.RETURNS_MAIL_KEY || '')});
     if (path === 'mail/test' && req.method === 'POST') {
       if (!roles.includes('lead')) fail('Only Admins can test the VMI sender.', 403);
       if (env.RETURNS_MODE === 'preview') fail('Testing only works on the live site.', 403);
@@ -611,6 +628,12 @@ export async function handle(req, env) {
       const link = `${base}/vmi/order/#${tok}`; const mail = proposalEmail(o, action === 'compose' ? `${base}/vmi/order/#…` : link, o.specialist?.name || me.name);
       const file = o.po.fileId ? await q(env, 'SELECT name,data FROM vmi_files WHERE id=?', o.po.fileId).first() : null;
       if (action === 'compose') return json({to: o.buyers || [], cc: [...(o.cc || [])], subject: mail.subject, text: mail.text, html: mail.html, attachment: file?.name || '', email: emailEnabled(env)});
+      if (mailTest(env) && b.manual !== true) {
+        const peek = proposalEmail(o, `${base}/vmi/order/#staff=${o.id}`, o.specialist?.name || me.name);
+        await sendMail(env, {to: o.buyers, cc: o.cc, subject: peek.subject, text: peek.text, html: peek.html, attachments: file ? [{name: file.name, base64: file.data}] : [], messageId: (await sha(o.id + '|test|' + Date.now())).slice(0, 32)});
+        await event(env, o.id, me.name, 'staff', 'history', `Test email sent to ${testAddress(env)} (live, it would go to ${addresses(o.buyers).join(', ') || 'no buyer email'}). Nothing was sent to the store and the order did not change.`);
+        const data = await (await reply()).json(); return json({...data, test: true, emailed: true, to: testAddress(env)});
+      }
       const message = {to: o.buyers, cc: o.cc, subject: mail.subject, text: mail.text, html: mail.html, attachments: file ? [{name: file.name, base64: file.data}] : [], messageId: (await sha(o.id + '|proposal|' + Date.now())).slice(0, 32)};
       // manual: the specialist sends it from their own Gmail; we create the link and hand back the email to paste.
       const manual = b.manual === true || !emailEnabled(env);
@@ -670,6 +693,14 @@ async function reminders(env, url, s, b) {
   const base = (env.VMI_PUBLIC_ORIGIN || url.origin).replace(/\/$/, '');
   const sample = reminderEmail(orders[0] || {store: '{store}', buyerName: '{buyer}'}, `${base}/vmi/order/#…`, kind);
   if (dry) return {kind, week, count: orders.length, stores: orders.map(o => ({id: o.id, store: o.store, status: o.status, total: o.po?.total ?? null, rep: o.rep, buyers: o.buyers || []})), sample: {subject: sample.subject, text: sample.text}, email: emailEnabled(env)};
+  if (mailTest(env)) {
+    const sent = [], failed = [];
+    for (let o of orders.slice(0, 3)) {
+      try { o = await withContact(env, o); const mail = reminderEmail(o, `${base}/vmi/order/#staff=${o.id}`, kind); await sendMail(env, {to: o.buyers, cc: [], subject: mail.subject, text: mail.text, html: mail.html, messageId: (await sha(o.id + '|remtest|' + Date.now())).slice(0, 32)}); sent.push(o.store); }
+      catch (e) { failed.push({store: o.store, error: e.message}); }
+    }
+    return {kind, week, sent: [], failed, test: true, samples: sent, of: orders.length, to: testAddress(env), email: true};
+  }
   const done = [], failed = [];
   // Locations sent together get one reminder with the shared link, not one email per store.
   const byGroup = new Map();

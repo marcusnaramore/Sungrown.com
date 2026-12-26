@@ -9,7 +9,24 @@ const header = v => String(v || '').replace(/[\r\n]/g, ' ').trim();
 const subjectHeader = v => {const out = []; let cur = ''; for (const ch of String(v)) {if (new TextEncoder().encode(cur + ch).length > 42) {out.push(cur); cur = '';} cur += ch;} if (cur) out.push(cur); return out.map(c => '=?UTF-8?B?' + utf8(c) + '?=').join('\r\n ');};
 const list = a => (Array.isArray(a) ? a : String(a || '').split(/[,;\s]+/)).map(x => String(x).trim().toLowerCase()).filter(x => /^[^@\s<>]+@[^@\s<>]+\.[a-z]{2,}$/.test(x));
 
-export const emailEnabled = env => env.RETURNS_MODE !== 'preview' && env.VMI_EMAIL_ENABLED === 'true';
+// Email has three settings, chosen by an Admin under Accounts and stored in D1 (configuration 'vmi_mail_mode'):
+//   off  - nothing is emailed; specialists use Send it myself.
+//   test - every email goes only to the test address, marked [TEST], and no order changes.
+//   live - emails go to buyers.
+// VMI_EMAIL_ENABLED=false in Cloudflare is the emergency off switch and wins over the setting.
+export const MAIL_KEY = 'vmi_mail_mode';
+export async function loadMailState(env) {
+  try { const r = await env.RETURNS_DB.prepare('SELECT data FROM configuration WHERE key=?').bind(MAIL_KEY).first(); return r ? JSON.parse(r.data) : null; } catch { return null; }
+}
+export const mailMode = env => {
+  if (env.RETURNS_MODE === 'preview' || env.VMI_EMAIL_ENABLED === 'false') return 'off';
+  const st = env.VMI_MAIL_STATE;
+  if (st && ['off', 'test', 'live'].includes(st.mode)) return st.mode;
+  return env.VMI_EMAIL_ENABLED === 'true' ? 'live' : 'off';
+};
+export const emailEnabled = env => mailMode(env) !== 'off';
+export const mailTest = env => mailMode(env) === 'test';
+export const testAddress = env => env.VMI_MAIL_STATE?.testTo || '';
 export const addresses = list;
 
 /** Builds the raw MIME message. Exported for tests and for the "saved, not sent" record. */
@@ -38,8 +55,20 @@ export function buildMessage(env, m) {
   return lines.join('\r\n');
 }
 
+/** In test mode every email goes only to the test address, marked [TEST], with who it would have reached. */
+export function applyTestMode(env, m) {
+  if (!mailTest(env)) return m;
+  const to = list(testAddress(env)); if (!to.length) throw Error('Test mode has no test address. Set one under Accounts.');
+  const would = `${list(m.to).join(', ') || 'no buyer email on file (a live send would fail)'}${list(m.cc).length ? '; Cc ' + list(m.cc).join(', ') : ''}`;
+  const note = `TEST MODE: this was not sent to the store. Live, it would go to: ${would}.`;
+  const box = `<div style="background:#fff4cc;border:1px solid #e0b400;padding:10px 12px;margin:0 0 14px;font:14px sans-serif"><b>TEST MODE.</b> Not sent to the store. Live, it would go to: ${would.replace(/[<>&]/g, '')}.</div>`;
+  const html = m.html ? (/<body[^>]*>/i.test(m.html) ? m.html.replace(/<body[^>]*>/i, x => x + box) : box + m.html) : '';
+  return {...m, to, cc: [], subject: '[TEST] ' + m.subject, text: note + '\n\n' + m.text, html};
+}
+
 /** Sends through Gmail. Returns {sent:true,id} or throws with a message staff can act on. */
 export async function sendMail(env, m) {
+  m = applyTestMode(env, m);
   if (!list(m.to).length) throw Error('This store has no buyer email on file. Add one under Accounts.');
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) throw Error('Google mail is not configured.');
   const refresh = await mailAuthorization(env, 'vmi');

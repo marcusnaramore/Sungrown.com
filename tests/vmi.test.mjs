@@ -384,3 +384,21 @@ test('a store that changes its mind after a Cultivera cancel', async () => {
   assert.equal(o.stage, 'sent'); assert.equal(o.cultCancelled, null); assert.ok(o.reinstate, 'the team is told to reinstate it in Cultivera');
   o = (await t.vmi(`order/${o.id}/reinstated`, {updated: o.updated}, auth)).body.order; assert.equal(o.reinstate, null);
 });
+
+test('email test mode sends only to the test address and never to a store', async () => {
+  const {mailMode, applyTestMode, buildMessage} = await import('../vmi/mail.mjs');
+  const live = {RETURNS_MODE: 'live'};
+  assert.equal(mailMode(live), 'off', 'off until an Admin chooses');
+  assert.equal(mailMode({...live, VMI_EMAIL_ENABLED: 'true'}), 'live', 'the old Cloudflare switch still works');
+  assert.equal(mailMode({...live, VMI_MAIL_STATE: {mode: 'test'}}), 'test');
+  assert.equal(mailMode({...live, VMI_EMAIL_ENABLED: 'false', VMI_MAIL_STATE: {mode: 'live'}}), 'off', 'the Cloudflare off switch wins');
+  assert.equal(mailMode({RETURNS_MODE: 'preview', VMI_MAIL_STATE: {mode: 'live'}}), 'off', 'preview never emails');
+  const env = {...live, VMI_MAIL_STATE: {mode: 'test', testTo: 'marcus@sungrown.com'}};
+  const m = applyTestMode(env, {to: ['buyer@store.example'], cc: ['rep@sungrown.com'], subject: 'Proposal', text: 'Hi', html: '<p>Hi</p>', messageId: 'a'.repeat(32)});
+  assert.deepEqual(m.to, ['marcus@sungrown.com']); assert.deepEqual(m.cc, []); assert.match(m.subject, /^\[TEST\] /);
+  assert.match(m.text, /buyer@store\.example; Cc rep@sungrown\.com/); assert.match(m.html, /TEST MODE/);
+  const raw = buildMessage(env, m);
+  assert.ok(!/buyer@store\.example/.test(raw.split('\r\n\r\n')[0]), 'the store is not in any header');
+  assert.throws(() => applyTestMode({...live, VMI_MAIL_STATE: {mode: 'test'}}, m), /test address/);
+  assert.equal(applyTestMode({...live, VMI_MAIL_STATE: {mode: 'live'}}, {to: ['b@x.com']}).to[0], 'b@x.com');
+});

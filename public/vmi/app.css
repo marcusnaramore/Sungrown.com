@@ -203,3 +203,10 @@ tr.go{cursor:pointer}tr.go:hover td{background:var(--hi)}
 .grpstrip{margin:12px 0 4px;font-size:14px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.grpstrip a.tag{text-decoration:none;color:var(--ink)}.grpstrip a.tag:hover{border-color:var(--orange)}
 select.inline{border:1px solid var(--line);border-radius:6px;padding:2px 6px;background:#fff;font:inherit;color:var(--ink)}
 label[for=spx]{display:inline;font:inherit;color:inherit;margin:0}select.inline{width:auto!important;display:inline-block;padding:2px 6px!important;min-height:0}
+/* email mode picker (Accounts) */
+.mailmode{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.mailmode .mm{display:flex;flex-direction:column;gap:4px;border:1px solid var(--line,#ddd);border-radius:10px;padding:10px 12px;cursor:pointer}
+.mailmode .mm.on{border-color:var(--ink,#222);box-shadow:0 0 0 1px var(--ink,#222)}
+.mailmode .mm input{position:absolute;opacity:0;pointer-events:none}
+.btn.danger{background:#b42318;color:#fff;border-color:#b42318}
+@media (max-width:640px){.mailmode{grid-template-columns:1fr}}

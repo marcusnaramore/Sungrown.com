@@ -37,6 +37,11 @@ const guard = fn => async (...a) => { try { await fn(...a); } catch (e) { flash(
    They see everything and can comment. The server enforces this too; here we just grey out what they can't use. */
 const ALWAYS = '[data-wk],[data-spec],[data-stat],#cm,#cm *,#out';
 let frozen = null, frozenWeek = null; // the finalized week's record, when the screen shows one
+// While email is in test mode, every staff page says so, so nobody mistakes a test for a real send.
+function testBanner() {
+  document.querySelector('.testmode')?.remove();
+  if (cfg.mailTest) app.insertAdjacentHTML('afterbegin', `<p class="warnbox testmode" style="margin-top:14px"><b>Email test mode.</b> Every email the tool sends goes only to ${esc(cfg.testTo)}, marked [TEST]. No store gets anything, and orders don't change when you send. An Admin switches it to Live under Accounts.</p>`);
+}
 function lock() {
   if (frozen && me) {
     app.querySelectorAll('#add,#planbtn,#copy2,label[for=po],#clearpo').forEach(f => f.remove());
@@ -55,12 +60,12 @@ function lock() {
     el.disabled = true; el.title = 'View only';
   });
 }
-new MutationObserver(lock).observe(app, {childList: true, subtree: false});
+new MutationObserver(() => { lock(); if (cfg.mailTest && !app.querySelector('.testmode')) testBanner(); }).observe(app, {childList: true, subtree: false});
 
 /* ---------- sign-in ---------- */
 async function start() {
   try { cfg = await api('config'); } catch { cfg = {}; }
-  try { const r = await api('me'); me = r.staff; cfg.email = r.email; } catch (e) { me = null; return signin(e.status === 403 ? e.message : ''); }
+  try { const r = await api('me'); me = r.staff; cfg.email = r.email; cfg.mailTest = r.mailTest; cfg.testTo = r.testTo; } catch (e) { me = null; return signin(e.status === 403 ? e.message : ''); }
   who.innerHTML = `<span>${esc(me.name)}${me.can && !me.can.work ? ' · view only' : ''}</span>${(me.roles || []).includes('lead') ? '<a href="/admin/users/">Users</a>' : ''}<button id="out">Sign out</button>`;
   $('#out').onclick = guard(async () => { await fetch('/api/returns/logout', {method: 'POST', headers: {'x-csrf-token': me.csrf}, credentials: 'same-origin'}); me = null; start(); });
   people = await api('people');
@@ -233,6 +238,7 @@ async function groupView(key) {
    <div id="mail"></div><div id="link"></div>`;
   const go = async manual => {
     const res = await api('group/send', {week, key, manual, resend: together}); await loadWeek();
+    if (res.test) { flash(`Test mode: the group email went to ${res.to} only. No store got anything.`); return groupView(key); }
     if (res.emailed) { flash(`Emailed ${res.sentCount} locations to ${g.buyers.join(', ')}.`); return groupView(key); }
     draftPanel(res.draft, res.link); flash('Recorded as sent. Now send the email from Gmail.');
   };
@@ -355,7 +361,7 @@ async function orderView(id) {
   $('#po').onchange = guard(async e => { const f = e.target.files[0]; if (!f) return; if (f.size > 1800000) throw Error('That PDF is over 1.8 MB.'); flash('Reading the PO…'); const r = await api(`order/${id}/po`, {updated: o.updated, fileName: f.name, pdf: b64(await f.arrayBuffer())}); await reload(); if (r.warning) $('#powarn').innerHTML = `<p class="warnbox">${esc(r.warning)}</p>`; flash(`PO #${r.order.po.orderNo} read: ${r.order.po.lines} lines, ${money(r.order.po.total)}.`); });
   $('#who2').onsubmit = guard(async e => { e.preventDefault(); await api(`order/${id}/edit`, {updated: o.updated, buyerName: $('#bn').value, buyers: $('#be').value, cc: $('#cc').value, note: $('#nt').value}); flash('Saved.'); reload(); });
   $('#preview').onclick = guard(async () => { const m = await api(`order/${id}/compose`, {}); $('#mail').innerHTML = `<div class="mail"><div class="mh"><span>To</span><div>${esc(m.to.join(', ') || 'No buyer email yet')}</div>${m.cc.length ? `<span>Cc</span><div>${esc(m.cc.join(', '))}</div>` : ''}<span>Subject</span><div><b>${esc(m.subject)}</b></div>${m.attachment ? `<span>Attached</span><div>${esc(m.attachment)}</div>` : ''}</div><div class="mb">${m.html}</div></div>`; });
-  const send = async resend => { const r = await api(`order/${id}/send`, {resend}); await reload(); $('#link').innerHTML = `<p class="meta" style="margin-top:12px">${r.emailed ? 'Emailed. ' : 'Email is off, so nothing was emailed. '}Buyer link (private, replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(r.link).then(() => flash('Link copied.'), () => { $('#lk').select(); }); flash(r.order.status === 'approved' ? 'Sent and auto-approved.' : 'Proposal sent.'); };
+  const send = async resend => { const r = await api(`order/${id}/send`, {resend}); if (r.test) { await reload(); return flash(`Test mode: emailed to ${r.to} only. The store got nothing and the order did not change.`); } await reload(); $('#link').innerHTML = `<p class="meta" style="margin-top:12px">${r.emailed ? 'Emailed. ' : 'Email is off, so nothing was emailed. '}Buyer link (private, replaces any earlier link):</p><div class="linkbox"><input type="text" readonly value="${esc(r.link)}" id="lk"><button class="btn quiet" id="cp">Copy</button></div>`; $('#cp').onclick = () => navigator.clipboard.writeText(r.link).then(() => flash('Link copied.'), () => { $('#lk').select(); }); flash(r.order.status === 'approved' ? 'Sent and auto-approved.' : 'Proposal sent.'); };
   $('#send') && ($('#send').onclick = guard(() => send(false)));
   api('groups?w=' + o.week).then(r => { const g = r.groups.find(x => x.orders.some(y => y.id === id)); const box = $('#grouphint'); if (g && box) box.innerHTML = `<p class="warnbox" style="margin-top:12px"><b>${esc(g.buyerName || 'This buyer')}</b> also buys for ${g.orders.length - 1} other ${esc(g.name)} location${g.orders.length === 2 ? '' : 's'} this week. <a href="#group/${encodeURIComponent(g.key)}"><b>Send them together</b></a>: one email, every PO attached, one page to approve them all.</p>`; }).catch(() => {});
   $('#clearpo') && ($('#clearpo').onclick = guard(async () => {
@@ -428,7 +434,7 @@ async function reminders() {
     <div class="actions"><button class="btn pri" id="rs" ${p.count ? '' : 'disabled'}>Send ${p.count} now</button></div>${p.email ? '' : '<p class="meta">Email is off: this records the reminders and refreshes links, but sends nothing.</p>'}</div></div>`;
   bindWeek();
   app.querySelectorAll('[data-k]').forEach(b => b.onclick = guard(async () => { remKind = b.dataset.k; reminders(); }));
-  $('#rs') && ($('#rs').onclick = guard(async () => { $('#rs').disabled = true; const r = await api('reminders', {kind: remKind, week}); flash(`${r.sent.length} sent${r.failed.length ? ', ' + r.failed.length + ' failed: ' + r.failed.map(f => f.store + ' (' + f.error + ')').join('; ') : ''}.`, !!r.failed.length); route(); }));
+  $('#rs') && ($('#rs').onclick = guard(async () => { $('#rs').disabled = true; const r = await api('reminders', {kind: remKind, week}); if (r.test) { flash(`Test mode: ${r.samples.length} sample reminder${r.samples.length === 1 ? '' : 's'} (of ${r.of}) went to ${r.to} only. Nothing was recorded, so you can send them for real later.${r.failed.length ? ' Failed: ' + r.failed.map(f => f.store + ' (' + f.error + ')').join('; ') : ''}`, !!r.failed.length); $('#rs').disabled = false; return; } flash(`${r.sent.length} sent${r.failed.length ? ', ' + r.failed.length + ' failed: ' + r.failed.map(f => f.store + ' (' + f.error + ')').join('; ') : ''}.`, !!r.failed.length); route(); }));
 }
 
 /* ---------- to key in ---------- */
@@ -480,11 +486,23 @@ async function senderPanel() {
   if (m.error) { box.innerHTML = `<h3>Sending from vmi@sungrown.com</h3><p class="warnbox">${esc(m.error)}</p>`; return; }
   box.innerHTML = `<h3>Sending from ${esc(m.mailbox)} ${m.connected ? '<span class="done">Connected</span>' : ''}</h3>
    <p class="meta">${m.connected ? `Connected${m.connectedAt ? ' ' + esc(when(m.connectedAt)) : ''}${m.connectedBy ? ' by ' + esc(m.connectedBy) : ''}. ` : `Not connected yet. Click Connect, then sign in to Google as <b>${esc(m.mailbox)}</b> (not your own account) and allow sending. `}
-   Emailing from the tool is <b>${m.enabled ? 'on' : 'off'}</b>${m.enabled ? '' : ' (until then, specialists use Send it myself)'}. Proposals come from ${esc(m.from)}.</p>
-   <div class="actions">${m.canConnect ? `<button class="btn ${m.connected ? 'quiet' : 'pri'}" id="mconnect">${m.connected ? 'Reconnect' : 'Connect ' + esc(m.mailbox)}</button>` : '<span class="meta">Connecting needs the live site and the RETURNS_MAIL_KEY setting.</span>'}${m.connected ? '<button class="btn quiet" id="mtest">Send me a test email</button>' : ''}</div>`;
+   Proposals come from ${esc(m.from)}.</p>
+   ${m.killed ? '<p class="warnbox">Email is switched off in Cloudflare (VMI_EMAIL_ENABLED=false). Remove that setting to use these options.</p>' : ''}
+   <div class="mailmode">${[['off', 'Off', 'Nothing is emailed. Specialists use Send it myself.'], ['test', 'Test', 'Every email goes only to the test address below, marked [TEST]. No store gets anything, and no order changes.'], ['live', 'Live', 'Proposals and reminders go to buyers.']].map(([k, l, d]) => `<label class="mm ${m.mode === k ? 'on' : ''}"><input type="radio" name="mm" value="${k}" ${m.mode === k ? 'checked' : ''} ${m.admin && m.connected && !m.killed ? '' : 'disabled'}><b>${l}</b><span class="meta">${d}</span></label>`).join('')}</div>
+   <div class="row2" id="mmtest" ${m.mode === 'test' ? '' : 'hidden'}><div><label class="f" for="mmto">Test address</label><input id="mmto" type="email" value="${esc(m.testTo)}"></div></div>
+   ${m.setBy ? `<p class="meta">Set to <b>${esc(m.mode)}</b> by ${esc(m.setBy)} ${esc(when(m.setAt))}.</p>` : ''}
+   <div class="actions">${m.admin && m.connected && !m.killed ? '<button class="btn quiet" id="mmsave">Save email setting</button>' : ''}${m.canConnect ? `<button class="btn ${m.connected ? 'quiet' : 'pri'}" id="mconnect">${m.connected ? 'Reconnect' : 'Connect ' + esc(m.mailbox)}</button>` : '<span class="meta">Connecting needs the live site and the RETURNS_MAIL_KEY setting.</span>'}${m.connected ? '<button class="btn quiet" id="mtest">Send me a test email</button>' : ''}</div>`;
   $('#mconnect') && ($('#mconnect').onclick = guard(async () => {
     const r = await fetch('/api/returns/auth/mail?box=vmi', {method: 'POST', credentials: 'same-origin', headers: {'x-csrf-token': me.csrf}}); const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.url) throw Error(d.error || 'Could not start the connection.'); location.href = d.url;
+  }));
+  box.querySelectorAll('input[name=mm]').forEach(x => x.onchange = () => { $('#mmtest').hidden = x.value !== 'test' || !x.checked; box.querySelectorAll('.mm').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); });
+  let armed = false;
+  $('#mmsave') && ($('#mmsave').onclick = guard(async () => {
+    const mode = box.querySelector('input[name=mm]:checked')?.value;
+    if (mode === 'live' && m.mode !== 'live' && !armed) { armed = true; $('#mmsave').textContent = 'Click again to go live: buyers will get real emails'; $('#mmsave').classList.add('danger'); return; }
+    const r = await api('mail/mode', {mode, testTo: $('#mmto').value}); cfg.email = r.mode !== 'off'; cfg.mailTest = r.mode === 'test'; cfg.testTo = r.testTo;
+    flash(r.mode === 'test' ? `Test mode on. Every email now goes only to ${r.testTo}.` : r.mode === 'live' ? 'Live: emails now go to buyers.' : 'Email is off. Specialists use Send it myself.'); senderPanel(); testBanner();
   }));
   $('#mtest') && ($('#mtest').onclick = guard(async () => { const r = await api('mail/test', {}); flash(`Test sent to ${r.to}. Check that inbox.`); }));
 }

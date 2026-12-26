@@ -9,6 +9,16 @@ This is the home base for VMI: assignments, order status, sending orders to buye
 - **Sales team and other Sungrown staff:** sign in with your Sungrown Google account.
 - **VMI specialists:** sign in with the Google account Marcus added for you (your personal Gmail is fine). If it says your account isn't authorized, ask Marcus to add you on the Users page.
 
+## Email: off, test, live
+
+An Admin picks one under **Accounts → Sending from vmi@sungrown.com**:
+
+- **Off**: nothing is emailed. Use **Send it myself** and send from your own Gmail.
+- **Test**: every email the tool sends goes only to the test address, with **[TEST]** in the subject and a yellow note saying who it would have gone to. No store gets anything and the order doesn't change, so you can test on real stores safely. A yellow banner shows on every page while test mode is on.
+- **Live**: proposals and reminders go to buyers from vmi@sungrown.com. Going live takes two clicks.
+
+**Send it myself** works in every mode.
+
 ## The weekly rhythm
 
 | Day | What happens |
