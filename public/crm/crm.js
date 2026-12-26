@@ -71,31 +71,70 @@ const repName = d => d.ownerName || (people.people.find(p => p.email === d.owner
 const mine = d => d.owner === me.email || (d.ownerName || '').toLowerCase() === (me.name || '').toLowerCase();
 
 /* ---------- Deals board ---------- */
+// Five boards, as in Pipedrive: WA / NJ Monthly Orders (4-week lead blocks), WA / NJ New Business, New Market Opportunities.
+let pipe = sessionStorage.getItem('crm-pipe') || 'wa-monthly';
+const P = () => meta.pipelines.find(p => p.key === pipe) || meta.pipelines[0];
+const stageInfo = k => meta.pipelines.flatMap(p => p.stages).find(s => s.key === k) || {};
+const daysSince = iso => iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 864e5) : 0;
+const stale = d => { const r = stageInfo(d.stage).rot; return d.status === 'open' && r && daysSince(d.stageAt || d.created) > r; };
+const lateDeal = (d, thisWeek) => d.due < thisWeek && d.status === 'open' && !stageInfo(d.stage).won && !stageInfo(d.stage).lost && P().blocks;
+let boardDeals = [];
 async function dealsView() {
-  const data = block ? await api('deals?block=' + block) : {deals: []};
-  const deals = data.deals;
+  const p = P();
+  if (!f.show) f.show = 'open';
+  const data = p.blocks ? (block ? await api(`deals?pipeline=${p.key}&block=${block}`) : {deals: []}) : await api(`deals?pipeline=${p.key}${f.show === 'closed' ? '&closed=1' : ''}`);
+  const deals = boardDeals = data.deals;
   const reps = [...new Set(deals.map(repName))].sort();
   const weeks = [...new Set(deals.map(d => d.week))].sort((a, b) => a - b);
-  const shown = deals.filter(d => (f.rep === 'all' || (f.rep === 'me' ? mine(d) : repName(d) === f.rep)) && (f.week === 'all' || String(d.week) === f.week) && (f.label === 'all' || (f.label === 'Recovery' ? d.type === 'Recovery' : (d.labels || []).includes(f.label))) && (!f.q || (d.title + ' ' + (d.orgName || '')).toLowerCase().includes(f.q.toLowerCase())));
+  const labelsOn = [...new Set(['VMI', 'Growth', ...deals.flatMap(d => d.labels || [])])];
+  const focus = d => f.rep === 'all' || f.rep === 'me' ? mine(d) : repName(d) === f.rep;
+  // A rep's view still shows the rest of any group they work (Floyd's), dimmed, so the whole company stays in view.
+  const focusGroups = new Set(deals.filter(d => d.group && focus(d)).map(d => d.group));
+  const shown = deals.filter(d => (f.rep === 'all' || focus(d) || (f.group !== false && d.group && focusGroups.has(d.group))) && (!p.blocks || f.week === 'all' || String(d.week) === f.week)
+    && (f.label === 'all' || (f.label === 'Recovery' ? d.type === 'Recovery' : (d.labels || []).includes(f.label))) && (!f.q || (d.title + ' ' + (d.orgName || '') + ' ' + (d.group || '')).toLowerCase().includes(f.q.toLowerCase())));
+  const counted = shown.filter(d => f.rep === 'all' || focus(d));
   const thisWeek = monday(meta.today);
-  const planned = shown.reduce((a, d) => a + (d.planned || 0), 0), approved = shown.filter(d => ['approved', 'prior'].includes(d.stage) || d.status === 'won').reduce((a, d) => a + (d.value || 0), 0);
-  app.innerHTML = `<div class="head"><div><h1>Deals</h1><p class="meta">${block ? esc(blocks.find(b => b.block === block)?.label || '') + ' · ' + label(block) + ' to ' + label(addDays(block, 26)) : 'No blocks yet. Run the lead engine to create one.'}</p></div>
+  const planned = counted.reduce((a, d) => a + (d.planned || d.value || 0), 0), approved = counted.filter(d => stageInfo(d.stage).won || d.status === 'won').reduce((a, d) => a + (d.value || 0), 0);
+  const dimOn = list => f.rep !== 'all' && list.some(focus) ? (d => !focus(d)) : (() => false);
+  const dimAll = f.rep !== 'all' ? (d => !focus(d)) : (() => false);
+  const card = (d, dim) => `<article class="card${dim ? ' dim' : ''}${stale(d) ? ' stale' : ''}" draggable="${me.can.work}" data-id="${d.id}"><b>${esc(d.orgName || d.title)}</b><span class="meta">${p.blocks ? esc(d.title.split(' | ')[0]) + ' · ' : ''}${esc(repName(d))}${d.group && f.group === false ? ' · ' + esc(d.group) : ''}</span><div>${tags(d)}${stale(d) ? `<span class="tag lost">Stale ${daysSince(d.stageAt || d.created)}d</span>` : ''}</div><div class="ln2"><span>${usd(d.value)}</span><span class="${lateDeal(d, thisWeek) ? 'late' : ''}">${d.nextActivity ? 'Next: ' + label(d.nextActivity) : p.blocks ? 'Due ' + label(d.due) : label(d.created)}</span></div></article>`;
+  const groupCard = (g, list) => {
+    const dim = dimOn(list), byRep = {};
+    list.forEach(d => { const r = repName(d); byRep[r] ??= {n: 0, v: 0}; byRep[r].n++; byRep[r].v += d.value || 0; });
+    return `<article class="card group"><button class="ghead" data-group="${esc(g)}"><b>${esc(g)}</b><span>${list.length} deals · ${usd(list.reduce((a, d) => a + (d.value || 0), 0))}</span></button>
+      <p class="greps">${Object.entries(byRep).sort((x, y) => y[1].v - x[1].v).map(([r, x]) => `<span>${esc(r)} ${x.n} · ${usd(x.v)}</span>`).join('')}</p>
+      <ul class="subs">${list.map(d => `<li class="sub${dim(d) ? ' dim' : ''}${f.rep !== 'all' && focus(d) ? ' own' : ''}${stale(d) ? ' stale' : ''}" draggable="${me.can.work}" data-id="${d.id}"><span class="sn">${esc(String(d.orgName || d.title).replace(g, '').replace(/^\s*[-–|:]\s*/, '') || d.orgName || d.title)}</span><span class="sr">${esc(repName(d))}</span><span class="sv">${usd(d.value)}</span>${(d.labels || []).includes('VMI') ? '<span class="tag vmi">VMI</span>' : ''}${d.type === 'Recovery' ? '<span class="tag recover">Recover</span>' : ''}</li>`).join('')}</ul></article>`;
+  };
+  const column = st => {
+    const list = shown.filter(d => d.stage === st.key);
+    const byGroup = new Map(); if (f.group !== false) list.forEach(d => { if (d.group) byGroup.set(d.group, [...(byGroup.get(d.group) || []), d]); });
+    const groups = [...byGroup].filter(([, l]) => l.length > 1), inGroup = new Set(groups.flatMap(([, l]) => l.map(d => d.id)));
+    const single = list.filter(d => !inGroup.has(d.id));
+    const sumList = list.filter(d => f.rep === 'all' || focus(d));
+    return `<section class="col" data-stage="${st.key}"><h3><span>${esc(st.name)}</span><span>${sumList.length}</span></h3><p class="sum">${usd(sumList.reduce((a, d) => a + (d.value || 0), 0))}</p>
+      ${groups.sort((x, y) => x[0].localeCompare(y[0])).map(([g, l]) => groupCard(g, l)).join('')}${single.map(d => card(d, dimAll(d))).join('')}</section>`;
+  };
+  app.innerHTML = `<div class="head"><div><h1>${esc(p.name)}</h1><p class="meta">${p.blocks ? (block ? esc(blocks.find(b => b.block === block)?.label || '') + ' · ' + label(block) + ' to ' + label(addDays(block, 26)) : 'No blocks yet. Run the lead engine to create one.') : f.show === 'closed' ? 'Open deals plus those closed in the last 90 days.' : 'Open deals.'}</p></div>
     <div class="actions">${me.can.work ? '<button class="btn quiet" id="newdeal">Add deal</button>' : ''}</div></div>
-    <div class="filters">${blockPicker()}
-      <div><label class="f" for="frep">Rep</label><select id="frep"><option value="me">My deals</option><option value="all">Everyone</option>${reps.map(r => `<option ${f.rep === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
-      <div><label class="f" for="fwk">Week</label><select id="fwk"><option value="all">All 4 weeks</option>${weeks.map(w => `<option value="${w}" ${String(w) === f.week ? 'selected' : ''}>W${w}</option>`).join('')}</select></div>
-      <div><label class="f" for="flab">Type</label><select id="flab">${['all', 'VMI', 'Growth', 'Recovery'].map(l => `<option value="${l}" ${f.label === l ? 'selected' : ''}>${l === 'all' ? 'All deals' : l}</option>`).join('')}</select></div>
-      <div class="grow"><label class="f" for="fq">Search</label><input type="text" id="fq" value="${esc(f.q)}" placeholder="Store or title"></div></div>
-    <div class="stats"><div class="stat"><b>${shown.length}</b><span>deals shown</span></div><div class="stat"><b>${usd(planned)}</b><span>planned</span></div><div class="stat"><b>${usd(approved)}</b><span>approved</span></div><div class="stat"><b>${planned ? Math.round(approved / planned * 100) : 0}%</b><span>of plan</span></div></div>
-    <div class="board" id="board">${meta.stages.map(s => { const list = shown.filter(d => d.stage === s.key); return `<section class="col" data-stage="${s.key}"><h3><span>${esc(s.name)}</span><span>${list.length}</span></h3><p class="sum">${usd(list.reduce((a, d) => a + (d.value || 0), 0))}</p>
-      ${list.map(d => `<article class="card" draggable="${me.can.work}" data-id="${d.id}"><b>${esc(d.orgName || d.title)}</b><span class="meta">${esc(d.title.split(' | ')[0])} · ${esc(repName(d))}</span><div>${tags(d)}</div><div class="ln2"><span>${usd(d.value)}</span><span class="${d.due < thisWeek && d.status === 'open' && !['approved', 'prior', 'likely-lost'].includes(d.stage) ? 'late' : ''}">${d.nextActivity ? 'Next: ' + label(d.nextActivity) : 'Due ' + label(d.due)}</span></div></article>`).join('')}</section>`; }).join('')}</div>`;
-  for (const [id, k] of [['frep', 'rep'], ['fwk', 'week'], ['flab', 'label']]) $('#' + id).onchange = e => { f[k] = e.target.value; keep(); dealsView(); };
+    <div class="filters"><div><label class="f" for="fpipe">Board</label><select id="fpipe">${meta.pipelines.map(x => `<option value="${x.key}" ${x.key === p.key ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      ${p.blocks ? blockPicker() : `<div><label class="f" for="fshow">Show</label><select id="fshow"><option value="open">Open deals</option><option value="closed" ${f.show === 'closed' ? 'selected' : ''}>Include closed (90 days)</option></select></div>`}
+      <div><label class="f" for="frep">Rep</label><select id="frep"><option value="me">My deals</option><option value="all" ${f.rep === 'all' ? 'selected' : ''}>Everyone</option>${reps.map(r => `<option ${f.rep === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
+      ${p.blocks ? `<div><label class="f" for="fwk">Week</label><select id="fwk"><option value="all">All 4 weeks</option>${weeks.map(w => `<option value="${w}" ${String(w) === f.week ? 'selected' : ''}>W${w}</option>`).join('')}</select></div>` : ''}
+      <div><label class="f" for="flab">Label</label><select id="flab">${['all', ...labelsOn, ...(p.blocks ? ['Recovery'] : [])].map(l => `<option value="${esc(l)}" ${f.label === l ? 'selected' : ''}>${l === 'all' ? 'All deals' : esc(l)}</option>`).join('')}</select></div>
+      <div class="grow"><label class="f" for="fq">Search</label><input type="text" id="fq" value="${esc(f.q)}" placeholder="Store, group or title"></div>
+      <div><label class="f" for="fgrp">Groups</label><select id="fgrp"><option value="1">Stacked</option><option value="0" ${f.group === false ? 'selected' : ''}>Store by store</option></select></div></div>
+    <div class="stats"><div class="stat"><b>${counted.length}</b><span>${f.rep === 'all' ? 'deals' : 'deals (' + esc(f.rep === 'me' ? 'mine' : f.rep) + ')'}</span></div><div class="stat"><b>${usd(planned)}</b><span>${p.blocks ? 'planned' : 'pipeline value'}</span></div><div class="stat"><b>${usd(approved)}</b><span>${p.blocks ? 'approved' : 'won'}</span></div>${p.blocks ? `<div class="stat"><b>${planned ? Math.round(approved / planned * 100) : 0}%</b><span>of plan</span></div>` : ''}</div>
+    <div class="board" id="board">${p.stages.map(column).join('')}</div>`;
+  $('#fpipe').onchange = e => { pipe = e.target.value; sessionStorage.setItem('crm-pipe', pipe); f.week = 'all'; f.label = 'all'; keep(); dealsView(); };
+  for (const [id, k] of [['frep', 'rep'], ['fwk', 'week'], ['flab', 'label'], ['fshow', 'show']]) if ($('#' + id)) $('#' + id).onchange = e => { f[k] = e.target.value; keep(); dealsView(); };
+  $('#fgrp').onchange = e => { f.group = e.target.value === '1'; keep(); dealsView(); };
   $('#fq').oninput = e => { f.q = e.target.value; keep(); clearTimeout(dealsView.t); dealsView.t = setTimeout(() => { dealsView().then(() => { const i = $('#fq'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }); }, 300); };
   bindBlock(dealsView);
   if ($('#newdeal')) $('#newdeal').onclick = newDeal;
-  app.querySelectorAll('.card').forEach(c => {
-    c.onclick = guard(() => dealPanel(c.dataset.id));
-    c.ondragstart = e => { e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); };
+  app.querySelectorAll('[data-group]').forEach(b => b.onclick = guard(e => { e.stopPropagation(); groupPanel(b.dataset.group); }));
+  app.querySelectorAll('.card[data-id], .sub[data-id]').forEach(c => {
+    c.onclick = guard(e => { e.stopPropagation(); dealPanel(c.dataset.id); });
+    c.ondragstart = e => { e.stopPropagation(); e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); };
     c.ondragend = () => c.classList.remove('dragging');
   });
   app.querySelectorAll('.col').forEach(col => {
@@ -105,17 +144,34 @@ async function dealsView() {
   });
 }
 
+// The whole company at once: every deal on this board for the group, totals by rep and by stage.
+function groupPanel(g) {
+  const list = boardDeals.filter(d => d.group === g), p = P();
+  const byRep = {};
+  list.forEach(d => { const r = repName(d); byRep[r] ??= {n: 0, planned: 0, won: 0, open: 0}; const x = byRep[r]; x.n++; x.planned += d.planned || d.value || 0; if (stageInfo(d.stage).won || d.status === 'won') x.won += d.value || 0; if (d.status === 'open' && !stageInfo(d.stage).won) x.open += d.value || 0; });
+  const tot = Object.values(byRep).reduce((a, x) => ({n: a.n + x.n, planned: a.planned + x.planned, won: a.won + x.won, open: a.open + x.open}), {n: 0, planned: 0, won: 0, open: 0});
+  openDrawer(`<p class="meta">${esc(p.name)}${p.blocks && block ? ' · ' + esc(blocks.find(b => b.block === block)?.label || '') : ''}</p><h2>${esc(g)}</h2>
+    <div class="stats"><div class="stat"><b>${tot.n}</b><span>deals</span></div><div class="stat"><b>${usd(tot.planned)}</b><span>${p.blocks ? 'planned' : 'value'}</span></div><div class="stat"><b>${usd(tot.won)}</b><span>${p.blocks ? 'approved' : 'won'}</span></div></div>
+    <h3>By rep</h3><table><thead><tr><th>Rep</th><th class="n">Deals</th><th class="n">${p.blocks ? 'Planned' : 'Value'}</th><th class="n">${p.blocks ? 'Approved' : 'Won'}</th></tr></thead><tbody>${Object.entries(byRep).sort((a, b) => b[1].planned - a[1].planned).map(([r, x]) => `<tr><td>${esc(r)}</td><td class="n">${x.n}</td><td class="n">${usd(x.planned)}</td><td class="n">${usd(x.won)}</td></tr>`).join('')}</tbody></table>
+    <h3>Deals</h3>${p.stages.map(st => { const l = list.filter(d => d.stage === st.key); return l.length ? `<p class="meta" style="margin:10px 0 2px">${esc(st.name)}</p><ul class="feed">${l.map(d => `<li class="${mine(d) ? '' : 'dimrow'}"><a href="#" data-deal="${d.id}">${esc(d.orgName || d.title)}</a> · ${esc(repName(d))} · <b>${usd(d.value)}</b>${p.blocks ? ` <span class="meta">${esc(d.title.split(' | ')[0])}</span>` : ''}</li>`).join('')}</ul>` : ''; }).join('')}`);
+  din.querySelectorAll('[data-deal]').forEach(a => a.onclick = guard(e => { e.preventDefault(); dealPanel(a.dataset.deal); }));
+}
+
 async function newDeal() {
-  const orgs = (await api('orgs')).orgs.filter(o => !o.closed && !o.parentName);
-  openDrawer(`<h2>Add a deal</h2><p class="meta">For new business or a store outside this block's leads.</p>
-    <label class="f" for="nd-org">Organization</label><input type="text" id="nd-org" list="nd-orgs" placeholder="Start typing a store or group"><datalist id="nd-orgs">${orgs.map(o => `<option value="${esc(o.name)}">`).join('')}</datalist>
-    <div class="row2" style="margin-top:10px"><div><label class="f" for="nd-val">Value ($)</label><input type="number" id="nd-val" min="0" step="100"></div><div><label class="f" for="nd-due">Due week (Monday)</label><input type="date" id="nd-due" value="${monday(meta.today)}"></div></div>
-    <label class="f" for="nd-pipe" style="margin-top:10px">Board</label><select id="nd-pipe"><option value="monthly">Monthly Orders</option><option value="new-business">New Business</option></select>
+  const orgs = (await api('orgs')).orgs.filter(o => !o.closed);
+  const p = P();
+  openDrawer(`<h2>Add a deal</h2><p class="meta">${p.key === 'new-markets' ? 'A partner or opportunity in a new state. It doesn\'t need to be on the store list.' : p.blocks ? 'A store outside this block\'s leads.' : 'A new product line for an existing store, or a new store.'}</p>
+    <label class="f" for="nd-pipe">Board</label><select id="nd-pipe">${meta.pipelines.map(x => `<option value="${x.key}" ${x.key === p.key ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+    <label class="f" for="nd-org" style="margin-top:10px">Organization</label><input type="text" id="nd-org" list="nd-orgs" placeholder="Store, group, or a new company name"><datalist id="nd-orgs">${orgs.map(o => `<option value="${esc(o.name)}">`).join('')}</datalist>
+    <label class="f" for="nd-title" style="margin-top:10px">Title (optional)</label><input type="text" id="nd-title" placeholder="e.g. Full Spec All-In-Ones · new line">
+    <div class="row2" style="margin-top:10px"><div><label class="f" for="nd-val">Value ($)</label><input type="number" id="nd-val" min="0" step="100"></div><div><label class="f" for="nd-due">${p.blocks ? 'Due week (Monday)' : 'Expected close'}</label><input type="date" id="nd-due" value="${monday(meta.today)}"></div></div>
     <div class="actions"><button class="btn pri" id="nd-go">Add deal</button></div>`);
   $('#nd-go').onclick = guard(async () => {
-    const name = $('#nd-org').value.trim(), org = orgs.find(o => o.name === name);
-    await api('deal', {orgId: org?.id, orgName: name, value: $('#nd-val').value, due: $('#nd-due').value, block, pipeline: $('#nd-pipe').value});
-    flash('Deal added to 0 Lead Pool.'); closeDrawer(); dealsView();
+    const name = $('#nd-org').value.trim(), org = orgs.find(o => o.name === name), pk = $('#nd-pipe').value;
+    if (!name && !$('#nd-title').value.trim()) throw Error('Enter an organization or a title.');
+    await api('deal', {orgId: org?.id, orgName: name, title: $('#nd-title').value, value: $('#nd-val').value, due: $('#nd-due').value, block, pipeline: pk});
+    const pp = meta.pipelines.find(x => x.key === pk); flash(`Deal added to ${pp.name} · ${pp.stages[0].name}.`); closeDrawer();
+    if (pk !== pipe) { pipe = pk; sessionStorage.setItem('crm-pipe', pipe); } dealsView();
   });
 }
 
@@ -123,12 +179,15 @@ async function dealPanel(id) {
   const {deal: d, activities, history, orders, people: dpeople = []} = await api('deal?id=' + id);
   const can = me.can.work;
   openDrawer(`<p class="meta">${esc(d.title.split(' | ')[0])} · due ${label(d.due)}${d.mode ? ' · ' + esc(d.mode) : ''}</p><h2>${esc(d.orgName || d.title)}</h2><div>${tags(d)}</div>
-    <div class="stagebar">${meta.stages.map(s => `<button data-st="${s.key}" class="${s.key === d.stage ? 'on' : ''}" ${can ? '' : 'disabled'}>${esc(s.name)}</button>`).join('')}</div>
-    <dl class="kv"><dt>Title</dt><dd>${esc(d.title)}</dd><dt>Owner</dt><dd>${esc(repName(d))}</dd><dt>Planned</dt><dd>${usd(d.planned)} (${esc(d.type || 'Manual')})</dd>${d.contact ? `<dt>Contact</dt><dd>${esc(d.contact)}</dd>` : ''}${d.address ? `<dt>Address</dt><dd>${esc(d.address)}</dd>` : ''}${d.orgId ? `<dt>Store</dt><dd><a href="#orgs" data-org="${esc(d.orgId)}">Open organization</a></dd>` : ''}${d.status !== 'open' ? `<dt>Closed</dt><dd>${esc(d.status)}${d.lostReason ? ' · ' + esc(d.lostReason) : ''}</dd>` : ''}</dl>
+    <p class="meta">${esc(d.pipelineName)}</p>
+    <div class="stagebar">${(meta.pipelines.find(x => x.key === d.pipeline) || meta.pipelines[0]).stages.map(s => `<button data-st="${s.key}" class="${s.key === d.stage ? 'on' : ''}" ${can ? '' : 'disabled'}>${esc(s.name)}</button>`).join('')}</div>
+    <dl class="kv"><dt>Title</dt><dd>${esc(d.title)}</dd><dt>Owner</dt><dd>${esc(repName(d))}</dd><dt>Planned</dt><dd>${usd(d.planned)} (${esc(d.type || 'Manual')})</dd>${d.group ? `<dt>Group</dt><dd><a href="#" data-grp="${esc(d.group)}">${esc(d.group)}</a></dd>` : ''}${d.approvedAt ? `<dt>Date approved</dt><dd>${label(d.approvedAt)}</dd>` : ''}${d.finalized ? `<dt>Finalized date &amp; amount</dt><dd>${esc(d.finalized)}</dd>` : ''}${d.contact ? `<dt>Contact</dt><dd>${esc(d.contact)}</dd>` : ''}${d.address ? `<dt>Address</dt><dd>${esc(d.address)}</dd>` : ''}${d.orgId ? `<dt>Store</dt><dd><a href="#orgs" data-org="${esc(d.orgId)}">Open organization</a></dd>` : ''}${d.status !== 'open' ? `<dt>Closed</dt><dd>${esc(d.status)}${d.lostReason ? ' · ' + esc(d.lostReason) : ''}</dd>` : ''}</dl>
     ${dpeople.length ? `<h3>People</h3><ul class="feed">${dpeople.map(x => `<li><a href="#" data-person="${x.id}">${esc(x.name)}</a>${x.leadBuyer ? ' <span class="tag vmi">Lead buyer</span>' : ''}${x.role ? ' · ' + esc(x.role) : ''}<span class="meta">${esc([x.email, x.phone].filter(Boolean).join(' · '))}</span></li>`).join('')}</ul>` : ''}
     ${(d.stores || []).length > 1 ? `<p class="meta">Stores: ${d.stores.map(s => esc(s.name) + (s.vmi ? ' (VMI)' : '')).join(', ')}</p>` : ''}
     ${can ? `<div class="row2"><div><label class="f" for="dv">Value ($)</label><input type="number" id="dv" value="${d.value ?? 0}" min="0" step="50"></div><div><label class="f" for="dd">Due week</label><input type="date" id="dd" value="${d.due}"></div></div>
     <div class="row2" style="margin-top:10px"><div><label class="f" for="dl">Lost reason</label><select id="dl"><option value="">—</option>${meta.lostReasons.map(r => `<option ${d.lostReason === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div><div><label class="f" for="do">Owner</label><select id="do">${[...people.reps, ...(people.reps.some(p => p.email === d.owner) ? [] : [{email: d.owner, name: repName(d)}])].map(p => `<option value="${esc(p.email)}" ${p.email === d.owner ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div></div>
+    <div class="row2" style="margin-top:10px"><div><label class="f" for="dfin">Finalized date &amp; amount</label><select id="dfin"><option value="">—</option>${meta.finalized.map(x => `<option ${d.finalized === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div><div><label class="f" for="dpipe">Board</label><select id="dpipe">${meta.pipelines.map(x => `<option value="${x.key}" ${x.key === d.pipeline ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div></div>
+    <label class="f" style="margin-top:10px">Labels</label><div class="labels">${meta.labels.map(l => `<label class="check"><input type="checkbox" data-lab="${esc(l)}" ${(d.labels || []).includes(l) ? 'checked' : ''}> ${esc(l)}</label>`).join('')}</div>
     <div class="actions"><button class="btn pri" id="dsave">Save</button>${d.status === 'open' ? '<button class="btn quiet" id="dwon">Mark won</button><button class="btn quiet" id="dlost">Mark lost</button>' : '<button class="btn quiet" id="dopen">Reopen</button>'}</div>` : ''}
     <h3>Activities</h3>
     ${can ? `<div class="grid3"><div><label class="f" for="at">Type</label><select id="at">${meta.activityTypes.map(t => `<option>${t}</option>`).join('')}</select></div><div><label class="f" for="ad">Date</label><input type="date" id="ad" value="${meta.today}"></div><div><label class="f">&nbsp;</label><label class="check"><input type="checkbox" id="adone" checked> Done</label></div></div>
@@ -142,9 +201,10 @@ async function dealPanel(id) {
   din.querySelectorAll('[data-st]').forEach(b => b.onclick = guard(() => save({stage: b.dataset.st})));
   din.querySelectorAll('[data-org]').forEach(a => a.onclick = guard(e => { e.preventDefault(); orgPanel(a.dataset.org); }));
   din.querySelectorAll('[data-person]').forEach(a => a.onclick = guard(e => { e.preventDefault(); personPanel(a.dataset.person); }));
+  din.querySelectorAll('[data-grp]').forEach(a => a.onclick = guard(e => { e.preventDefault(); if (boardDeals.some(x => x.group === a.dataset.grp)) groupPanel(a.dataset.grp); }));
   if (!can) return;
   const owner = () => { const o = $('#do'); return {owner: o.value, ownerName: o.options[o.selectedIndex].text}; };
-  $('#dsave').onclick = guard(() => save({value: $('#dv').value, due: $('#dd').value, lostReason: $('#dl').value, ...owner()}));
+  $('#dsave').onclick = guard(() => save({value: $('#dv').value, due: $('#dd').value, lostReason: $('#dl').value, finalized: $('#dfin').value, labels: [...din.querySelectorAll('[data-lab]:checked')].map(x => x.dataset.lab), ...owner(), ...($('#dpipe').value !== d.pipeline ? {pipeline: $('#dpipe').value} : {})}));
   if ($('#dwon')) $('#dwon').onclick = guard(() => save({status: 'won'}));
   if ($('#dlost')) $('#dlost').onclick = guard(() => save({status: 'lost', lostReason: $('#dl').value}));
   if ($('#dopen')) $('#dopen').onclick = guard(() => save({status: 'open'}));
@@ -323,18 +383,21 @@ async function activitiesView() {
 
 /* ---------- Analytics ---------- */
 async function analyticsView() {
-  if (!block) { app.innerHTML = '<h1>Analytics</h1><p class="meta section">No blocks yet.</p>'; return; }
-  const a = await api('analytics?block=' + block);
+  const p = P();
+  const pick = `<div><label class="f" for="apipe">Board</label><select id="apipe">${meta.pipelines.map(x => `<option value="${x.key}" ${x.key === p.key ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>`;
+  const bindPipe = () => { $('#apipe').onchange = e => { pipe = e.target.value; sessionStorage.setItem('crm-pipe', pipe); analyticsView(); }; };
+  if (p.blocks && !block) { app.innerHTML = `<h1>Analytics</h1><div class="filters">${pick}</div><p class="meta section">No blocks yet.</p>`; bindPipe(); return; }
+  const a = await api(`analytics?pipeline=${p.key}&block=${block || ''}`);
   const reps = Object.entries(a.byRep).sort((x, y) => y[1].planned - x[1].planned);
   const types = [...new Set(Object.values(a.activity).flatMap(o => Object.keys(o)))].sort();
   const nameOf = e => (people.people.find(p => p.email === e) || {}).name || e;
-  app.innerHTML = `<div class="head"><div><h1>Analytics</h1><p class="meta">${esc(a.label)} · ${label(a.block)} to ${label(addDays(a.block, 26))} · ${a.deals} deals</p></div></div>
-    <div class="filters">${blockPicker()}</div>
+  app.innerHTML = `<div class="head"><div><h1>Analytics</h1><p class="meta">${esc(p.name)} · ${a.blocks ? `${esc(a.label)} · ${label(a.block)} to ${label(addDays(a.block, 26))}` : 'open deals and the last 90 days'} · ${a.deals} deals</p></div></div>
+    <div class="filters">${pick}${a.blocks ? blockPicker() : ''}</div>
     <div class="section"><h2>By rep</h2><div class="scroll"><table class="stack"><thead><tr><th>Rep</th><th class="n">Deals</th><th class="n">Planned</th><th class="n">Approved</th><th>% of plan</th><th class="n">Open</th><th class="n">Lost / likely lost</th></tr></thead><tbody>${reps.map(([r, x]) => { const pct = x.planned ? Math.round(x.approved / x.planned * 100) : 0; return `<tr><td data-l="Rep">${esc(r)}</td><td data-l="Deals" class="n">${x.deals}</td><td data-l="Planned" class="n">${usd(x.planned)}</td><td data-l="Approved" class="n">${usd(x.approved)}</td><td data-l="% of plan"><span class="pct"><span class="bar"><i style="width:${Math.min(100, pct)}%"></i></span>${pct}%</span></td><td data-l="Open" class="n">${x.open}</td><td data-l="Lost" class="n">${x.lost}</td></tr>`; }).join('')}</tbody></table></div></div>
-    <div class="cols"><div class="section"><h2>By stage</h2><table><thead><tr><th>Stage</th><th class="n">Deals</th><th class="n">Value</th></tr></thead><tbody>${meta.stages.map(s => a.byStage[s.key] ? `<tr><td>${esc(s.name)}</td><td class="n">${a.byStage[s.key].count}</td><td class="n">${usd(a.byStage[s.key].value)}</td></tr>` : '').join('')}</tbody></table></div>
+    <div class="cols"><div class="section"><h2>By stage</h2><table><thead><tr><th>Stage</th><th class="n">Deals</th><th class="n">Value</th></tr></thead><tbody>${p.stages.map(s => a.byStage[s.key] ? `<tr><td>${esc(s.name)}</td><td class="n">${a.byStage[s.key].count}</td><td class="n">${usd(a.byStage[s.key].value)}</td></tr>` : '').join('')}</tbody></table></div>
     <div class="section"><h2>By week</h2><table><thead><tr><th>Week</th><th class="n">Deals</th><th class="n">Planned</th></tr></thead><tbody>${Object.entries(a.byWeek).map(([w, x]) => `<tr><td>${esc(w)}</td><td class="n">${x.count}</td><td class="n">${usd(x.planned)}</td></tr>`).join('')}</tbody></table></div></div>
     <div class="section"><h2>Activities done this block</h2>${types.length ? `<div class="scroll"><table><thead><tr><th>Rep</th>${types.map(t => `<th class="n">${esc(t)}</th>`).join('')}</tr></thead><tbody>${Object.entries(a.activity).map(([e, o]) => `<tr><td>${esc(nameOf(e))}</td>${types.map(t => `<td class="n">${o[t] || 0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="meta">None logged yet.</p>'}</div>`;
-  bindBlock(analyticsView);
+  bindBlock(analyticsView); bindPipe();
 }
 
 start();

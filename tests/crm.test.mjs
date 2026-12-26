@@ -120,11 +120,11 @@ test('API: import, preview, generate deals and VMI board entries, move a deal, l
   const d = deals.find(x => x.title.startsWith('W51'));
   assert.equal((await t.crm('deal', {id: d.id, stage: 'working'}, spec)).status, 403); // VMI specialists view the CRM
   const moved = await t.crm('deal', {id: d.id, stage: 'approved', value: 2100, _updated: d._updated}, rep);
-  assert.equal(moved.body.deal.stageName, '4 Approved This Week');
+  assert.equal(moved.body.deal.stageName, '4: Approved - This Week');
   assert.equal((await t.crm('deal', {id: d.id, stage: 'working', _updated: d._updated}, rep)).status, 409); // stale
   assert.equal((await t.crm('activity', {dealId: d.id, type: 'call', done: true, note: 'Buyer approved'}, rep)).status, 200);
   const full = await t.crm('deal?id=' + d.id, undefined, rep);
-  assert.equal(full.body.activities.length, 1); assert.ok(full.body.history.some(h => /Approved This Week/.test(h.text)));
+  assert.equal(full.body.activities.length, 1); assert.ok(full.body.history.some(h => /Approved - This Week/.test(h.text)));
   const an = await t.crm('analytics?block=' + START, undefined, lead);
   assert.equal(an.body.byRep['Sam · Sales rep'].approved, 2100); assert.equal(an.body.byRep['Sam · Sales rep'].planned > 0, true);
   const c = await t.crm('blocks/close', {block: START}, lead); assert.deepEqual([c.body.won, c.body.lost], [1, 3]);
@@ -159,4 +159,24 @@ test('people import reads Master Contacts and Pipedrive exports, skips archived 
   assert.ok(mc.people[0].leadBuyer);
   const pd = parsePeople([['Person - ID', 'Person - Name', 'Person - Organization', 'Person - Email', 'Person - Organization ID'], ['2101', 'Alex Example', 'Store B', 'alex@example.com', '1568']]);
   assert.equal(pd.people[0].key, 'pd2101'); assert.equal(pd.people[0].pipedriveOrgId, '1568');
+});
+
+test('five Pipedrive boards: hand-added deals land in the right board, stages stay on their board, group deals carry their company', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep');
+  await t.crm('orgs/import', {csv: STORES}, lead); await t.crm('orders/import', {csv: ORDERS}, lead);
+  const me = (await t.crm('me', undefined, rep)).body;
+  assert.deepEqual(me.pipelines.map(p => p.name), ['WA - Monthly Orders', 'NJ - Monthly Orders', 'WA - New Business', 'NJ - New Business', 'New Market Opportunities']);
+  assert.equal(me.pipelines.find(p => p.key === 'nj-new').stages.length, 9);
+  const nd = (await t.crm('deal', {orgName: 'Puffin Partners (Fictional)', value: 5000, pipeline: 'new-markets'}, rep)).body.deal;
+  assert.equal(nd.stage, 'nm-identified'); assert.equal(nd.block, null); assert.equal(nd.title, 'Puffin Partners (Fictional)');
+  assert.equal((await t.crm('deal', {id: nd.id, stage: 'working', _updated: nd._updated}, rep)).status, 400);
+  const nb = (await t.crm('deal', {orgId: 'WA - 3', value: 1200, pipeline: 'wa-new'}, rep)).body.deal;
+  assert.equal(nb.stage, 'wa-lead-in');
+  const won = (await t.crm('deal', {id: nb.id, stage: 'wa-order', labels: ['Organic', 'Not a label'], finalized: 'Needs Date', _updated: nb._updated}, rep)).body.deal;
+  assert.ok(won.approvedAt); assert.deepEqual(won.labels, ['Organic']); assert.equal(won.finalized, 'Needs Date');
+  const moved = (await t.crm('deal', {id: won.id, pipeline: 'nj-new', _updated: won._updated}, rep)).body.deal;
+  assert.equal(moved.stage, 'nj-lead-in');
+  const list = (await t.crm('deals?pipeline=nj-new', undefined, rep)).body.deals;
+  assert.equal(list.length, 1); assert.equal(list[0].group, 'Charlie Group - All (Fictional)');
+  assert.equal((await t.crm('deals?pipeline=wa-new', undefined, rep)).body.deals.length, 0);
 });

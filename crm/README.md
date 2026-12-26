@@ -108,3 +108,22 @@ Deals stay open all block. **Close a block** (Lead engine page) marks deals won 
 ## Groups whose stores keep different schedules
 
 When a group's parent row leaves cadence, VMI status or VMI week blank and its stores disagree (Commencement Bay: Black Norpoint and Yellow Fife weekly, Green 72nd and Red Tacoma on Blue weeks), each store keeps its own schedule. The group still gets one lead per Monday, covering only the stores due that week. VMI week "Both" means every week.
+
+## Boards
+
+Five boards, copied stage for stage from Pipedrive (stage ids kept for the mirror):
+
+| Board | Stages | How deals get there |
+|---|---|---|
+| WA - Monthly Orders | 0: Monthly Lead Pool → 1: Working This Week → 2: Followed Up Wednesday → 3: Did not Convert This Week → 4: Approved - This Week → 5: Approved - Prior Weeks → 6: Likely Lost | Lead engine (WA stores), 4-week blocks |
+| NJ - Monthly Orders | 0: Monthly Lead Pool → 1: Working This Week → 2: Followed Up → 3: Past Due - Still Working → 4: Approved → 5: Orders from Prior Weeks | Lead engine (NJ stores), 4-week blocks |
+| WA - New Business | Lead In → Intro Phone Call Made → Reached Buyer → Trade Samples Received → Proposal Made → Next to Convert (Warm) → Order Made → Archive → Stale Leads | Added by hand: new product lines for existing stores, or new stores |
+| NJ - New Business | Lead In → Non GP Partner → Intro Phone Call Made → Reached Buyer → Metrc / Parking Lot Samples Received → Proposal Made → Next to Convert (Warm) → Order Made → Archive | Added by hand |
+| New Market Opportunities | Opportunity Identified → Contact Made → Intermediary Contact Meeting → Exploratory Meeting → Onsite Visit → Deal Structuring → Agreement → Stale / Dead End | Added by hand; the company doesn't need to be on the store list |
+
+- Approved / Order Made / Agreement count as won; Likely Lost and the stale stages count as lost. Working This Week and Approved - This Week flag a deal as stale after 7 days, as in Pipedrive.
+- A deal can move to another board (it starts at that board's first stage). Moving into a won stage stamps Pipedrive's "Date Approved". "Finalized Date & Amount", Pipedrive's deal labels and lost reasons are kept as they are there.
+
+## Group cards
+
+On every board, a group's deals in the same stage (several Floyd's stores, owned by different reps) stack into one card: the group total, a line per rep, and a row per store deal. When you own any of them, yours show in full color with an orange edge and the rest are dimmed. "My deals" still shows the rest of any group you work, dimmed, and they don't count in your totals. Click the group name for the whole company on that board: totals by rep and every deal by stage. "Groups: Store by store" turns stacking off.
