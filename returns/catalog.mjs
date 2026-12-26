@@ -264,11 +264,13 @@ export async function priceLines(h, env, store, lines) {
     const units = found.found ? Math.min(qty, found.shippedUnits || qty) : qty;
     const issue = h.clean(l.issue, 80) || null;
     if (issue && !ISSUES.includes(issue)) h.fail('Choose what went wrong for each item.');
-    priced.push({ ...found, qty, lineCents: found.found ? found.unitCents * units : null, issue, note: h.clean(l.note, 500) || null });
+    // A late item counts as $0 (Marcus, Dec 26, 2026). It stays on the return but never changes the amount or the process.
+    const valueCents = found.found ? found.unitCents * units : null;
+    priced.push({ ...found, qty, valueCents, lineCents: found.found && !found.withinWindow ? 0 : valueCents, issue, note: h.clean(l.note, 500) || null });
   }
-  const matched = priced.every(l => l.found);
+  const matched = priced.every(l => l.found), payable = priced.filter(l => l.found && l.withinWindow);
   return { lines: priced, matched, totalCents: matched ? priced.reduce((n, l) => n + l.lineCents, 0) : null,
-    earliestDelivery: priced.filter(l => l.found).map(l => l.delivered).sort()[0] || null, anyLate: priced.some(l => l.found && !l.withinWindow) };
+    earliestDelivery: (payable.length ? payable : priced.filter(l => l.found)).map(l => l.delivered).sort()[0] || null };
 }
 
 // ---------- Rep requests ----------
