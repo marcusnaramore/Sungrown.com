@@ -8,6 +8,7 @@ This is the home base for VMI: assignments, order status, sending orders to buye
 
 - **Sales team and other Sungrown staff:** sign in with your Sungrown Google account.
 - **VMI specialists:** sign in with the Google account Marcus added for you (your personal Gmail is fine). If it says your account isn't authorized, ask Marcus to add you on the Users page.
+- **Google sign-in not working?** Ask an Admin for a **sign-in key**. Paste it under "Or sign in with a key" on the sign-in page. It signs you in with your usual access, without Google.
 
 ## Email: off, test, live
 

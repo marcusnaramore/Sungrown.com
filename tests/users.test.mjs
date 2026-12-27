@@ -101,3 +101,22 @@ test('any verified Sungrown Google account signs in as View only; other accounts
     assert.equal((await signIn('newbie@sungrown.example', 'sungrown.example')).status, 403);
   } finally { globalThis.fetch = original; }
 });
+
+test('sign-in keys work without Google, keep the person\'s level, and can be turned off', async () => {
+  const t = setup(), lead = await t.login('lead');
+  assert.equal((await t.users('save', {email: 'pat.helper@gmail.example', name: 'Pat Helper', teams: ['vmi'], level: 'member'}, lead)).status, 200);
+  const k = await t.users('keys/create', {email: 'pat.helper@gmail.example', days: 14}, lead); assert.equal(k.status, 200); assert.match(k.body.key, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/);
+  assert.equal((await t.users('keys/create', {email: 'stranger@gmail.example'}, lead)).status, 400, 'only people on the Users page');
+  t.env.RETURNS_MODE = 'live';
+  const signIn = key => t.returns('auth/key', {key});
+  assert.equal((await signIn('AAAAA-BBBBB-CCCCC-DDDDD')).status, 401);
+  const ok = await signIn(k.body.key.toLowerCase().replace(/-/g, ' ')); assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.staff.email, 'pat.helper@gmail.example'); assert.deepEqual(ok.body.staff.roles, ['vmi']);
+  const cookie = ok.headers.get('set-cookie').split(';')[0];
+  assert.equal((await t.vmi('me', undefined, {cookie, csrf: ok.body.staff.csrf})).status, 200, 'the session works on the VMI page');
+  t.env.RETURNS_MODE = 'preview';
+  const list = await t.users('keys', undefined, lead); assert.equal(list.body.keys.length, 1); assert.ok(list.body.keys[0].lastUsed);
+  await t.users('keys/revoke', {id: list.body.keys[0].id}, lead);
+  t.env.RETURNS_MODE = 'live';
+  assert.equal((await signIn(k.body.key)).status, 401, 'a turned-off key stops working');
+});

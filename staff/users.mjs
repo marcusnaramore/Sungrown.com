@@ -1,5 +1,6 @@
 // /api/users/* — the Users page (/admin/users/). Admins add people, set teams and level, and turn access off.
 import {staffSession} from '../returns/core.mjs';
+import {ensureKeys, newKey, keyHash} from './access-keys.mjs';
 import {TEAMS, LEVELS, directory, ensureUsers, cleanUser, staffDomain, onDomain, rolesFor} from './directory.mjs';
 
 class HttpError extends Error { constructor(m, s) { super(m); this.status = s; } }
@@ -48,6 +49,32 @@ export async function handle(req, env) {
       const events = (await env.RETURNS_DB.prepare("SELECT email,who,action,at,data FROM staff_user_events WHERE action<>'signed in' ORDER BY at DESC LIMIT 80").all()).results
         .map(e => ({...e, data: e.data ? JSON.parse(e.data) : null}));
       return json({teams: TEAMS, levels: LEVELS, domain: staffDomain(env), users: await everyone(env), events});
+    }
+
+    // Sign-in keys (no Google needed). The key itself is shown once; only its hash is kept.
+    if (path === 'keys' && req.method === 'GET') {
+      await ensureKeys(env);
+      const rows = (await env.RETURNS_DB.prepare('SELECT hash,email,label,created,expires,by,revoked,last_used FROM staff_keys ORDER BY created DESC LIMIT 200').all()).results;
+      return json({keys: rows.map(r => ({id: r.hash.slice(0, 16), email: r.email, label: r.label, created: r.created, expires: r.expires, by: r.by, revoked: r.revoked, lastUsed: r.last_used}))});
+    }
+    if (path === 'keys/create' && req.method === 'POST') {
+      let k; try { k = await req.json(); } catch { fail('Invalid request.'); }
+      const email = clean(k.email, 160).toLowerCase(); if (!isEmail(email)) fail('Enter a valid email address.');
+      const m = (await directory(env))[email]; if (!m && !onDomain(env, email)) fail('Add this person on the Users page first, then make their key.');
+      if (m && !m.active) fail('This account is turned off.');
+      const days = Math.min(Math.max(Math.round(Number(k.days) || 14), 1), 60), key = newKey(), t = now(), expires = new Date(Date.now() + days * 864e5).toISOString();
+      await ensureKeys(env);
+      await env.RETURNS_DB.prepare('INSERT INTO staff_keys(hash,email,label,created,expires,by) VALUES(?,?,?,?,?,?)').bind(await keyHash(key), email, clean(k.label, 80), t, expires, me.email).run();
+      await logEvent(env, email, me.email, 'sign-in key made', {days});
+      return json({key, email, expires});
+    }
+    if (path === 'keys/revoke' && req.method === 'POST') {
+      let k; try { k = await req.json(); } catch { fail('Invalid request.'); }
+      await ensureKeys(env); const id = String(k.id || '').replace(/[^0-9a-f]/g, '').slice(0, 16); if (id.length !== 16) fail('Unknown key.');
+      const row = await env.RETURNS_DB.prepare('SELECT hash,email FROM staff_keys WHERE substr(hash,1,16)=?').bind(id).first(); if (!row) fail('Unknown key.', 404);
+      await env.RETURNS_DB.prepare('UPDATE staff_keys SET revoked=? WHERE hash=?').bind(now(), row.hash).run();
+      await logEvent(env, row.email, me.email, 'sign-in key turned off', null);
+      return json({ok: true});
     }
 
     let b;

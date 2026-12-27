@@ -78,6 +78,7 @@ function render() {
      <label class="f" for="al">Level</label>${levelSelect('al')}
      <div class="actions"><button class="btn pri">Add</button></div>
      <p class="meta">People outside @${esc(data.domain || 'sungrown.com')} (a personal Gmail, say) can only sign in once they are added here.</p></form></section>
+   <section class="step" id="keys"><h3>Sign-in keys</h3><p class="meta">Loading…</p></section>
    <div class="bar" style="margin-top:24px"><div class="seg" role="group" aria-label="Show">${[['active', 'Active'], ['off', 'Turned off'], ['all', 'Everyone']].map(([k, l]) => `<button data-f="${k}" class="${filter === k ? 'on' : ''}">${l}</button>`).join('')}</div><span class="meta">${users.length} shown</span></div>
    <div class="scroll"><table class="stack users"><thead><tr><th>Person</th><th>Teams</th><th>Level</th><th>Last sign-in</th><th></th></tr></thead><tbody>
    ${users.map(u => `<tr class="${u.active ? '' : 'off'}"><td data-l="Person"><b>${esc(u.name)}</b><br><span class="meta">${esc(u.email)}</span>${source(u) ? `<br><span class="meta">${esc(source(u))}</span>` : ''}</td>
@@ -98,6 +99,7 @@ function render() {
     const r = await api('save', {email: $('#ae').value, name: $('#an').value, teams: picked($('#add'), 'a'), level: $('#al').value});
     data.users = r.users; await load(); flash(`Saved ${r.user.name}.`); render();
   });
+  keysPanel();
   app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; render(); });
   app.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { editing = editing === b.dataset.edit ? null : b.dataset.edit; render(); });
   const ed = $('#ed');
@@ -133,3 +135,25 @@ function editor(u) {
 }
 
 start();
+
+// Sign-in keys: a way in without Google. The key shows once; send it to the person privately.
+async function keysPanel() {
+  const box = $('#keys'); if (!box) return;
+  const r = await api('keys').catch(e => ({error: e.message}));
+  if (r.error) { box.innerHTML = `<h3>Sign-in keys</h3><p class="warnbox">${esc(r.error)}</p>`; return; }
+  const live = r.keys.filter(k => !k.revoked && (!k.expires || k.expires > new Date().toISOString()));
+  box.innerHTML = `<h3>Sign-in keys</h3>
+   <p class="meta">A key signs someone in without Google, as the email it was made for, with that person's usual teams and level. Use it when Google sign-in isn't working. The key is shown once: send it to them privately (a text, not a group channel).</p>
+   <form id="kf" class="edit"><div class="cols" style="gap:12px"><div><label class="f" for="ke">For</label><select id="ke">${data.users.filter(u => u.active).map(u => `<option value="${esc(u.email)}">${esc(u.name)} · ${esc(u.email)}</option>`).join('')}</select></div>
+    <div><label class="f" for="kd">Works for</label><select id="kd"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option></select></div></div>
+    <div class="actions"><button class="btn pri">Make a key</button></div></form>
+   <div id="knew"></div>
+   ${live.length ? `<div class="scroll"><table class="stack users"><thead><tr><th>For</th><th>Made</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody>${live.map(k => `<tr><td data-l="For">${esc(k.email)}</td><td data-l="Made"><span class="meta">${esc(when(k.created))} by ${esc(k.by)}</span></td><td data-l="Expires"><span class="meta">${esc(when(k.expires))}</span></td><td data-l="Last used"><span class="meta">${esc(k.lastUsed ? when(k.lastUsed) : 'Not yet')}</span></td><td><button class="btn quiet" data-revoke="${esc(k.id)}">Turn off</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No keys in use.</p>'}`;
+  $('#kf').onsubmit = guard(async e => {
+    e.preventDefault(); const k = await api('keys/create', {email: $('#ke').value, days: $('#kd').value});
+    await keysPanel();
+    $('#knew').innerHTML = `<div class="warnbox"><p><b>Key for ${esc(k.email)}</b> (works until ${esc(when(k.expires))}). Copy it now: it won't be shown again.</p><div class="linkbox" style="display:flex;gap:8px;margin-top:8px"><input type="text" readonly value="${esc(k.key)}" id="kk" style="flex:1;font-family:monospace;font-size:16px"><button class="btn quiet" id="kc">Copy</button></div><p class="meta" style="margin-top:6px">They go to the page they use (for example sungrown.com/vmi/team/), paste it under "Or sign in with a key", and click Sign in.</p></div>`;
+    $('#kc').onclick = () => navigator.clipboard.writeText(k.key).then(() => flash('Key copied.'), () => $('#kk').select());
+  });
+  box.querySelectorAll('[data-revoke]').forEach(b => b.onclick = guard(async () => { await api('keys/revoke', {id: b.dataset.revoke}); flash('Key turned off.'); keysPanel(); }));
+}
