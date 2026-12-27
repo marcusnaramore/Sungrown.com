@@ -44,7 +44,12 @@ async function context(env, s, setup) {
   const person = people.find(n => mail[n] && norm(mail[n]) === norm(s.email)) || people.find(n => !mail[n] && norm(n) === norm(s.name)) || '';
   const team = admin || roles.some(r => ['rep', 'marketing', 'manager'].includes(r)) && (!roles.includes('manager') || (s.teams || []).some(t => ['sales', 'marketing'].includes(t)));
   const mgr = admin || roles.includes('manager') && (s.teams || []).some(t => ['sales', 'marketing'].includes(t));
-  const lead = admin || !!person && leads.some(l => l.v && l.k.slice(5) === person);
+  // Two levels: 1 opens the leadership scorecard, Level 10 and quarterly; 2 also shows the rows marked `sec` (cash, labor, profit).
+  const level = admin ? 2 : person ? Number(leads.find(l => l.k.slice(5) === person)?.v) || 0 : 0, lead = level > 0, full = level > 1;
+  const all = {...setup.measures}; for (const a of await prefix(env, 'meas/')) if (a.v) all[a.k.slice(5)] = a.v;
+  const secret = new Set(Object.values(all).filter(m => m.sec).map(m => m.cat)), hidden = m => !m || m.sec || secret.has(m.cat) || (m.r || []).some(x => hidden(all[x]));
+  // Anything on the leadership scorecard that isn't known to be open stays hidden, so a removed row can't slip through.
+  const seesM = id => !isLead(id) || full || lead && !hidden(all[id]);
   const cover = Object.fromEntries(Object.entries(setup.regions || {}).map(([k, r]) => [k, r.who])); for (const c of covers) if (c.v) cover[c.k.slice(6)] = c.v;
   const boards = [...Object.keys(cover).filter(k => person && cover[k] === person), ...(roles.includes('marketing') ? ['MK', 'TM'] : [])];
   const meetings = {...(setup.meetings || {})}; for (const m of meets) if (m.v) meetings[m.k.slice(5)] = {...m.v}; else delete meetings[m.k.slice(5)];
@@ -55,14 +60,16 @@ async function context(env, s, setup) {
     if ((m.bs || []).includes('LD')) return lead;
     return m.priv ? owner || !!person && m.who.includes(person) : team || !!person && m.who.includes(person);
   };
-  return {email: s.email, name: person || s.name || s.email, person, admin, mgr, lead, team, owner, boards, cover, meetings, people, mail, sees, roles};
+  return {email: s.email, name: person || s.name || s.email, person, admin, mgr, lead, full, seesM, team, owner, boards, cover, meetings, people, mail, sees, roles};
 }
 
 /* ---------- what someone may read ---------- */
 export function readable(c, k, v) {
   const i = k.indexOf('/'), kind = k.slice(0, i), id = k.slice(i + 1);
-  if (['cell', 'goal', 'prop', 'rock', 'own', 'nrock'].includes(kind)) return !isLead(id.slice(id.indexOf('/') + 1)) || c.lead;
-  if (['name', 'gone', 'meas'].includes(kind)) return !isLead(id) || c.lead;
+  const rest = id.slice(id.indexOf('/') + 1);
+  if (['cell', 'goal', 'prop'].includes(kind)) return c.seesM(rest);
+  if (['rock', 'own', 'nrock'].includes(kind)) return (!isLead(rest) || c.lead) && (!v?.m || c.seesM(v.m));
+  if (['name', 'gone', 'meas'].includes(kind)) return c.seesM(id);
   if (kind === 'item') return !!v && !v.gone && (v.m || []).some(c.sees);
   if (kind === 'txt' || kind === 'log') return c.sees(id.split('|')[0]);
   if (kind === 'meet') return c.sees(id);
@@ -72,11 +79,11 @@ export function readable(c, k, v) {
 const shown = (c, k, v) => k.startsWith('item/') && v ? {...v, m: v.m.filter(c.sees)} : v;
 
 export function setupFor(c, s) {
-  const ok = id => c.lead || !isLead(id), pick = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => ok(k))), byQ = o => Object.fromEntries(Object.entries(o || {}).map(([k, x]) => [k, pick(x)]));
-  const boards = {...s.boards}; if (!c.lead) delete boards.LD;
+  const ok = c.seesM, pick = o => Object.fromEntries(Object.entries(o || {}).filter(([k]) => ok(k))), byQ = o => Object.fromEntries(Object.entries(o || {}).map(([k, x]) => [k, pick(x)]));
+  const boards = Object.fromEntries(Object.entries(s.boards).filter(([k]) => k !== 'LD' || c.lead).map(([k, b]) => [k, {...b, ids: b.ids.filter(ok)}]));
   const quarterlies = Object.fromEntries(Object.entries(s.quarterlies || {}).filter(([k]) => c.sees(k)));
   return {quarter: s.quarter, owner: s.owner, regions: s.regions, groups: s.groups, boards, order: (s.order || Object.keys(boards)).filter(k => boards[k]), cats: Object.fromEntries(Object.entries(s.cats || {}).filter(([k]) => c.lead || !k.startsWith('LD'))),
-    measures: pick(s.measures), goals: byQ(s.goals), prev: byQ(s.prev), rocks: Object.fromEntries(Object.entries(s.rocks || {}).map(([k, l]) => [k, l.filter(r => ok(r.id))])), goalRows: s.goalRows,
+    measures: pick(s.measures), goals: byQ(s.goals), prev: byQ(s.prev), rocks: Object.fromEntries(Object.entries(s.rocks || {}).map(([k, l]) => [k, l.filter(r => (c.lead || !isLead(r.id)) && (!r.m || ok(r.m)))])), goalRows: s.goalRows,
     meetings: Object.fromEntries(Object.entries(c.meetings).filter(([k]) => c.sees(k))), quarterlies};
 }
 
@@ -90,7 +97,7 @@ async function check(env, c, setup, k, v, old, added) {
   const i = k.indexOf('/'), kind = k.slice(0, i), id = k.slice(i + 1);
   if (i < 1 || k.length > 300) fail('Unknown change.');
   const measure = m => { const x = setup.measures[m] || added[m]; if (!x) fail('That measure no longer exists.', 404); return x; };
-  const rules = m => { if (isLead(m)) { if (!c.lead) NO('This is for leadership only.'); return {mgr: true, edit: true}; } return {mgr: c.mgr, edit: c.mgr || c.boards.includes(boardOf(m))}; };
+  const rules = m => { if (isLead(m)) { if (!c.lead || !c.full && (setup.measures[m] || added[m]) && !c.seesM(m)) NO('This is for leadership only.'); return {mgr: c.full, edit: true}; } return {mgr: c.mgr, edit: c.mgr || c.boards.includes(boardOf(m))}; };
   const open = async quarter => { if (!isQuarter(quarter)) fail('Unknown quarter.'); if ((await stateRow(env, 'closed/' + quarter))?.v) NO(`${quarterName(quarter)} is closed, so its numbers are locked. A manager can reopen it.`); };
   const manager = m => { if (!m) NO('Only managers can change this.'); };
   const [a, ...r] = id.split('/'), rest = r.join('/');
@@ -109,7 +116,7 @@ async function check(env, c, setup, k, v, old, added) {
   }
   if (kind === 'nrock') {
     await open(a); const p = rules(rest); if (v === null) { if (!p.mgr && !(old?.o === c.person && old?.s !== 'ok')) NO('Only a manager can remove this rock.'); return null; }
-    if (!v || typeof v !== 'object' || !['sent', 'ok'].includes(v.s)) fail('Unknown status.'); if (boardOf(rest) !== v.b || !setup.boards[v.b]) fail('Unknown scorecard.'); if (v.m) measure(v.m); if (v.m && isLead(v.m) && !isLead(rest)) NO('This is for leadership only.');
+    if (!v || typeof v !== 'object' || !['sent', 'ok'].includes(v.s)) fail('Unknown status.'); if (boardOf(rest) !== v.b || !setup.boards[v.b]) fail('Unknown scorecard.'); if (v.m) { measure(v.m); if (!c.seesM(v.m)) NO('This is for leadership only.'); } if (v.m && isLead(v.m) && !isLead(rest)) NO('This is for leadership only.');
     if (!p.mgr) { if (!c.person || v.o !== c.person || old && old.o !== c.person) NO('You can only add rocks for yourself.'); if (v.s !== 'sent') NO('A manager approves rocks.'); if (old?.s === 'ok') NO('This rock is approved. Ask a manager to change it.'); }
     if (!text(v.n, 300, 'The rock').trim()) fail('Name the rock.'); if (v.t != null && !(number(v.t) > 0)) fail('Enter a target above zero.');
     return {b: v.b, o: text(v.o, 80, 'The owner'), n: v.n.trim(), ...(v.m ? {m: v.m} : {}), ...(v.t != null ? {t: v.t} : {}), s: v.s, by: old?.by || c.name};
@@ -132,7 +139,7 @@ async function check(env, c, setup, k, v, old, added) {
   }
   if (kind === 'cover') { manager(c.mgr); if (!setup.regions[id]) fail('Unknown region.'); return text(v, 80, 'The name'); }
   if (kind === 'person') { if (!c.admin) NO('Only Admins can do this.'); text(id, 80, 'The name'); return v === null ? null : text(v, 200, 'The email').trim().toLowerCase(); }
-  if (kind === 'lead') { if (!c.admin) NO('Only Admins can do this.'); return v ? 1 : null; }
+  if (kind === 'lead') { if (!c.admin) NO('Only Admins can do this.'); if (![null, 1, 2].includes(v)) fail('Unknown access level.'); return v; }
   if (kind === 'closed') { if (!isQuarter(id)) fail('Unknown quarter.'); manager(c.mgr); if (v && bounds(id).to >= today(env)) fail(`${quarterName(id)} isn't over yet.`); return v ? {by: c.name} : null; }
   if (kind === 'meet') {
     const m = c.meetings[id]; if (m ? !(c.sees(id) && (m.priv || c.mgr)) : !c.mgr) NO('Only managers can add meetings.'); if (['Q', 'LQ'].includes(id) || (m || v)?.bs?.includes('LD')) NO('This meeting can’t be changed here.');
@@ -219,7 +226,7 @@ export async function handle(req, env) {
       const mine = setupFor(c, setup), used = new Set([...Object.values(mine.measures), ...Object.entries(state).filter(([k]) => k.startsWith('meas/')).map(([, v]) => v)].map(m => m.a).filter(Boolean));
       const numbers = {}; for (const k in auto?.v.numbers || {}) if (used.has(k) || used.has(k.replace(/:\w$/, ''))) numbers[k] = auto.v.numbers[k];
       const first = setup.quarter, quarters = []; for (let x = first; x <= shiftQuarter(now, 1); x = shiftQuarter(x, 1)) quarters.push(x); if (!quarters.length) quarters.push(first);
-      return json({me: {name: c.name, person: c.person, email: c.email, csrf: s.csrf, admin: c.admin, mgr: c.mgr, lead: c.lead, team: c.team, boards: c.boards}, today: day, quarter, quarters, setup: mine, people: c.people, state, vers, stamp,
+      return json({me: {name: c.name, person: c.person, email: c.email, csrf: s.csrf, admin: c.admin, mgr: c.mgr, lead: c.lead, full: c.full, team: c.team, boards: c.boards}, today: day, quarter, quarters, setup: mine, people: c.people, state, vers, stamp,
         auto: auto ? {asOf: auto.v.asOf, pulled: auto.v.pulled || null, numbers, names: c.mgr ? Object.keys(auto.v.numbers).filter(k => /^(brand|prod|sales|first|ub):/.test(k) && !/:[A-Z]$/.test(k)) : [], unmatched: c.mgr ? auto.v.unmatched : [], notes: auto.v.notes || []} : null, autoError: c.mgr ? tried?.v.error || '' : tried?.v.error ? 'The automatic numbers could not be refreshed.' : '',
         directory: c.admin ? Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email})) : []});
     }

@@ -44,7 +44,7 @@ test('leadership numbers never leave the server for anyone without leadership ac
   assert.match(JSON.stringify(await call('lead', 'state')), /LEADROCK/);
   for (const role of ['rep', 'marketing', 'vmi', 'finance']) for (const path of ['state', 'changes?since=2020-01-01T00:00:00Z']) { const t = JSON.stringify(await call(role, path)); for (const w of ['LD.', 'Cash balance', 'LEADROCK', 'PAYROLLROW', 'LLNOTE', 'LQNOTE', 'Leadership sample issue', 'next year’s budget', 'Leadership Level 10']) assert.ok(!t.includes(w), `${role} ${path} leaks ${w}`); }
   assert.equal((await call('rep', 'history?k=cell/2026-10-05/LD.cash')).status, 404); assert.equal((await save('rep', 'cell/2026-10-05/LD.cash', 1)).status, 403);
-  assert.equal((await save('rep', 'lead/Sam · Sales rep', 1)).status, 403); assert.equal((await save('lead', 'lead/Riley · Marketing', 1)).status, 200); assert.ok((await call('marketing', 'state')).setup.boards.LD, 'an Admin can grant it');
+  assert.equal((await save('rep', 'lead/Sam · Sales rep', 1)).status, 403); assert.equal((await save('lead', 'lead/Riley · Marketing', 2)).status, 200); assert.ok((await call('marketing', 'state')).setup.boards.LD, 'an Admin can grant it');
 });
 
 test('one-on-ones are private to the two people and the owner; shared issues show only where shared', async () => {
@@ -98,4 +98,14 @@ test('refresh: saves new numbers, keeps the last ones on trouble, and waits betw
 
 test('changes feed returns only what changed since, and drops finished items', async () => {
   const {call, save} = await setup(), t = (await call('rep', 'state')).stamp; await new Promise(r => setTimeout(r, 5)); await save('lead', 'item/s2', {t: 'd', n: 'Sample to-do', m: ['L10'], done: 1, gone: 1}); const r = await call('rep', 'changes?since=' + new Date(Date.parse(t) + 1).toISOString()); assert.deepEqual(r.changes.map(c => [c.k, c.v]), [['item/s2', null]]);
+});
+
+test('Level 10 access opens the leadership meeting but never cash, labor or profit', async () => {
+  const {call, save} = await setup(), who = 'lead/Riley · Marketing', k = m => 'cell/2026-10-05/' + m; assert.equal((await save('lead', who, 5)).status, 400); assert.equal((await save('lead', who, 1)).status, 200);
+  await save('lead', 'meas/LD.xpayroll', {b: 'LD', n: 'PAYROLLROW', cat: 'Cash', f: '$'}); await save('lead', 'meas/LD.xratio', {b: 'LD', n: 'RATIOROW', cat: 'Other', f: '2', r: ['LD.cash', 'LD.kg']}); await save('lead', k('LD.xpayroll'), 987654); await save('lead', 'goal/2026Q4/LD.cash', 876543); await save('lead', 'nrock/2027Q1/LD.xrock1', {b: 'LD', o: 'Taylor · Leadership', n: 'CASHROCK', m: 'LD.cash', t: 5, s: 'sent'});
+  await save('lead', 'meas/LD.xoldrow', {b: 'LD', n: 'OLDROW', cat: 'Cash', f: '$'}); await save('lead', k('LD.xoldrow'), 765432); await save('lead', 'meas/LD.xoldrow', null);
+  const s = await call('marketing', 'state'); assert.ok(s.setup.meetings.LL && s.setup.quarterlies.LQ && s.setup.measures['LD.kg'] && s.state[k('LD.kg')]);
+  for (const path of ['state', 'changes?since=2020-01-01T00:00:00Z']) { const t = JSON.stringify(await call('marketing', path)); for (const w of ['LD.cash', 'Cash balance', 'PAYROLLROW', 'RATIOROW', 'CASHROCK', 'OLDROW', '987654', '876543', '765432']) assert.ok(!t.includes(w), `${path} leaks ${w}`); }
+  assert.equal((await call('marketing', 'history?k=' + k('LD.cash'))).status, 404); assert.equal((await save('marketing', k('LD.cash'), 1)).status, 403); assert.equal((await save('marketing', k('LD.kg'), 41)).status, 200); assert.equal((await save('marketing', 'goal/2026Q4/LD.kg', 1)).status, 403); assert.equal((await save('marketing', 'nrock/2027Q1/LD.xrock2', {b: 'LD', o: 'Riley · Marketing', n: 'x', m: 'LD.cash', t: 5, s: 'sent'})).status, 403); assert.equal((await save('marketing', who, 2)).status, 403);
+  await save('lead', who, 2); assert.equal((await call('marketing', 'state')).state[k('LD.xpayroll')], 987654);
 });

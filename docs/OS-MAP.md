@@ -58,7 +58,7 @@ Every staff tool's server code answers under `/api/<tool>/...` (`functions/api/<
 | Admin | `lead` | everything | everything | everything, plus Users page | everything |
 | View only | `view` | none | view + comment | | view |
 
-**Performance:** everyone signed in can view region and team scorecards. People type on the region they cover (Marketing Team: the marketing scorecards). `manager` on the Sales or Marketing team, and `lead`, approve goals and rocks and change measures. Leadership numbers are sent only to `lead` and people an Admin ticks in Settings. One-on-ones are visible to their two people and the owner named in the setup file.
+**Performance:** everyone signed in can view region and team scorecards. People type on the region they cover (Marketing Team: the marketing scorecards). `manager` on the Sales or Marketing team, and `lead`, approve goals and rocks and change measures. Leadership numbers are sent only to `lead` and people an Admin gives access in Settings; cash, labor and profit need the higher of the two access levels. One-on-ones are visible to their two people and the owner named in the setup file.
 
 **Customer service board:** everyone signed in sees every ticket and can comment and suggest next steps. A ticket's owner moves and edits it; anyone except View only can pick up a ticket with no owner. `manager` and `lead` can reassign and move anything. Only `lead` can run the Asana import.
 
