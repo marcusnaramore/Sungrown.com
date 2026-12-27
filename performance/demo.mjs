@@ -1,0 +1,30 @@
+// Fictional setup for the local preview and the tests. No real people, stores or numbers.
+import {bounds, shiftQuarter, quarterOf, weeksOf, addDays} from '../public/performance/weeks.js';
+export function demoSetup(day) {
+  const quarter = quarterOf(day), asOf = addDays(day, -1), prevQ = shiftQuarter(quarter, -1);
+  const segs = [prevQ, quarter].flatMap(q => weeksOf(q).flatMap(w => w.segs)).filter(s => s.from <= asOf);
+  let n = 7; const rnd = () => (n = n * 16807 % 2147483647) / 2147483647, len = s => (new Date(s.to) - new Date(s.from)) / 864e5 + 1;
+  const row = (base, step = 0) => Object.fromEntries(segs.map((s, i) => [s.from, Math.round(base * (step ? 1 : len(s) / 7) * (.85 + rnd() * .3) + step * i)]));
+  const numbers = {}, A = (k, base, step) => { numbers[k] = row(base, step); };
+  A('rev:N', 30000); A('rev:E', 42000); numbers.rev = {}; for (const s in numbers['rev:N']) numbers.rev[s] = numbers['rev:N'][s] + numbers['rev:E'][s];
+  A('st', 40); A('st:N', 18); A('st:E', 22); A('brand:Brand One', 48000); A('brand:Brand Two', 20000); A('brand:Brand One:N', 20000); A('brand:Brand One:E', 28000); A('a90', 80, .5); A('a90:N', 35, .3); A('a90:E', 45, .2); A('vd', 9); A('vrep', 7);
+  const m = (cat, name, f, o) => ({cat, n: name, f, src: o.a ? 'Automatic (sample)' : o.r ? 'Calculated' : 'Typed in each week', ...o});
+  const measures = {
+    'T.rev': m('Sales', 'Revenue', '$', {a: 'rev'}), 'T.st': m('Sales', 'Stores that ordered', 'n', {a: 'st'}), 'T.aos': m('Sales', 'Average order size', '$', {r: ['T.rev', 'T.st']}), 'T.b1': m('Brands', 'Brand One', '$', {a: 'brand:Brand One'}), 'T.b2': m('Brands', 'Brand Two', '$', {a: 'brand:Brand Two'}), 'T.a90': m('Active stores', 'Active 90-day stores', 'n', {a: 'a90', last: 1}), 'T.calls': m('Activity', 'Calls logged', 'n', {t: 1}),
+    'N.rev': m('Sales', 'Revenue', '$', {a: 'rev:N'}), 'N.st': m('Sales', 'Stores that ordered', 'n', {a: 'st:N'}), 'N.b1': m('Brands', 'Brand One', '$', {a: 'brand:Brand One:N'}), 'N.a90': m('Active stores', 'Active 90-day stores', 'n', {a: 'a90:N', last: 1}), 'N.visits': m('Activity', 'Store visits', 'n', {t: 1}),
+    'E.rev': m('Sales', 'Revenue', '$', {a: 'rev:E'}), 'E.st': m('Sales', 'Stores that ordered', 'n', {a: 'st:E'}), 'E.b1': m('Brands', 'Brand One', '$', {a: 'brand:Brand One:E'}), 'E.a90': m('Active stores', 'Active 90-day stores', 'n', {a: 'a90:E', last: 1}), 'E.visits': m('Activity', 'Store visits', 'n', {t: 1}),
+    'MK.vd': m('Vendor days', 'Vendor days completed', 'n', {a: 'vd'}), 'MK.em': m('Audience', 'Email sign-ups', 'n', {t: 1}), 'LD.cash': m('Cash', 'Cash balance', '$', {t: 1, last: 1, sec: 1}), 'LD.kg': m('Production', 'Kilograms produced', 'n', {t: 1})};
+  const ten = [['Segue', 5], ['Scorecard', 5], ['Rocks', 5], ['Headlines', 5], ['To-dos', 5], ['IDS', 60], ['Close', 5]], one = ten.map(x => [x[0], 0]);
+  const boss = 'Taylor · Leadership', rep = 'Sam · Sales rep', mk = 'Riley · Marketing', east = 'Jamie Fictional';
+  const cells = {}; for (const s of segs) { if (s.from > addDays(asOf, -6)) continue; cells[s.from + '/T.calls'] = Math.round(60 + rnd() * 30); cells[s.from + '/N.visits'] = Math.round(5 + rnd() * 6); cells[s.from + '/MK.em'] = Math.round(20 + rnd() * 30); cells[s.from + '/LD.cash'] = Math.round(90000 + rnd() * 20000); cells[s.from + '/LD.kg'] = Math.round(30 + rnd() * 10); }
+  const d = bounds(quarter).days / 7;
+  const Qy = (name, who) => ({n: name, q: quarter, when: 'Two weeks after the quarter ends', who, prev: [], ag: [['9:00', 'Check-in'], ['9:30', 'Review the quarter'], ['10:30', 'Rocks'], ['12:00', 'Goals and rocks'], ['1:00', 'IDS']]});
+  return {kind: 'sungrown-performance-setup', version: 1, quarter, owner: boss, regions: {N: {name: 'North', who: rep, territory: 'North'}, E: {name: 'East', who: east, territory: 'East'}}, groups: [], people: [boss, rep, mk, east], cats: {}, measures,
+    boards: {LD: {name: 'Leadership', cover: 'Company numbers for leadership', ids: ['T.rev', 'LD.cash', 'LD.kg']}, T: {name: 'Sales & marketing', cover: 'All regions', ids: ['T.rev', 'T.st', 'T.aos', 'T.b1', 'T.b2', 'T.a90', 'T.calls', 'MK.vd']}, MK: {name: 'Marketing', cover: mk, ids: ['MK.vd', 'MK.em']}, N: {name: 'North', cover: '', ids: ['N.rev', 'N.st', 'N.b1', 'N.a90', 'N.visits']}, E: {name: 'East', cover: '', ids: ['E.rev', 'E.st', 'E.b1', 'E.a90', 'E.visits']}}, order: ['LD', 'T', 'MK', 'N', 'E'],
+    goals: {[quarter]: {'T.rev': Math.round(74000 * d), 'T.aos': 1800, 'T.b1': Math.round(47000 * d), 'T.a90': 85, 'T.calls': Math.round(80 * d), 'N.rev': Math.round(31000 * d), 'E.rev': Math.round(43000 * d), 'N.visits': 100, 'MK.vd': 110, 'MK.em': 450, 'LD.kg': 450}}, prev: {},
+    rocks: {[quarter]: [{id: 'N.r1', b: 'N', o: rep, n: 'Hit the revenue goal', m: 'N.rev', t: Math.round(31000 * d)}, {id: 'N.r2', b: 'N', o: rep, n: 'Complete 10 QBRs', t: 10, s: 4}, {id: 'MK.r1', b: 'MK', o: mk, n: 'Plan the spring launch'}, {id: 'LD.r1', b: 'LD', o: boss, n: 'Set next year’s budget'}]},
+    meetings: {L10: {n: 'Sales and marketing Level 10', g: 'Level 10', who: [boss, rep, mk, east], when: 'Weekly, 90 minutes', bs: ['T', 'MK'], s: ten}, LL: {n: 'Leadership Level 10', g: 'Level 10', who: [boss, mk], when: 'Tuesdays, 10:30 AM', bs: ['LD'], s: ten}, o1: {n: 'Sam and Taylor', g: 'One-on-ones', who: [rep, boss], when: 'Weekly one-on-one', bs: ['N'], s: one, priv: 1, ro: rep}, o2: {n: 'Jamie and Taylor', g: 'One-on-ones', who: [east, boss], when: 'Weekly one-on-one', bs: ['E'], s: one, priv: 1, ro: east}},
+    quarterlies: {Q: Qy('Sales and marketing quarterly', [boss, rep, mk, east]), LQ: Qy('Leadership quarterly', [boss, mk])}, goalRows: {MK: [['MK.vd', mk], ['MK.em', mk]]},
+    items: [{id: 's1', t: 'h', n: 'Sample headline', o: rep, due: '', m: ['L10'], ord: 1}, {id: 's2', t: 'd', n: 'Sample to-do', o: rep, due: day, m: ['L10'], ord: 2}, {id: 's3', t: 'i', n: 'Sample issue', o: '', due: '', m: ['L10', 'o1'], ord: 3}, {id: 's4', t: 'i', n: 'Leadership sample issue', o: '', due: '', m: ['LL'], ord: 4}],
+    cells, auto: {asOf, newest: asOf, numbers, unmatched: [], notes: []}};
+}

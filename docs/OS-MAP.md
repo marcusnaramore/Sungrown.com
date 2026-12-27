@@ -2,7 +2,7 @@
 
 The central file for every chat and person building on sungrown.com. It covers what exists today, how it fits together, and the rules every build follows. Read it before starting work. Update it in the same change whenever you add or rename a tool.
 
-Last updated: December 14, 2026.
+Last updated: December 26, 2026.
 
 ## What sungrown.com is
 
@@ -31,12 +31,13 @@ There are two halves on one site and in one codebase:
 | VMI buyer page | `/vmi/order/` (private link per order) | Store buyers approving VMI orders | `public/vmi/order/` | `vmi/README.md` |
 | Users | `/admin/users/` | Admins | `staff/`, `public/admin/users/` | `vmi/README.md` (Users section) |
 | CRM (Pipedrive replacement) | `/crm/` | Sales team, managers; everyone signed in can view | `crm/`, `public/crm/` | `crm/README.md` |
+| Performance (scorecards, goals, meetings) | `/performance/` | Sales, marketing, leadership; everyone signed in can view region scorecards | `performance/`, `public/performance/` | `performance/README.md`; how-to: Help tab |
 
 Every staff tool's server code answers under `/api/<tool>/...` (`functions/api/<tool>/`). **A new tool's API path must be added to `public/_routes.json`.** If it's missing, the API returns "page not found" in production even though it works locally. (This happened at the VMI and Users launch.)
 
 ## Sign-in, people and permissions
 
-- **One Google sign-in for all staff tools**, shared by Returns, Academy, VMI, Users and the customer service board (code in `returns/core.mjs`). Allowed return paths after sign-in: `/admin/returns/`, `/academy/`, `/vmi/team/`, `/admin/users/`, `/support/team/`, `/crm/`. Add new tools to `SIGNIN_DESTINATIONS`.
+- **One Google sign-in for all staff tools**, shared by Returns, Academy, VMI, Users and the customer service board (code in `returns/core.mjs`). Allowed return paths after sign-in: `/admin/returns/`, `/academy/`, `/vmi/team/`, `/admin/users/`, `/support/team/`, `/crm/`, `/performance/`. Add new tools to `SIGNIN_DESTINATIONS`.
 - **Who can sign in:**
   1. Anyone with a verified Sungrown Google account (`@sungrown.com`, checked against Google's workspace domain) gets in as **View only**.
   2. People added on the **Users page** get teams and a level.
@@ -56,6 +57,8 @@ Every staff tool's server code answers under `/api/<tool>/...` (`functions/api/<
 | Manager / Director | `manager` | (team's access) | full VMI work | team progress | everything, plus imports and the lead engine |
 | Admin | `lead` | everything | everything | everything, plus Users page | everything |
 | View only | `view` | none | view + comment | | view |
+
+**Performance:** everyone signed in can view region and team scorecards. People type on the region they cover (Marketing Team: the marketing scorecards). `manager` on the Sales or Marketing team, and `lead`, approve goals and rocks and change measures. Leadership numbers are sent only to `lead` and people an Admin gives access in Settings; cash, labor and profit need the higher of the two access levels. One-on-ones are visible to their two people and the owner named in the setup file.
 
 **Customer service board:** everyone signed in sees every ticket and can comment and suggest next steps. A ticket's owner moves and edits it; anyone except View only can pick up a ticket with no owner. `manager` and `lead` can reassign and move anything. Only `lead` can run the Asana import.
 
@@ -82,6 +85,7 @@ New tools should check permissions with these names and add a row here.
 - **VMI buyer contacts:** `VMI_CONTACTS_SHEET_ID`, `VMI_CONTACTS_TAB` (default: the Master Store & Product Data Sheet's "VMI Contact Database" tab).
 - **VMI sender:** `RETURNS_MAIL_KEY` (encrypts stored mailbox permissions), `VMI_MAILBOX` (default vmi@sungrown.com). An Admin connects vmi@ under VMI → Accounts.
 - **Brand assets:** `ASSETS_BUCKET`, `ASSETS_PASSWORD`, `ASSETS_ADMIN_PASSWORD`, `ASSETS_SESSION_KEY`, `ASSETS_DRIVE_FOLDER_ID`, `ASSETS_SHEET_ID`.
+- **Performance:** uses `GOOGLE_SA_KEY`, which also needs BigQuery Job User and BigQuery Data Viewer. Optional: `BIGQUERY_PROJECT` (default `sungrown`), `BIGQUERY_DATASET` (default `sungrown_data`).
 - **Mode:** `RETURNS_MODE=preview` turns on demo data and turns off real sign-in. Never set it in production.
 
 ## Connected systems
@@ -104,6 +108,7 @@ Order: VMI, then Returns and Support, then Users.
 
 ## Changelog
 
+- **Dec 26, 2026:** Performance at `/performance/`: weekly scorecards by region, team, marketing and leadership; quarterly goals and rocks with approval; Level 10s, one-on-ones and quarterlies; automatic numbers read from BigQuery. Tables in `migrations/0013_performance.sql`.
 - **Dec 26, 2026:** CRM at `/crm/` (the Pipedrive replacement), on the shared staff sign-in: store list (Organizations) and Cultivera orders, the lead engine in code (4-week blocks, recovery, Point / Support splits, mixed-schedule groups) feeding the boards and the VMI board; five boards copied from Pipedrive with group cards; People; Activities; Analytics; cadence Dashboard; master NJ / WA / All switch; shared attribute and cadence filters; CSV and Google Sheets export (`CRM_EXPORT_SHEET_ID`); Pipedrive import for deals (open + 180 days) and activities (open + 180 days). Tables in `migrations/0012_crm.sql`.
 - **Dec 26, 2026:** Returns: late items count as $0 and no longer change the process. Returns with only late items close without a payment request.
 - **Dec 14, 2026:** VMI six stages (Ready to build → Order built → Order sent → Approval / edits received → Input to Cultivera → Approved on Cultivera) plus Cancelled with a reason; "Buyer page" button lets specialists enter a buyer's answer; "To key in" tab renamed Cultivera; Help tab from `help.md`.

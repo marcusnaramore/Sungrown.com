@@ -78,7 +78,7 @@ export function parsePlan(table, today = new Date()) {
 /* ---------- reading the sheet ---------- */
 const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const enc = o => b64url(new TextEncoder().encode(typeof o === 'string' ? o : JSON.stringify(o)));
-async function serviceToken(sa, scope = 'https://www.googleapis.com/auth/spreadsheets.readonly') {
+export async function serviceToken(sa, scope = 'https://www.googleapis.com/auth/spreadsheets.readonly') {
   const pem = String(sa.private_key || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
   const key = await crypto.subtle.importKey('pkcs8', Uint8Array.from(atob(pem), c => c.charCodeAt(0)), {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'}, false, ['sign']);
   const t = Math.floor(Date.now() / 1000);
