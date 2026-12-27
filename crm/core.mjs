@@ -369,12 +369,19 @@ async function importPdActivities(env, me, rows, commit) {
   if (commit) { for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100)); }
   return out;
 }
+const IMPORT_PART = 1000;
 async function pipedriveImport(env, me, b, commit) {
   const kind = b.kind === 'activities' ? 'activities' : 'deals';
   const src = b.source === 'api' ? await pullPipedrive(env, kind) : (typeof b.csv === 'string' && b.csv.trim() ? (kind === 'deals' ? parseDealsCsv : parseActivitiesCsv)(b.csv.slice(0, 6000000)) : fail('Upload a Pipedrive export as a CSV, or pull from Pipedrive.'));
   if (src.problems.length && !src.rows.length) fail(src.problems[0]);
-  const res = kind === 'deals' ? await importPdDeals(env, me, src.rows, commit) : await importPdActivities(env, me, src.rows, commit);
-  if (commit) { const prev = await setting(env, 'pipedrive-import', {}); await setSetting(env, 'pipedrive-import', {...prev, [kind]: {at: now(), by: me.name, count: res.count, source: b.source === 'api' ? 'Pipedrive API' : 'CSV'}}); }
+  // The page commits a big file in parts of IMPORT_PART rows (one request each), so no single request makes too many
+  // database calls or runs too long on Cloudflare. Without "part" the whole file goes in one request (API pulls, tests).
+  const total = src.rows.length, part = Number.isInteger(b.part) && b.part >= 0 ? b.part : null;
+  const rows = commit && part !== null ? src.rows.slice(part * IMPORT_PART, (part + 1) * IMPORT_PART) : src.rows;
+  const last = part === null || (part + 1) * IMPORT_PART >= total;
+  const res = kind === 'deals' ? await importPdDeals(env, me, rows, commit) : await importPdActivities(env, me, rows, commit);
+  if (part !== null) Object.assign(res, {part, parts: Math.ceil(total / IMPORT_PART), last});
+  if (commit && last) { const prev = await setting(env, 'pipedrive-import', {}); await setSetting(env, 'pipedrive-import', {...prev, [kind]: {at: now(), by: me.name, count: res.count, source: b.source === 'api' ? 'Pipedrive API' : 'CSV'}}); }
   return {kind, rows: src.rows.length, days: kind === 'deals' ? DEAL_DAYS : ACTIVITY_DAYS, ...res, problems: src.problems};
 }
 
