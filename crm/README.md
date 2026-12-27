@@ -132,7 +132,7 @@ On every board, a group's deals in the same stage (several Floyd's stores, owned
 
 On Organizations → Import (managers and leadership). Import organizations and people first so deals and activities link up.
 
-- **Window:** open deals plus deals closed or updated in the last 180 days; open activities plus activities due or done in the last 90 days. Older history is for the BigQuery vault (`pipedrive_archive`, not built yet), not the app.
+- **Window:** open deals plus deals closed or updated in the last 180 days; open activities plus activities due or done in the last 180 days. Older history is for the BigQuery vault (`pipedrive_archive`, not built yet), not the app.
 - **Sources:** a Pipedrive CSV export (Deals or Activities, with the ID columns) or, once `PIPEDRIVE_API_TOKEN` is set (`PIPEDRIVE_DOMAIN`, default `sungrown`), straight from the Pipedrive API.
 - **No doubles:** imported deals get the key `pd:<deal id>` and activities the id `pd-<activity id>`. Running it again updates them. Until the cutover, Pipedrive wins: stage, status, value and owner are overwritten from Pipedrive.
 - **Lead-engine deals:** a monthly-board deal from Pipedrive for the same store and due week as a lead-engine deal takes over that deal (it gets the Pipedrive id) instead of adding a second one. The due week comes from the "W51 | …" title, else the expected close or created date.

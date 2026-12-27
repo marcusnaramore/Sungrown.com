@@ -246,7 +246,7 @@ async function cadenceData(env) {
   return {asOf, months, trendPct: TREND * 100, rows};
 }
 
-/* ---------- Pipedrive import: deals (open + last 180 days) and activities (open + last 90 days) ---------- */
+/* ---------- Pipedrive import: deals (open + last 180 days) and activities (open + last 180 days) ---------- */
 // Imported deals use the key "pd:<Pipedrive deal id>" and activities the id "pd-<Pipedrive activity id>", so running it again
 // updates them instead of adding copies. Until the cutover Pipedrive is the source: a re-import overwrites stage, status,
 // value and owner with what Pipedrive has. A lead-engine deal for the same store and due week takes the Pipedrive id

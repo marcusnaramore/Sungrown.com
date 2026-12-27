@@ -181,7 +181,7 @@ test('five Pipedrive boards: hand-added deals land in the right board, stages st
   assert.equal((await t.crm('deals?pipeline=wa-new', undefined, rep)).body.deals.length, 0);
 });
 
-test('Pipedrive import: 180 days of deals and 90 days of activities, no doubles, merges with lead-engine deals', async () => {
+test('Pipedrive import: 180 days of deals and activities, no doubles, merges with lead-engine deals', async () => {
   const t = setup(), lead = await t.login('lead'), rep = await t.login('rep');
   const STORES_PD = STORES.replace('State,Sungrown ID,', 'State,Pipedrive ID,Sungrown ID,').replace(/\nWA,WA - 1,/, '\nWA,1001,WA - 1,').replace(/\nWA - Group,PC - 1,/, '\nWA - Group,,PC - 1,').replace(/\nWA,WA - 3,/, '\nWA,1003,WA - 3,').replace(/\nWA,WA - 4,/, '\nWA,,WA - 4,');
   await t.crm('orgs/import', {csv: STORES_PD}, lead); await t.crm('orders/import', {csv: ORDERS}, lead);
