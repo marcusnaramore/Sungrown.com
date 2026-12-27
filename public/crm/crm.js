@@ -409,7 +409,19 @@ async function orgsView() {
       ${owners.length ? `<p class="meta">Owners not matched to a staff account (kept by name, shown in their deals): ${owners.map(([n, c]) => `${esc(n)} (${c})`).join(', ')}.</p>` : ''}
       ${stages.length ? `<ul class="problems">${stages.map(([k, c]) => `<li>${c} skipped: unknown board/stage ${esc(k)}</li>`).join('')}</ul>` : ''}
       ${r.problems.length ? `<ul class="problems">${r.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pdgo">Import ${r.count} ${r.kind}</button>`;
-    $('#pdgo').onclick = guard(async () => { await api('pipedrive/import', body); flash(`Pipedrive ${r.kind} imported.`); meta = await api('me'); orgsView(); });
+    // Sent in parts of 1,000 rows, one request each, so a big export stays inside Cloudflare's per-request limits.
+    // Each part is safe to send again (deals and activities are keyed by their Pipedrive id).
+    $('#pdgo').onclick = guard(async () => {
+      const go = $('#pdgo'); go.disabled = true; let done = 0;
+      try {
+        for (let part = 0; ; part++) {
+          go.textContent = `Importing… part ${part + 1}${r.parts ? ' of ' + r.parts : ''}`;
+          const x = await api('pipedrive/import', {...body, part}); done += x.count; r.parts = x.parts;
+          if (x.last !== false) break;
+        }
+      } catch (e) { go.disabled = false; go.textContent = `Retry import (${done} imported so far)`; throw e; }
+      flash(`Pipedrive ${r.kind} imported: ${done}.`); meta = await api('me'); orgsView();
+    });
   };
   $('#pdd').onchange = guard(async e => pdrive({kind: 'deals', csv: await readFile(e.target.files[0])}));
   $('#pda').onchange = guard(async e => pdrive({kind: 'activities', csv: await readFile(e.target.files[0])}));
