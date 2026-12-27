@@ -165,16 +165,18 @@ async function generate(env, me, b) {
   const res = await runEngine(env, b);
   const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
   const repEmail = name => (people.find(p => norm(p.name) === norm(name)) || {}).email || '';
-  let created = 0, vmiAdded = 0; const at = now();
+  let created = 0, vmiAdded = 0; const at = now(), stmts = [];
+  // Built as batches, not a query per lead: a full block is hundreds of leads, and one Cloudflare request may make only
+  // so many database calls. Each "created" event is only written if its deal insert went in (same batch, runs in order).
   for (const l of res.leads) {
     if (l.exists) continue;
     const id = uid();
     const pipe = String(l.market || '').toUpperCase().startsWith('NJ') ? 'nj-monthly' : 'wa-monthly';
     const data = {pipeline: pipe, stageAt: at, title: l.title, value: l.value, type: l.type, labels: l.labels, role: l.role, mode: l.mode, week: l.week, orgName: l.orgName, pipedriveOrgId: l.pipedriveOrgId, market: l.market, contact: l.contact, address: l.address, stores: l.stores, ownerName: l.rep, planned: l.value, source: 'lead engine'};
-    const r = await q(env, 'INSERT OR IGNORE INTO crm_deals VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, l.key, l.block, l.due, repEmail(l.rep) || l.rep, pipeOf(pipe).stages[0][0], 'open', l.orgId, JSON.stringify(data), at, at).run();
-    if (!r.meta.changes) continue;
-    created++; await event(env, id, me.name, 'created', `Created by the lead engine (${res.label}).`);
+    stmts.push(q(env, 'INSERT OR IGNORE INTO crm_deals VALUES(?,?,?,?,?,?,?,?,?,?,?)', id, l.key, l.block, l.due, repEmail(l.rep) || l.rep, pipeOf(pipe).stages[0][0], 'open', l.orgId, JSON.stringify(data), at, at),
+      q(env, 'INSERT INTO crm_events SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM crm_deals WHERE id=?)', uid(), id, at, clean(me.name, 120), 'created', `Created by the lead engine (${res.label}).`, id));
   }
+  for (let i = 0; i < stmts.length; i += 100) (await env.RETURNS_DB.batch(stmts.slice(i, i + 100))).forEach((r, j) => { if ((i + j) % 2 === 0 && r.meta.changes) created++; });
   if (b.feedVmi !== false) vmiAdded = await feedVmi(env, me, res.leads.filter(l => l.labels.includes('VMI')), people);
   await setSetting(env, 'last-run', {block: res.block, label: res.label, at, by: me.name, created, vmiAdded});
   return {block: res.block, label: res.label, created, skipped: res.leads.length - created, vmiAdded, problems: res.problems.length};
@@ -183,20 +185,26 @@ async function generate(env, me, b) {
 // VMI board entries: one per store and due Monday. Stores already on the board that week are left alone.
 async function feedVmi(env, me, leads, people) {
   const pool = [...people.filter(p => p.roles.some(r => ['vmi', 'lead'].includes(r))), ...people];
-  let added = 0;
+  let added = 0; const stmts = [];
+  if (!leads.length) return 0;
+  // Everything on the board for these weeks, and every VMI account, read once up front.
+  const weeks = [...new Set(leads.map(l => l.due))].sort(), onBoard = new Map(weeks.map(w => [w, new Set()]));
+  for (const r of (await q(env, 'SELECT week,store FROM vmi_orders WHERE week>=? AND week<=?', weeks[0], weeks[weeks.length - 1]).all()).results) onBoard.get(r.week)?.add(r.store.toLowerCase());
+  const accts = new Map((await q(env, 'SELECT store,data FROM vmi_accounts').all()).results.map(r => [r.store, JSON.parse(r.data)]));
   for (const l of leads) {
-    const onBoard = new Set((await q(env, 'SELECT store FROM vmi_orders WHERE week=?', l.due).all()).results.map(r => r.store.toLowerCase()));
+    const board = onBoard.get(l.due);
     for (const s of l.stores.filter(x => x.vmi)) {
-      if (onBoard.has(s.name.toLowerCase())) continue;
-      const acct = await q(env, 'SELECT data FROM vmi_accounts WHERE store=?', s.name).first().then(r => r ? JSON.parse(r.data) : {});
+      if (board.has(s.name.toLowerCase())) continue;
+      const acct = accts.get(s.name) || {};
       if (acct.pauseUntil && acct.pauseUntil > l.due) continue;
       const spec = matchSpecialist(s.specialist, pool) || {email: '', name: 'Unassigned'};
       const o = {specialist: {email: spec.email, name: spec.name}, rep: l.rep, buyerName: acct.buyerName || '', buyers: acct.buyers || [], cc: acct.cc || [], rules: acct.rules || '', auto: !!acct.auto, decisions: {},
         lead: {value: s.value || null, type: l.type === 'Recovery' ? 'Recovery' : 'VMI', sungrownId: s.id, weekLabel: 'W' + l.week, source: 'CRM lead engine', dealKey: l.key, at: now(), by: me.name}};
-      await q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), l.due, s.name, 'assigned', null, JSON.stringify(o), now(), now()).run();
-      onBoard.add(s.name.toLowerCase()); added++;
+      stmts.push(q(env, 'INSERT INTO vmi_orders VALUES(?,?,?,?,?,?,?,?)', uid(), l.due, s.name, 'assigned', null, JSON.stringify(o), now(), now()));
+      board.add(s.name.toLowerCase()); added++;
     }
   }
+  for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
   return added;
 }
 
@@ -205,13 +213,18 @@ function dealView(d) { return {...d, stageName: stageOf(d.stage)?.[1] || d.stage
 async function closeBlock(env, me, b) {
   const block = mondayOf(b.block || ''); if (!isDate(block)) fail('Choose a block.');
   const {results} = await q(env, "SELECT * FROM crm_deals WHERE block=? AND status='open'", block).all();
-  let won = 0, lost = 0;
+  let won = 0, lost = 0; const stmts = [], at = now();
   for (const r of results) {
     const d = dealRow(r);
     if (isWon(d.stage)) { d.status = 'won'; won++; }
     else { d.status = 'lost'; d.lostReason = d.lostReason || (isLost(d.stage) ? 'Likely lost' : 'No Response'); lost++; }
-    d.closedAt = now(); d.closedBy = me.name; await saveDeal(env, d); await event(env, d.id, me.name, 'closed', d.status === 'won' ? 'Won at block close.' : `Lost at block close: ${d.lostReason}.`);
+    d.closedAt = at; d.closedBy = me.name;
+    const {id, key, block: bl, due, owner, stage, status, orgId, created, _updated, ...data} = d;
+    // Same guard as saveDeal: a deal someone changed since the read is left as they left it (and its event is skipped).
+    stmts.push(q(env, 'UPDATE crm_deals SET status=?,data=?,updated=? WHERE id=? AND updated=?', status, JSON.stringify(data), at, id, _updated),
+      q(env, 'INSERT INTO crm_events SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM crm_deals WHERE id=? AND updated=?)', uid(), id, at, clean(me.name, 120), 'closed', status === 'won' ? 'Won at block close.' : `Lost at block close: ${d.lostReason}.`, id, at));
   }
+  for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
   return {block, won, lost};
 }
 
