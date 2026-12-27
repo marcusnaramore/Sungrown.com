@@ -1,10 +1,10 @@
 // Bringing Pipedrive's deals and activities into the CRM, from a CSV export or straight from the Pipedrive API.
 // Both sources are turned into the same plain rows first, so the import rules live in one place (crm/core.mjs).
 // Window: open deals plus deals closed or updated in the last 180 days; open activities plus activities due or
-// done in the last 90 days. Everything older belongs in the BigQuery vault, not here.
+// done in the last 180 days. Everything older belongs in the BigQuery vault, not here.
 import {csvRows, columns, money, isoDate} from './import.mjs';
 
-export const DEAL_DAYS = 180, ACTIVITY_DAYS = 90;
+export const DEAL_DAYS = 180, ACTIVITY_DAYS = 180;
 const num = v => (String(v ?? '').match(/\d+/) || [''])[0];
 const list = v => String(v ?? '').split(/[,;]+/).map(s => s.trim()).filter(Boolean);
 // Pipedrive notes are HTML: keep the line breaks, drop the tags, decode the usual entities.
