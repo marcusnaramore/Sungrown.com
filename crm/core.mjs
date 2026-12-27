@@ -283,6 +283,12 @@ async function importPdDeals(env, me, rows, commit) {
   const existing = new Map((await q(env, "SELECT * FROM crm_deals WHERE key LIKE 'pd:%' OR json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(dealRow).map(d => [String(d.pipedriveId || d.key.slice(3)), d]));
   const out = {count: 0, added: 0, updated: 0, merged: 0, older: 0, unknownStages: {}, owners: {}, unlinked: 0, unlinkedNames: []};
   const claimed = new Set();
+  // Every lead-engine deal not yet tied to Pipedrive, loaded once and indexed by store + due week (one query, not one per row:
+  // a few thousand per-row lookups is past what one Cloudflare request may make).
+  const engine = new Map();
+  for (const c of (await q(env, "SELECT * FROM crm_deals WHERE org_id IS NOT NULL AND key NOT LIKE 'pd:%' AND json_extract(data,'$.pipedriveId') IS NULL").all()).results.map(dealRow)) {
+    const k = c.orgId + '|' + c.due; if (!engine.has(k)) engine.set(k, []); engine.get(k).push(c);
+  }
   const stmts = [], at = now();
   for (const r of rows) {
     const status = ['won', 'lost', 'open'].includes(r.status) ? r.status : 'open';
@@ -300,8 +306,7 @@ async function importPdDeals(env, me, rows, commit) {
     // (Floyd's, Kush21) has one engine deal per rep, so the rep has to match too, and each engine deal is claimed once.
     if (!d && pipe.blocks && org) {
       const first = n => norm(String(n || '').split(/[\s·]+/)[0]);
-      const cands = (await q(env, "SELECT * FROM crm_deals WHERE org_id=? AND due=? AND key NOT LIKE 'pd:%' AND json_extract(data,'$.pipedriveId') IS NULL", org.id, due).all()).results.map(dealRow)
-        .filter(c => !claimed.has(c.id) && c.pipeline === pipe.key);
+      const cands = (engine.get(org.id + '|' + due) || []).filter(c => !claimed.has(c.id) && c.pipeline === pipe.key);
       // Rep matches first. Failing that, a store with a single (not split) engine deal that week is the same deal under
       // another owner, e.g. a Growth account Mattie works while 5rd still lists the store rep; Pipedrive's owner wins.
       const pick = cands.find(c => c.owner === fields.owner || first(c.ownerName) === first(r.ownerName)) || (cands.length === 1 && !cands[0].role ? cands[0] : null);
