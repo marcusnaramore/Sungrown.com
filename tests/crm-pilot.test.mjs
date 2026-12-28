@@ -384,3 +384,79 @@ test('phone: the CRM menu is one scrolling line, with the market switch first', 
   assert.match(rules, /\.top nav\{[^}]*flex-wrap:nowrap/); assert.match(rules, /\.top nav\{[^}]*overflow-x:auto/);
   assert.match(rules, /\.top nav\{[^}]*width:100%/); assert.match(rules, /\.top nav \.mkt\{[^}]*order:-1/);
 });
+
+/* ---------- Dec 28: Planner books, People sorting, Data tab, live Pipedrive, Dashboard growers ---------- */
+
+test('Planner finds a rep\'s stores when the Users page name differs from the store list, and can plan any store-list book', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep');
+  // The store list says "Sam Example"; the Users page has this person as "Sam · Sales rep".
+  await t.crm('orgs/import', {csv: STORES.replaceAll('Sam · Sales rep', 'Sam Example')}, lead);
+  const p = (await t.crm('planner?rep=rep@demo.example', undefined, rep)).body;
+  assert.equal(p.storeCount, 2);
+  assert.deepEqual(p.books.map(b => [b.name, b.count, b.email]), [['Sam Example', 2, 'rep@demo.example']]);
+  const b = (await t.crm('planner?book=' + encodeURIComponent('Sam Example'), undefined, lead)).body;
+  assert.equal(b.storeCount, 2); assert.equal(b.rep, 'rep@demo.example'); assert.equal(b.repName, 'Sam Example');
+  const none = (await t.crm('planner', undefined, lead)).body; assert.equal(none.storeCount, 0); assert.equal(none.books.length, 1);
+  // Insights use the same books.
+  const ins = (await t.crm('insights?rep=all', undefined, lead)).body.reps.find(r => r.email === 'rep@demo.example');
+  assert.ok(ins, 'rep listed in insights');
+});
+
+test('People: every list shows it can be sorted, and People starts A to Z by name', async () => {
+  const css = await readFile(new URL('../public/crm/crm.css', import.meta.url), 'utf8');
+  assert.match(css, /th\.sorth:not\(\[aria-sort=ascending\]\):not\(\[aria-sort=descending\]\)::after\{content:" \\2195"/);
+  const src = await readFile(new URL('../public/crm/crm.js', import.meta.url), 'utf8');
+  const view = src.slice(src.indexOf('async function peopleView'), src.indexOf('async function personPanel'));
+  assert.match(view, /sorts\['#people:plist'\] = \{c: 0, dir: 1\}/); assert.match(view, /<div class="scroll"><table class="stack"><thead>/);
+});
+
+test('Data tab: every upload and sync lives on one Managers-and-Admins tab, not on Organizations or People', async () => {
+  const src = await readFile(new URL('../public/crm/crm.js', import.meta.url), 'utf8');
+  assert.match(src, /\['data', 'Data'\]/); assert.match(src, /data: dataView/); assert.match(src, /k !== 'data' \|\| me\.can\.admin/);
+  const part = a => src.slice(src.indexOf(a), src.indexOf('\n}\n', src.indexOf(a)));   // one function, to its closing brace
+  const orgs = part('async function orgsView'), ppl = part('async function peopleView'), data = part('async function dataView');
+  for (const call of ["'orgs/import'", "'orders/sync'", "'pipedrive/import'", "'people/import'", 'importSwitches(', 'exportLog(', 'pipedriveLiveBlock(']) {
+    assert.ok(data.includes(call), 'Data has ' + call); assert.ok(!orgs.includes(call) && !ppl.includes(call), 'moved off Organizations/People: ' + call);
+  }
+});
+
+test('Pipedrive live updates: activities added, changed and deleted in Pipedrive arrive through the webhook', async () => {
+  const t = setup({PIPEDRIVE_WEBHOOK_USER: 'hook', PIPEDRIVE_WEBHOOK_PASSWORD: 's3cret-long'}), lead = await t.login('lead'), rep = await t.login('rep');
+  await t.crm('orgs/import', {csv: STORES}, lead);
+  const recent = addDays(today(), -2);
+  await t.crm('pipedrive/import', {kind: 'deals', csv: `Deal - ID,Deal - Title,Deal - Value,Deal - Pipeline,Deal - Stage,Deal - Status,Deal - Owner,Deal - Organization,Deal - Organization ID,Deal - Update time,Deal - Deal created\n821,Alpha,1000,WA - Monthly Orders,1: Working This Week,open,Sam,Alpha Leaf - Fictional,1001,${recent},${recent}`}, lead);
+  const hook = async (payload, auth = 'hook:s3cret-long') => { const r = await crm(new Request('https://preview.example/api/crm/pipedrive/webhook', {method: 'POST', headers: {'content-type': 'application/json', ...(auth ? {authorization: 'Basic ' + btoa(auth)} : {})}, body: JSON.stringify(payload)}), t.env); return {status: r.status, body: await r.json()}; };
+  const v2 = (action, data) => ({meta: {action, entity: 'activity', entity_id: String(data.id), version: '2.0'}, data});
+  assert.equal((await hook(v2('create', {id: 5501}), null)).status, 401);
+  assert.equal((await hook(v2('create', {id: 5501}), 'hook:wrong')).status, 401);
+  assert.equal((await hook(v2('create', {id: 5501, subject: 'Call buyer', type: 'call', done: false, due_date: today(), owner_name: 'Sam', deal_id: 821, org_id: 1001, note: '<p>Ask about Elites</p>'}))).status, 200);
+  let a = t.db.prepare("SELECT * FROM crm_activities WHERE id='pd-5501'").get(); const d = JSON.parse(a.data);
+  assert.equal(a.org_id, 'WA - 1'); assert.ok(a.deal_id); assert.equal(a.done, 0); assert.equal(d.note, 'Ask about Elites'); assert.equal(a.owner, 'rep@demo.example');
+  await hook({meta: {action: 'updated', object: 'activity', id: 5501, v: 1}, current: {id: 5501, subject: 'Call buyer', type: 'call', done: true, due_date: today(), marked_as_done_time: today() + ' 17:00:00', owner_name: 'Sam', deal_id: 821, org_id: 1001, note: 'Approved'}});
+  a = t.db.prepare("SELECT * FROM crm_activities WHERE id='pd-5501'").get(); assert.equal(a.done, 1); assert.equal(JSON.parse(a.data).note, 'Approved');
+  // Edited in the CRM: a later Pipedrive change or delete doesn't touch it.
+  await t.crm('activity', {id: 'pd-5501', note: 'Approved, 3 cases'}, rep);
+  await hook(v2('change', {id: 5501, subject: 'Call buyer', type: 'call', done: false, due_date: today(), owner_name: 'Sam', note: 'reopened'}));
+  await hook(v2('delete', {id: 5501}));
+  a = t.db.prepare("SELECT * FROM crm_activities WHERE id='pd-5501'").get(); assert.equal(JSON.parse(a.data).note, 'Approved, 3 cases'); assert.equal(a.done, 1);
+  // A new one, then deleted in Pipedrive.
+  await hook(v2('create', {id: 5502, subject: 'Visit', type: 'meeting', done: false, due_date: today(), owner_name: 'Sam', org_id: 1002}));
+  assert.ok(t.db.prepare("SELECT id FROM crm_activities WHERE id='pd-5502'").get());
+  await hook(v2('delete', {id: 5502}));
+  assert.equal(t.db.prepare("SELECT id FROM crm_activities WHERE id='pd-5502'").get(), undefined);
+  // Switched off at cutover: ignored. Deals are ignored here.
+  await t.crm('settings/imports', {kind: 'pipedrive', off: true}, lead);
+  assert.match((await hook(v2('create', {id: 5503, subject: 'x', due_date: today()}))).body.ignored, /off/);
+  assert.equal(t.db.prepare("SELECT id FROM crm_activities WHERE id='pd-5503'").get(), undefined);
+  assert.equal((await hook({meta: {action: 'create', entity: 'deal'}, data: {id: 1}})).body.ignored, 'not an activity');
+  const live = (await t.crm('me', undefined, lead)).body; assert.equal(live.pipedriveLiveReady, true); assert.ok(live.pipedriveLive.count >= 5);
+});
+
+test('Dashboard: biggest growers (new stores included) come before biggest declines', async () => {
+  const {movers} = await import('../public/crm/views.js');
+  const rows = [{id: 'a', r90: 5000, rp90: 1000}, {id: 'b', r90: 900, rp90: 4000}, {id: 'c', r90: 2500, rp90: 0}, {id: 'd', r90: 100, rp90: 150}, {id: 'e', r90: 0, rp90: 0}];
+  const m = movers(rows, 10);
+  assert.deepEqual(m.growers.map(r => r.id), ['a', 'c']); assert.deepEqual(m.drops.map(r => r.id), ['b', 'd']);
+  const src = await readFile(new URL('../public/crm/crm.js', import.meta.url), 'utf8');
+  assert.ok(src.indexOf('Biggest growers') > 0 && src.indexOf('Biggest growers') < src.indexOf('<h2 style="margin:0">Biggest declines'));
+});

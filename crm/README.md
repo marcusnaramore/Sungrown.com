@@ -221,3 +221,18 @@ per rep. Rule-based; an AI version can come later.
   rep insights go only to `CONTACT_ROLES`, because reps type phone numbers and emails into them. Others still see the
   activities, topics and counts.
 - **Phone menu:** under 820px wide the CRM menu is one line that scrolls sideways, with the NJ / WA / All switch first.
+
+## Dec 28
+- **Data tab** (`#data`, Managers and Admins): a status table for every source (WA orders from BigQuery, order uploads,
+  store list, people, Pipedrive deals and activities, Pipedrive live), the import switches, every upload and sync button,
+  and the export log. Organizations and People no longer hold imports.
+- **Pipedrive live updates:** `POST /api/crm/pipedrive/webhook` (HTTP Basic, `PIPEDRIVE_WEBHOOK_USER` /
+  `PIPEDRIVE_WEBHOOK_PASSWORD`). Pipedrive's activity webhook (v1 or v2) adds, changes or deletes that one activity with
+  the import's rules: activities edited here are never overwritten or deleted, done ones older than 180 days are skipped,
+  nothing happens while Pipedrive imports are off. Owner names come from the webhook, or from Pipedrive's users list when
+  `PIPEDRIVE_API_TOKEN` is set (cached a day). Status in `pipedrive-live`.
+- **Planner books:** a rep's book is the stores whose Rep Name matches them by full name, a first name only they have, or
+  their email's first part (`ownerMatcher`); insights use the same. `?book=<Rep Name>` plans any store-list rep; the page
+  lists those under "Reps in the store list" and explains an empty book.
+- **Sorting:** every sortable header shows a faint ↕; People starts A to Z by name.
+- **Dashboard:** Biggest growers (dollar gain, new stores included) above Biggest declines.

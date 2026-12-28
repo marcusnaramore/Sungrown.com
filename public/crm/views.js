@@ -39,3 +39,13 @@ export function filterDrawer(inner, active = 0, open = false) {
 export function foldable(title, inner, open = false, cls = '') {
   return `<details class="fold ${cls}"${open ? ' open' : ''}><summary><h3>${esc(title)}</h3></summary>${inner}</details>`;
 }
+
+// Dashboard: the stores with the biggest dollar change, last 90 days vs the 90 before. New stores (nothing in the prior
+// 90) count as growers.
+export function movers(rows, n = 10) {
+  const gain = r => (r.r90 || 0) - (r.rp90 || 0);
+  return {
+    growers: rows.filter(r => gain(r) > 0).sort((a, b) => gain(b) - gain(a)).slice(0, n),
+    drops: rows.filter(r => r.rp90 > 0 && gain(r) < 0).sort((a, b) => gain(a) - gain(b)).slice(0, n),
+  };
+}

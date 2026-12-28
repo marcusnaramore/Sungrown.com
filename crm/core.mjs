@@ -6,7 +6,7 @@ import {readSheetTab, matchSpecialist} from '../vmi/plan.mjs';
 import {SCHEMA as VMI_SCHEMA} from '../vmi/core.mjs';
 import {csvRows, parseStores, parseOrders, parsePeople} from './import.mjs';
 import {writeSheetTab} from '../vmi/plan.mjs';
-import {parseDealsCsv, parseActivitiesCsv, pullPipedrive, DEAL_DAYS, ACTIVITY_DAYS} from './pipedrive.mjs';
+import {parseDealsCsv, parseActivitiesCsv, pullPipedrive, DEAL_DAYS, ACTIVITY_DAYS, plainNote as plainNoteText} from './pipedrive.mjs';
 import {buildBlock, mondayOf, addDays, isoWeek, blockMondays, norm} from './engine.mjs';
 import {plan, repInsights, repStats, median, learnings, activityCounts} from './insights.mjs';
 import {bigQuery} from '../performance/auto.mjs';
@@ -390,9 +390,15 @@ async function ownerMatcher(env) {
   return name => {
     if (!name) return null;
     const full = staff.find(p => norm(p.name) === norm(name) || norm(p.name.split('·')[0]) === norm(name)); if (full) return full;
-    const f = staff.filter(p => first(p.name) === first(name)); return f.length === 1 ? f[0] : null;
+    const f = staff.filter(p => first(p.name) === first(name)); if (f.length === 1) return f[0];
+    // A Users-page entry with no name (or just an email) still matches by the email's first part: tyler@ is Tyler.
+    const local = p => norm(p.email.split('@')[0]), e = staff.filter(p => local(p) && (local(p) === first(name) || local(p) === norm(name)));
+    return f.length === 0 && e.length === 1 ? e[0] : null;
   };
 }
+// A rep's book: the stores whose "Rep Name" in the store list matches that person (full name, a first name only they
+// have, or their email's first part), so "Tyler" on the Users page still finds "Tyler Clevett"'s stores.
+async function bookMatcher(env) { const m = await ownerMatcher(env); const cache = new Map(); return (storeRep, email) => { const k = norm(storeRep); if (!cache.has(k)) cache.set(k, m(storeRep)?.email || null); return !!email && cache.get(k) === email; }; }
 const stageFor = r => {
   if (r.stageId) { const s = STAGES.find(x => String(x[2]) === String(r.stageId)); if (s) return s; }
   const p = PIPELINES.find(x => norm(x.name) === norm(r.pipelineName));
@@ -497,6 +503,46 @@ async function importPdActivities(env, me, rows, commit, {strict = false} = {}) 
   }
   if (commit) { for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100)); }
   return out;
+}
+/* ---------- Pipedrive live updates (webhook) ---------- */
+// Pipedrive calls POST /api/crm/pipedrive/webhook each time an activity is added, changed or deleted (set up under
+// Pipedrive → Settings → Tools and apps → Webhooks, with the HTTP username and password in PIPEDRIVE_WEBHOOK_USER and
+// PIPEDRIVE_WEBHOOK_PASSWORD). Each call updates that one activity with the same rules as the import: an activity edited
+// here is never overwritten or deleted, done activities older than the import window are skipped, and nothing happens
+// while Pipedrive imports are switched off. Handles both webhook versions (v1 "current", v2 "data").
+const sameText = (a, b) => { const x = new TextEncoder().encode(String(a)), y = new TextEncoder().encode(String(b)); let d = x.length ^ y.length; for (let i = 0; i < Math.max(x.length, y.length); i++) d |= (x[i] || 0) ^ (y[i] || 0); return d === 0; };
+async function pdUserName(env, id) {
+  if (!id) return '';
+  const cache = await setting(env, 'pipedrive-users', null);
+  if (cache && cache.names[id] !== undefined && Date.now() - Date.parse(cache.at) < 864e5) return cache.names[id];
+  if (!env.PIPEDRIVE_API_TOKEN) return cache?.names?.[id] || '';
+  try {
+    const r = await (env.PIPEDRIVE_FETCH || fetch)(`https://${env.PIPEDRIVE_DOMAIN || 'sungrown'}.pipedrive.com/api/v1/users`, {headers: {'x-api-token': env.PIPEDRIVE_API_TOKEN, accept: 'application/json'}});
+    const names = Object.fromEntries(((await r.json()).data || []).map(u => [String(u.id), u.name || '']));
+    await setSetting(env, 'pipedrive-users', {at: now(), names}); return names[id] || '';
+  } catch { return cache?.names?.[id] || ''; }
+}
+async function pipedriveWebhook(req, env) {
+  if (!env.PIPEDRIVE_WEBHOOK_USER || !env.PIPEDRIVE_WEBHOOK_PASSWORD) fail('Pipedrive live updates are not set up.', 404);
+  const [user, ...pw] = atob(String(req.headers.get('authorization') || '').replace(/^Basic\s+/i, '') || '').split(':');
+  if (!sameText(user, env.PIPEDRIVE_WEBHOOK_USER) || !sameText(pw.join(':'), env.PIPEDRIVE_WEBHOOK_PASSWORD)) fail('Not allowed.', 401);
+  const raw = await req.text(); if (raw.length > 200000) fail('Too large.', 413);
+  let b; try { b = JSON.parse(raw); } catch { fail('Invalid request.'); }
+  const m = b.meta || {}, entity = m.entity || m.object, action = String(m.action || '').replace(/^added$/, 'create').replace(/^updated$/, 'change').replace(/^deleted$/, 'delete');
+  if (entity !== 'activity') return {ignored: 'not an activity'};
+  if ((await setting(env, 'imports-off', {})).pipedrive) return {ignored: 'Pipedrive imports are turned off'};
+  const a = b.data || b.current || b.previous || {}, pdId = String(a.id || m.entity_id || m.id || '');
+  if (!/^\d+$/.test(pdId)) fail('No activity id.');
+  const id = 'pd-' + pdId, live = await setting(env, 'pipedrive-live', {count: 0}), mark = r => setSetting(env, 'pipedrive-live', {at: now(), count: (live.count || 0) + 1, last: `${action} activity ${pdId}`, ...r});
+  if (action === 'delete') {
+    await q(env, "DELETE FROM crm_activities WHERE id=? AND json_extract(data,'$.appEdited') IS NULL", id).run();
+    await mark({}); return {ok: true, deleted: id};
+  }
+  const ownerName = a.owner_name || await pdUserName(env, String(a.owner_id || a.user_id || ''));
+  const row = {pdId, subject: a.subject || '', type: a.type || '', done: a.done === true || a.done === 1 || a.done === '1', due: String(a.due_date || '').slice(0, 10), doneAt: String(a.marked_as_done_time || '').slice(0, 10),
+    note: plainNoteText(a.note), ownerName, dealPdId: String(a.deal_id || ''), orgPdId: String(a.org_id || ''), personPdId: String(a.person_id || ''), orgName: a.org_name || '', outcome: '', created: String(a.add_time || '').slice(0, 10)};
+  const res = await importPdActivities(env, {name: 'Pipedrive live'}, [row], true, {strict: false});
+  await mark({}); return {ok: true, id, skipped: res.older ? 'older than the import window' : undefined};
 }
 const IMPORT_PART = 1000;
 async function pipedriveImport(env, me, b, commit) {
@@ -653,10 +699,11 @@ export async function handle(req, env) {
   try {
     const url = new URL(req.url), path = url.pathname.replace(/^\/api\/crm\/?/, '').replace(/\/$/, '');
     if (!env.RETURNS_DB) fail('CRM storage is not configured.', 503);
-    if (!['GET', 'HEAD'].includes(req.method)) { if (req.headers.get('origin') !== url.origin) fail('Request origin is not allowed.', 403); if (Number(req.headers.get('content-length') || 0) > 6500000) fail('Upload too large.', 413); }
+    if (!['GET', 'HEAD'].includes(req.method)) { if (path !== 'pipedrive/webhook' && req.headers.get('origin') !== url.origin) fail('Request origin is not allowed.', 403); if (Number(req.headers.get('content-length') || 0) > 6500000) fail('Upload too large.', 413); }
     const body = async () => { const raw = await req.text(); if (raw.length > 6500000) fail('Upload too large.', 413); try { return JSON.parse(raw || '{}'); } catch { fail('Invalid request.'); } };
     await ensure(env);
     if (path === 'config') return json({mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live', google: !!env.GOOGLE_CLIENT_ID});
+    if (path === 'pipedrive/webhook' && req.method === 'POST') return json(await pipedriveWebhook(req, env));
 
     const s = await staffSession(req, env);
     const roles = rolesOf(s);
@@ -676,7 +723,7 @@ export async function handle(req, env) {
     const logExport = (kind, title, n) => q(env, 'INSERT INTO crm_exports VALUES(?,?,?,?,?,?,?)', uid(), now(), me.email, clean(me.name, 120), kind, clean(title, 120), n).run();
     const G = req.method === 'GET', P = req.method === 'POST';
 
-    if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, sheetExport: !!(env.CRM_EXPORT_SHEET_ID && (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY)), pipedriveImport: noList(await setting(env, 'pipedrive-import', null)), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
+    if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, sheetExport: !!(env.CRM_EXPORT_SHEET_ID && (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY)), pipedriveImport: noList(await setting(env, 'pipedrive-import', null)), pipedriveLive: await setting(env, 'pipedrive-live', null), pipedriveLiveReady: !!(env.PIPEDRIVE_WEBHOOK_USER && env.PIPEDRIVE_WEBHOOK_PASSWORD), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
       lastRun: await setting(env, 'last-run', null), storesImport: noList(await setting(env, 'stores-import', null)), ordersImport: await setting(env, 'orders-import', null), ordersSync: await setting(env, 'orders-sync', null), bigQuery: !!(env.GOOGLE_SA_KEY || env.VMI_PLAN_SERVICE_ACCOUNT), peopleImport: noList(await setting(env, 'people-import', null))});
     if (path === 'demo-seed' && P) { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
     if (path === 'people' && G) {
@@ -872,15 +919,20 @@ export async function handle(req, env) {
 
     /* Activity Planner and rep insights (rule-based; see crm/insights.mjs) */
     if (path === 'planner' && G) {
-      const rep = clean(url.searchParams.get('rep'), 254) || me.email, wk = url.searchParams.get('week');
-      const week = mondayOf(isDate(wk) ? wk : today()), name = await repNameFor(env, rep), types = await setting(env, 'planner-weeks', {});
-      const {stores} = await storeBook(env);
-      const weekActs = (await q(env, 'SELECT * FROM crm_activities WHERE owner=? AND due>=? AND due<=?', rep, week, addDays(week, 6)).all()).results.map(activityRow);
+      // ?rep=<email> plans for a person; ?book=<name> plans for a "Rep Name" straight from the store list.
+      const wk = url.searchParams.get('week'), bookName = clean(url.searchParams.get('book'), 120);
+      const week = mondayOf(isDate(wk) ? wk : today()), types = await setting(env, 'planner-weeks', {});
+      const {stores} = await storeBook(env), match = await ownerMatcher(env), inBook = await bookMatcher(env);
+      const books = [...stores.reduce((m, s) => s.rep ? m.set(s.rep, (m.get(s.rep) || 0) + 1) : m, new Map())].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({name, count, email: match(name)?.email || null}));
+      let rep, name, mine;
+      if (bookName) { rep = match(bookName)?.email || null; name = bookName; mine = stores.filter(s => norm(s.rep) === norm(bookName)); }
+      else { rep = clean(url.searchParams.get('rep'), 254) || me.email; name = await repNameFor(env, rep); mine = stores.filter(s => norm(s.rep) === norm(name) || inBook(s.rep, rep)); }
+      const weekActs = rep ? (await q(env, 'SELECT * FROM crm_activities WHERE owner=? AND due>=? AND due<=?', rep, week, addDays(week, 6)).all()).results.map(activityRow) : [];
       const touched = new Map((await q(env, 'SELECT org_id, MAX(due) d FROM crm_activities WHERE done=1 AND org_id IS NOT NULL AND due>=? GROUP BY org_id', addDays(today(), -60)).all()).results.map(r => [r.org_id, r.d]));
-      return json({rep, repName: name, ...plan({stores: stores.filter(s => norm(s.rep) === norm(name)), weekStart: week, weekType: types[rep + '|' + week] || 'field', weekActs, touched, asOf: today()})});
+      return json({rep, book: bookName || null, repName: name, storeCount: mine.length, books, ...plan({stores: mine, weekStart: week, weekType: types[(rep || 'book:' + bookName) + '|' + week] || 'field', weekActs, touched, asOf: today()})});
     }
     if (path === 'planner/week' && P) {
-      need('work'); const b = await body(), rep = clean(b.rep, 254) || me.email; if (rep !== me.email) need('admin');
+      need('work'); const b = await body(), rep = b.book ? 'book:' + clean(b.book, 120) : clean(b.rep, 254) || me.email; if (rep !== me.email) need('admin');
       const week = mondayOf(isDate(b.week) ? b.week : today()), t = await setting(env, 'planner-weeks', {});
       t[rep + '|' + week] = b.type === 'followup' ? 'followup' : 'field';
       for (const k of Object.keys(t)) if (k.split('|')[1] < addDays(today(), -120)) delete t[k];
@@ -895,7 +947,8 @@ export async function handle(req, env) {
       const acts = (await q(env, 'SELECT * FROM crm_activities WHERE (due>=? OR done=0)', from).all()).results.map(activityRow).map(a => ({...a, orgName: nameOf.get(a.orgId) || ''}));
       const orders = (await q(env, `SELECT org_id orgId,date,total FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND date>=? AND ${LIVE}`, addDays(from, -1)).all()).results.map(o => ({...o, orgName: nameOf.get(o.orgId) || ''}));
       const won = (await q(env, 'SELECT * FROM crm_deals WHERE updated>=?', week).all()).results.map(dealRow).filter(d => isWon(d.stage) && String(d.approvedAt || d.closedAt || d.pdUpdated || d.stageAt || '').slice(0, 10) >= week && String(d.approvedAt || d.closedAt || d.pdUpdated || d.stageAt || '').slice(0, 10) <= addDays(week, 6));
-      const book = name => stores.filter(s => norm(s.rep) === norm(name));
+      const inBook = await bookMatcher(env), emailOf = new Map(reps.map(r => [r.name, r.email]));
+      const book = name => stores.filter(s => norm(s.rep) === norm(name) || inBook(s.rep, emailOf.get(name)));
       const ordersOf = list => { const ids = new Set(list.map(s => s.id)); return orders.filter(o => ids.has(o.orgId)); };
       const actsOf = email => acts.filter(a => a.owner === email);
       const stats = reps.map(r => repStats(actsOf(r.email).filter(a => a.done), ordersOf(book(r.name)), asOf));

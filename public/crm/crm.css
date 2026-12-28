@@ -158,3 +158,5 @@ table.conflicts td:first-child,table.conflicts th:first-child{width:7em}
   .top nav .mkt{order:-1;flex:none;margin:0 6px 0 0;align-self:center}
   .top .who{margin-left:auto}
 }
+/* Every sortable header shows it can be sorted (People, Organizations and the rest) */
+th.sorth:not([aria-sort=ascending]):not([aria-sort=descending])::after{content:" \2195";opacity:.35;font-size:.9em}
