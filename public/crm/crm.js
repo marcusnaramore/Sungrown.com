@@ -40,7 +40,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(
 async function start() {
   let cfg = {}; try { cfg = await api('config'); } catch {}
   try { meta = await api('me'); me = meta.staff; } catch (e) { me = null; return signin(cfg, e.status === 403 ? e.message : ''); }
-  who.innerHTML = `<span>${esc(me.name)}${me.can.work ? '' : ' · view only'}</span><a href="/vmi/team/">VMI</a><button id="out">Sign out</button>`;
+  who.innerHTML = `<span>${esc(me.name)}${me.can.work ? '' : ' · view only'}</span><details class="tools"><summary>Tools</summary><div>${TOOLS.map(([h, l]) => `<a href="${h}">${esc(l)}</a>`).join('')}${me.can.admin ? '<a href="/admin/users/">Users</a>' : ''}</div></details><button id="out">Sign out</button>`;
   $('#out').onclick = guard(async () => { await fetch('/api/returns/logout', {method: 'POST', headers: {'x-csrf-token': me.csrf}, credentials: 'same-origin'}); me = null; start(); });
   people = await api('people');
   blocks = (await api('blocks')).blocks;
@@ -72,7 +72,9 @@ function signin(cfg, msg) {
 // Master market switch: NJ, WA or All. Every list, board, the dashboard and the lead engine follow it.
 let market = sessionStorage.getItem('crm-market') || 'All';
 const inMarket = m => market === 'All' || m === market;
-const VIEWS = [['deals', 'Deals'], ['dashboard', 'Dashboard'], ['planner', 'Planner'], ['engine', 'Lead engine'], ['orgs', 'Organizations'], ['people', 'People'], ['activities', 'Activities'], ['analytics', 'Analytics']];
+const VIEWS = [['deals', 'Deals'], ['dashboard', 'Dashboard'], ['planner', 'Planner'], ['engine', 'Lead engine'], ['orgs', 'Organizations'], ['people', 'People'], ['activities', 'Activities'], ['analytics', 'Analytics'], ['help', 'Help']];
+// The other staff tools, linked from every CRM page.
+const TOOLS = [['/vmi/team/', 'VMI'], ['/performance/', 'Performance'], ['/support/team/', 'Returns & support'], ['/academy/', 'Academy']];
 function route() {
   if (!me) return;
   const v = (location.hash.slice(1) || 'deals').split('/')[0];
@@ -80,7 +82,7 @@ function route() {
     + `<span class="mkt" role="group" aria-label="Market">${['NJ', 'WA', 'All'].map(m => `<button data-mkt="${m}" class="${m === market ? 'on' : ''}" aria-pressed="${m === market}">${m}</button>`).join('')}</span>`;
   nav.querySelectorAll('[data-mkt]').forEach(b => b.onclick = () => { market = b.dataset.mkt; try { sessionStorage.setItem('crm-market', market); } catch {} route(); });
   closeDrawer();
-  const go = {deals: dealsView, dashboard: dashboardView, planner: plannerView, engine: engineView, orgs: orgsView, store: storeView, people: peopleView, activities: activitiesView, analytics: analyticsView}[v] || dealsView;
+  const go = {deals: dealsView, dashboard: dashboardView, planner: plannerView, engine: engineView, orgs: orgsView, store: storeView, people: peopleView, activities: activitiesView, analytics: analyticsView, help: helpView}[v] || dealsView;
   guard(go)();
 }
 addEventListener('hashchange', route);
@@ -674,6 +676,28 @@ async function storeView() {
   $('#sedit').onclick = guard(() => orgPanel(o.id));
   app.querySelectorAll('[data-deal]').forEach(a => a.onclick = guard(e => { e.preventDefault(); dealPanel(a.dataset.deal); }));
   app.querySelectorAll('[data-person]').forEach(a => a.onclick = guard(e => { e.preventDefault(); personPanel(a.dataset.person); }));
+}
+
+/* ---------- Help ---------- */
+function helpView() {
+  const can = me.can;
+  app.innerHTML = `<div class="head"><div><h1>Help</h1><p class="meta">How the CRM works, in short. Questions or something wrong: tell Marcus.</p></div></div>
+  <div class="cols"><div class="section">
+    <h2>Every day</h2>
+    <ul class="feed"><li><b>Deals</b>: your board for this 4-week block. Tap a deal, then <b>Call</b>, <b>Visit</b> or <b>Sample</b> to log it in two taps. Move the deal along as the buyer answers.</li>
+    <li><b>Planner</b>: who to call, visit and meet this week (60 calls, 17 or 5 visits, 5 meetings), from your recovers, win-backs, growing and declining stores. <b>Add</b> puts one on your list.</li>
+    <li><b>Activities</b>: what's due and overdue, and your week's insights and coaching tips.</li>
+    <li><b>Organizations</b>: every store. Tap one for its page: activity in the last 30 and 90 days, key learnings from notes, people, deals and orders.</li></ul>
+    <h2>On a phone</h2>
+    <ul class="feed"><li>Tap a phone number to call, <b>Text</b> to send a text, an email to write one.</li><li>Board filters are behind the <b>Filters</b> button; a deal's fields are under <b>Deal details</b>.</li></ul>
+  </div><div class="section">
+    <h2>Where the numbers come from</h2>
+    <ul class="feed"><li><b>Orders</b>: WA orders come from BigQuery (Cultivera's Order Summary) once a day, when someone first opens the CRM. Each sync replaces the last 120 days, so changed and deleted orders are corrected. Cancelled orders never count. NJ orders are uploaded.</li>
+    <li><b>Stores and contacts</b>: edited here. Once you change a store, contact or deal here, an import can only fill blanks; anything it disagrees with is listed for a Manager to check. Each store and contact has an <b>Edit history</b>.</li></ul>
+    <h2>Who can do what</h2>
+    <ul class="feed"><li><b>Sales</b>: work deals, log activities, edit contacts, export.</li><li><b>Managers and Admins</b>: also edit stores, run imports and the lead engine, and see the export log.</li><li><b>VMI specialists</b>: see everything including buyer emails and phones; no editing or exports.</li><li><b>Everyone else</b> (view only, other teams): see the CRM without buyer emails or phones.</li></ul>
+    <p class="meta">You are: ${esc(me.name)} · ${can.admin ? 'Manager / Admin' : can.work ? 'Sales' : can.contacts ? 'VMI specialist' : 'view only'}.</p>
+  </div></div>`;
 }
 
 /* ---------- Activity Planner ---------- */

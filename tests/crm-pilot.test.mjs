@@ -213,3 +213,25 @@ test('buyer emails and phones: Sales, Managers, Admins and VMI see them; exports
   const log = (await t.crm('exports', undefined, lead)).body.exports;
   assert.deepEqual(log.map(e => [e.who, e.kind, e.title, e.rows]), [['Sam · Sales rep', 'csv', 'People', 1]]);
 });
+
+/* ---------- Smaller items that touch the CRM ---------- */
+
+test('the /crm/ page gets the same page protections as /performance/ and returns', async () => {
+  const h = await readFile(new URL('../public/_headers', import.meta.url), 'utf8');
+  const block = path => { const i = h.split('\n').findIndex(l => l.trim() === path); assert.ok(i >= 0, path + ' has no block'); const out = []; for (const l of h.split('\n').slice(i + 1)) { if (!/^\s/.test(l)) break; out.push(l.trim()); } return out; };
+  const crm = block('/crm/*');
+  assert.deepEqual(crm, block('/performance/*'));
+  assert.ok(crm.some(l => /frame-ancestors 'none'/.test(l)) && crm.includes('Cache-Control: no-store') && crm.includes('X-Robots-Tag: noindex, nofollow'));
+});
+
+test('Google Sheets export without a service account says so plainly instead of a generic error', async () => {
+  const t = setup({CRM_EXPORT_SHEET_ID: 'sheet-id'}), lead = await t.login('lead');
+  const r = await t.crm('export/sheet', {title: 'Organizations', rows: [['a'], ['b']]}, lead);
+  assert.equal(r.status, 409); assert.match(r.body.error, /No Google service account/);
+});
+
+test('the CRM has a Help tab and its menu links to the other staff tools', async () => {
+  const src = await readFile(new URL('../public/crm/crm.js', import.meta.url), 'utf8');
+  assert.match(src, /\['help', 'Help'\]/); assert.match(src, /help: helpView/);
+  for (const link of ['/vmi/team/', '/performance/', '/support/team/', '/academy/']) assert.ok(src.includes(`['${link}', `), link);
+});
