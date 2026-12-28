@@ -8,6 +8,7 @@ import {csvRows, parseStores, parseOrders, parsePeople} from './import.mjs';
 import {writeSheetTab} from '../vmi/plan.mjs';
 import {parseDealsCsv, parseActivitiesCsv, pullPipedrive, DEAL_DAYS, ACTIVITY_DAYS} from './pipedrive.mjs';
 import {buildBlock, mondayOf, addDays, isoWeek, blockMondays, norm} from './engine.mjs';
+import {plan, repInsights, repStats, median, learnings, activityCounts} from './insights.mjs';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow'}});
 function fail(message, status = 400) { throw Object.assign(new Error(message), {status}); }
@@ -432,6 +433,12 @@ async function personDetail(env, id) {
   return {person: p, org, activities, deals};
 }
 
+// Each store with its cadence status plus the evergreen fields the planner needs.
+async function storeBook(env) {
+  const {asOf, rows} = await cadenceData(env), extra = new Map((await allOrgs(env)).map(o => [o.id, o]));
+  return {asOf, stores: rows.map(r => { const o = extra.get(r.id) || {}; return {...r, route: o.route || '', city: o.city || '', cadence: Number(o.cadence) || 0, storeClass: classOf(o)}; })};
+}
+const repNameFor = async (env, email) => ((await staffDirectory(env))[email] || {}).name || String(email).replace(/^pipedrive:/, '');
 async function orgDetail(env, id) {
   const r = await q(env, 'SELECT * FROM crm_orgs WHERE id=?', id).first(); if (!r) fail('Organization not found.', 404);
   const org = orgRow(r);
@@ -442,7 +449,11 @@ async function orgDetail(env, id) {
   const deals = (await q(env, `SELECT * FROM crm_deals WHERE org_id IN (${marks}) ORDER BY due DESC LIMIT 40`, ...ids).all()).results.map(dealRow).map(dealView);
   const activities = (await q(env, `SELECT * FROM crm_activities WHERE org_id IN (${marks}) ORDER BY COALESCE(due,created) DESC LIMIT 40`, ...ids).all()).results.map(activityRow);
   const people = (await q(env, `SELECT * FROM crm_people WHERE org_id IN (${marks}) ORDER BY name`, ...ids).all()).results.map(personRow).filter(p => !p.archived);
-  return {org: {...org, classNow: classOf(org)}, members, orders, deals, activities, people};
+  // The store page: calls, visits, meetings and samples over 30 / 90 days, and what the last 30 days of notes say.
+  const asOf = today(), d30 = addDays(asOf, -30);
+  const recent = (await q(env, `SELECT * FROM crm_activities WHERE org_id IN (${marks}) AND done=1 AND COALESCE(due,substr(created,1,10))>?`, ...ids, addDays(asOf, -90)).all()).results.map(activityRow);
+  const notes = learnings(recent.filter(a => (a.due || '') > d30), 5);
+  return {org: {...org, classNow: classOf(org)}, members, orders, deals, activities, people, counts: activityCounts(recent, asOf), notes};
 }
 const activityRow = r => ({id: r.id, dealId: r.deal_id, orgId: r.org_id, due: r.due, done: !!r.done, owner: r.owner, ...JSON.parse(r.data), created: r.created});
 
@@ -669,6 +680,44 @@ export async function handle(req, env) {
     if ((path === 'people/preview' || path === 'people/import') && P) { need('admin'); return json(await importPeople(env, me, await body(), path === 'people/import')); }
 
     if ((path === 'pipedrive/preview' || path === 'pipedrive/import') && P) { need('admin'); return json(await pipedriveImport(env, me, await body(), path === 'pipedrive/import')); }
+
+    /* Activity Planner and rep insights (rule-based; see crm/insights.mjs) */
+    if (path === 'planner' && G) {
+      const rep = clean(url.searchParams.get('rep'), 254) || me.email, wk = url.searchParams.get('week');
+      const week = mondayOf(isDate(wk) ? wk : today()), name = await repNameFor(env, rep), types = await setting(env, 'planner-weeks', {});
+      const {stores} = await storeBook(env);
+      const weekActs = (await q(env, 'SELECT * FROM crm_activities WHERE owner=? AND due>=? AND due<=?', rep, week, addDays(week, 6)).all()).results.map(activityRow);
+      const touched = new Map((await q(env, 'SELECT org_id, MAX(due) d FROM crm_activities WHERE done=1 AND org_id IS NOT NULL AND due>=? GROUP BY org_id', addDays(today(), -60)).all()).results.map(r => [r.org_id, r.d]));
+      return json({rep, repName: name, ...plan({stores: stores.filter(s => norm(s.rep) === norm(name)), weekStart: week, weekType: types[rep + '|' + week] || 'field', weekActs, touched, asOf: today()})});
+    }
+    if (path === 'planner/week' && P) {
+      need('work'); const b = await body(), rep = clean(b.rep, 254) || me.email; if (rep !== me.email) need('admin');
+      const week = mondayOf(isDate(b.week) ? b.week : today()), t = await setting(env, 'planner-weeks', {});
+      t[rep + '|' + week] = b.type === 'followup' ? 'followup' : 'field';
+      for (const k of Object.keys(t)) if (k.split('|')[1] < addDays(today(), -120)) delete t[k];
+      await setSetting(env, 'planner-weeks', t); return json({ok: true});
+    }
+    if (path === 'insights' && G) {
+      const wk = url.searchParams.get('week'), week = mondayOf(isDate(wk) ? wk : today()), asOf = today();
+      const from = [addDays(asOf, -42), week].sort()[0];
+      const {stores} = await storeBook(env), nameOf = new Map((await allOrgs(env)).map(o => [o.id, o.name]));
+      const dir = await staffDirectory(env);
+      const reps = Object.entries(dir).filter(([, m]) => rolesOf(m).some(r => WORK_ROLES.includes(r))).map(([email, m]) => ({email, name: m.name || email}));
+      const acts = (await q(env, 'SELECT * FROM crm_activities WHERE (due>=? OR done=0)', from).all()).results.map(activityRow).map(a => ({...a, orgName: nameOf.get(a.orgId) || ''}));
+      const orders = (await q(env, 'SELECT org_id orgId,date,total FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND date>=?', addDays(from, -1)).all()).results.map(o => ({...o, orgName: nameOf.get(o.orgId) || ''}));
+      const won = (await q(env, 'SELECT * FROM crm_deals WHERE updated>=?', week).all()).results.map(dealRow).filter(d => isWon(d.stage) && String(d.approvedAt || d.closedAt || d.pdUpdated || d.stageAt || '').slice(0, 10) >= week && String(d.approvedAt || d.closedAt || d.pdUpdated || d.stageAt || '').slice(0, 10) <= addDays(week, 6));
+      const book = name => stores.filter(s => norm(s.rep) === norm(name));
+      const ordersOf = list => { const ids = new Set(list.map(s => s.id)); return orders.filter(o => ids.has(o.orgId)); };
+      const actsOf = email => acts.filter(a => a.owner === email);
+      const stats = reps.map(r => repStats(actsOf(r.email).filter(a => a.done), ordersOf(book(r.name)), asOf));
+      const team = {reach: median(stats.map(s => s.reach)), convCall: median(stats.map(s => s.convCall)), convVisit: median(stats.map(s => s.convVisit)), insight: median(stats.map(s => s.insight))};
+      const types = await setting(env, 'planner-weeks', {});
+      const one = r => repInsights({acts: actsOf(r.email), orders: ordersOf(book(r.name)), won: won.filter(d => d.owner === r.email), weekStart: week, weekType: types[r.email + '|' + week] || 'field', team, asOf, stores: book(r.name)});
+      const who = url.searchParams.get('rep') || me.email;
+      if (who === 'all') return json({week, team, reps: reps.map(r => ({...r, ...one(r)})).filter(r => r.counts.call + r.counts.visit + r.counts.meeting + r.counts.sample > 0 || book(r.name).length)});
+      const r = reps.find(x => x.email === who) || {email: who, name: await repNameFor(env, who)};
+      return json({week, team, rep: r.email, repName: r.name, ...one(r)});
+    }
 
     /* activities */
     if (path === 'activities' && G) {

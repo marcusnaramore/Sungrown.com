@@ -59,15 +59,15 @@ function signin(cfg, msg) {
 // Master market switch: NJ, WA or All. Every list, board, the dashboard and the lead engine follow it.
 let market = sessionStorage.getItem('crm-market') || 'All';
 const inMarket = m => market === 'All' || m === market;
-const VIEWS = [['deals', 'Deals'], ['dashboard', 'Dashboard'], ['engine', 'Lead engine'], ['orgs', 'Organizations'], ['people', 'People'], ['activities', 'Activities'], ['analytics', 'Analytics']];
+const VIEWS = [['deals', 'Deals'], ['dashboard', 'Dashboard'], ['planner', 'Planner'], ['engine', 'Lead engine'], ['orgs', 'Organizations'], ['people', 'People'], ['activities', 'Activities'], ['analytics', 'Analytics']];
 function route() {
   if (!me) return;
   const v = (location.hash.slice(1) || 'deals').split('/')[0];
-  nav.innerHTML = VIEWS.map(([k, l]) => `<a href="#${k}" class="${k === v ? 'on' : ''}">${l}</a>`).join('')
+  nav.innerHTML = VIEWS.map(([k, l]) => `<a href="#${k}" class="${k === v || (k === 'orgs' && v === 'store') ? 'on' : ''}">${l}</a>`).join('')
     + `<span class="mkt" role="group" aria-label="Market">${['NJ', 'WA', 'All'].map(m => `<button data-mkt="${m}" class="${m === market ? 'on' : ''}" aria-pressed="${m === market}">${m}</button>`).join('')}</span>`;
   nav.querySelectorAll('[data-mkt]').forEach(b => b.onclick = () => { market = b.dataset.mkt; try { sessionStorage.setItem('crm-market', market); } catch {} route(); });
   closeDrawer();
-  const go = {deals: dealsView, dashboard: dashboardView, engine: engineView, orgs: orgsView, people: peopleView, activities: activitiesView, analytics: analyticsView}[v] || dealsView;
+  const go = {deals: dealsView, dashboard: dashboardView, planner: plannerView, engine: engineView, orgs: orgsView, store: storeView, people: peopleView, activities: activitiesView, analytics: analyticsView}[v] || dealsView;
   guard(go)();
 }
 addEventListener('hashchange', route);
@@ -356,7 +356,7 @@ async function dashboardView() {
     $('#dmon').innerHTML = data.months.slice().reverse().map(m => { const act = rows.filter(r => r.months[m]); const n = act.reduce((a, r) => a + r.months[m][0], 0), v = act.reduce((a, r) => a + r.months[m][1], 0); return `<tr><td>${new Date(m + '-15').toLocaleDateString('en-US', {month: 'short', year: 'numeric'})}${m === data.asOf.slice(0, 7) ? ' <span class="meta">so far</span>' : ''}</td><td class="n">${act.length}</td><td class="n">${n}</td><td class="n">${usd(v)}</td><td class="n">${act.length ? (n / act.length).toFixed(2) : '—'}</td></tr>`; }).join('');
     const drops = rows.filter(r => r.rp90 > 0 && r.r90 < r.rp90).sort((a, b) => (a.r90 - a.rp90) - (b.r90 - b.rp90)).slice(0, 10);
     $('#dcount').textContent = `${rows.length} stores match these filters; the 10 with the biggest dollar drop are here.`;
-    $('#drows').innerHTML = drops.map(r => `<tr class="go" data-org="${esc(r.id)}"><td data-l="Store">${esc(r.name)} ${attrTags(r)}</td><td data-l="Rep">${esc(r.rep)}</td><td data-l="Last order">${r.last ? label(r.last) : '—'}</td><td data-l="Revenue 90" class="n">${usd(r.r90)}</td><td data-l="Prior 90" class="n">${usd(r.rp90)}</td><td data-l="vs prior 90" class="n">${vs(r.trendPct)}</td><td data-l="Status"><span class="chip st-${r.status}">${STATUS_NAME[r.status]}</span></td></tr>`).join('') || '<tr><td colspan="7" class="meta">No declines in this view.</td></tr>';
+    $('#drows').innerHTML = drops.map(r => `<tr class="go" data-org="${esc(r.id)}"><td data-l="Store">${esc(r.name)} ${attrTags(r)}</td><td data-l="Rep">${esc(r.rep)}</td><td data-l="Last order" data-s="${esc(r.last || '')}">${r.last ? label(r.last) : '—'}</td><td data-l="Revenue 90" class="n">${usd(r.r90)}</td><td data-l="Prior 90" class="n">${usd(r.rp90)}</td><td data-l="vs prior 90" class="n">${vs(r.trendPct)}</td><td data-l="Status"><span class="chip st-${r.status}">${STATUS_NAME[r.status]}</span></td></tr>`).join('') || '<tr><td colspan="7" class="meta">No declines in this view.</td></tr>';
     app.querySelectorAll('#drows [data-org]').forEach(t => t.onclick = guard(() => orgPanel(t.dataset.org)));
   };
   bindFilterPanel(draw, dashboardView);
@@ -380,9 +380,9 @@ async function orgsView() {
   const draw = () => {
     const t = dash.q.toLowerCase();
     shown = all.filter(r => (dash.closed || !r.closed) && matchStore(r) && (!t || (r.name + ' ' + r.id + ' ' + (r.city || '') + ' ' + r.parent).toLowerCase().includes(t)));
-    $('#olist').innerHTML = shown.map(o => `<tr class="go" data-org="${esc(o.id)}"><td data-l="Name">${esc(o.name)}${o.closed ? ' <span class="tag lost">Closed</span>' : ''}${o.kind === 'parent' ? ' <span class="tag">Group</span>' : ''}${o.parent && o.kind === 'store' ? `<br><span class="meta">${esc(o.parent)}</span>` : ''}</td><td data-l="ID">${esc(o.id)}</td><td data-l="Rep">${esc(o.rep)}</td><td data-l="Territory">${esc(o.territory)}</td><td data-l="Attributes">${attrTags(o)}</td><td data-l="Cadence" class="n">${esc(o.cadence || '')}</td><td data-l="Last order">${o.last ? label(o.last) : '—'}</td><td data-l="Orders 90" class="n">${o.o90}</td><td data-l="Revenue 90" class="n">${usd(o.r90)}</td><td data-l="vs prior 90" class="n">${o.trend === 'new' ? '<span class="up">new</span>' : vs(o.trendPct)}</td><td data-l="Status"><span class="chip st-${o.status}">${STATUS_NAME[o.status]}</span></td></tr>`).join('') || '<tr><td colspan="11" class="meta">No organizations match.</td></tr>';
+    $('#olist').innerHTML = shown.map(o => `<tr class="go" data-org="${esc(o.id)}"><td data-l="Name">${esc(o.name)}${o.closed ? ' <span class="tag lost">Closed</span>' : ''}${o.kind === 'parent' ? ' <span class="tag">Group</span>' : ''}${o.parent && o.kind === 'store' ? `<br><span class="meta">${esc(o.parent)}</span>` : ''}</td><td data-l="ID">${esc(o.id)}</td><td data-l="Rep">${esc(o.rep)}</td><td data-l="Territory">${esc(o.territory)}</td><td data-l="Attributes">${attrTags(o)}</td><td data-l="Cadence" class="n">${esc(o.cadence || '')}</td><td data-l="Last order" data-s="${esc(o.last || '')}">${o.last ? label(o.last) : '—'}</td><td data-l="Orders 90" class="n">${o.o90}</td><td data-l="Revenue 90" class="n">${usd(o.r90)}</td><td data-l="vs prior 90" class="n">${o.trend === 'new' ? '<span class="up">new</span>' : vs(o.trendPct)}</td><td data-l="Status"><span class="chip st-${o.status}">${STATUS_NAME[o.status]}</span></td></tr>`).join('') || '<tr><td colspan="11" class="meta">No organizations match.</td></tr>';
     $('#ocount').textContent = `${shown.length} of ${all.filter(r => dash.closed || !r.closed).length} organizations${market === 'All' ? '' : ' in ' + market}`;
-    app.querySelectorAll('#olist [data-org]').forEach(r => r.onclick = guard(() => orgPanel(r.dataset.org)));
+    app.querySelectorAll('#olist [data-org]').forEach(r => r.onclick = () => { location.hash = 'store/' + encodeURIComponent(r.dataset.org); });
   };
   bindFilterPanel(draw);
   $('#fclosed').onchange = e => { dash.closed = !!e.target.value; saveDash(); draw(); };
@@ -433,7 +433,7 @@ const STORE_FIELDS = [['address', 'Address'], ['city', 'City'], ['county', 'Coun
 async function orgPanel(id) {
   const {org: o, members, orders, deals, activities, people: opeople = []} = await api('org?id=' + encodeURIComponent(id));
   const edit = me.can.admin;
-  openDrawer(`<p class="meta">${esc(o.id)} · ${esc(o.kind === 'parent' ? 'Parent group' : o.rollsUp ? 'Store in ' + o.parentName : 'Store')}${o.market ? ' · ' + esc(o.market) : ''}</p><h2>${esc(o.name)}</h2>
+  openDrawer(`<p class="meta">${esc(o.id)} · ${esc(o.kind === 'parent' ? 'Parent group' : o.rollsUp ? 'Store in ' + o.parentName : 'Store')}${o.market ? ' · ' + esc(o.market) : ''} · <a href="#store/${encodeURIComponent(o.id)}">Open store page</a></p><h2>${esc(o.name)}</h2>
     <dl class="kv">${o.address ? `<dt>Address</dt><dd>${esc(o.address)}</dd>` : ''}${o.route ? `<dt>Route</dt><dd>${esc(o.route)}</dd>` : ''}${o.license ? `<dt>License</dt><dd>${esc(o.license)}</dd>` : ''}${o.classNow ? `<dt>Class</dt><dd>${esc(o.classNow)}${o.lcbMonthly ? ` · ${usd(o.lcbMonthly)}/mo LCB` : ''}</dd>` : ''}${o.returnsException ? `<dt>Returns</dt><dd>${esc(o.returnsException)}-day exception</dd>` : ''}${o.growth ? '<dt>Growth</dt><dd>Growth account</dd>' : ''}${o.pipedriveId ? `<dt>Pipedrive</dt><dd>Org ${esc(o.pipedriveId)}</dd>` : ''}</dl>
     ${members.length ? `<p class="meta">Stores in this group: ${members.map(m => `<a href="#" data-org="${esc(m.id)}">${esc(m.name)}</a> (${esc(m.rep)}${m.sharedRole ? ', ' + esc(m.sharedRole) : ''})`).join(', ')}</p>` : ''}
     <h3>People</h3><ul class="feed">${opeople.map(x => `<li><a href="#" data-person="${x.id}">${esc(x.name)}</a>${x.leadBuyer ? ' <span class="tag vmi">Lead buyer</span>' : ''}${x.role ? ' · ' + esc(x.role) : ''}<span class="meta">${esc([(x.emails || [])[0], (x.phones || [])[0]].filter(Boolean).join(' · '))}</span></li>`).join('') || '<li class="meta">No people linked yet.</li>'}</ul>
@@ -528,8 +528,10 @@ async function activitiesView() {
   app.innerHTML = `<div class="head"><div><h1>Activities</h1><p class="meta">Calls, emails, visits and tasks. Log them from a deal so they count toward it.</p></div></div>
     <div class="filters"><div><label class="f" for="aow">Whose</label><select id="aow"><option value="${esc(me.email)}">Mine</option><option value="all" ${owner === 'all' ? 'selected' : ''}>Everyone</option>${people.reps.filter(p => p.email !== me.email).map(p => `<option value="${esc(p.email)}" ${owner === p.email ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
     <div><label class="f" for="ash">Show</label><select id="ash"><option value="open">To do</option><option value="done" ${show === 'done' ? 'selected' : ''}>Done</option></select></div></div>
+    <div class="section insights" id="ains"><p class="meta">Loading insights…</p></div>
     ${groups.map(([name, list]) => list.length ? `<div class="section"><h2>${name} <span class="meta">${list.length}</span></h2><ul class="feed">${list.map(a => `<li class="${a.done ? 'done' : ''}"><label class="check"><input type="checkbox" data-act="${a.id}" ${a.done ? 'checked' : ''} ${me.can.work ? '' : 'disabled'}><span><b>${esc(actName(a.type))}</b>${a.outcome ? ' · ' + esc(a.outcome) : ''} · ${esc(a.subject)}${a.dealTitle ? ` · <a href="#" data-deal="${a.dealId}">${esc(a.dealTitle)}</a>` : ''}${a.note ? '<br>' + esc(a.note) : ''}<span class="meta">${label(a.due)} · ${esc(a.ownerName || '')}</span></span></label></li>`).join('')}</ul></div>` : '').join('') || '<p class="meta section">Nothing here.</p>'}`;
   $('#aow').onchange = e => { sessionStorage.setItem('crm-aowner', e.target.value); activitiesView(); };
+  insightsBlock(owner).catch(e => { const b = $('#ains'); if (b) b.innerHTML = `<p class="meta">Insights couldn't load: ${esc(e.message)}</p>`; });
   $('#ash').onchange = e => { sessionStorage.setItem('crm-ashow', e.target.value); activitiesView(); };
   app.querySelectorAll('[data-act]').forEach(c => c.onchange = guard(async () => { await api('activity', {id: c.dataset.act, done: c.checked}); activitiesView(); }));
   app.querySelectorAll('[data-deal]').forEach(a => a.onclick = guard(e => { e.preventDefault(); dealPanel(a.dataset.deal); }));
@@ -555,3 +557,121 @@ async function analyticsView() {
 }
 
 start();
+
+
+/* ---------- Sortable tables, frozen headers ---------- */
+// Every list table: the header row stays put while the list scrolls (.scroll caps its height), and a header click sorts
+// (again to flip). On phones, where headers are hidden, a "Sort by" bar does the same. The sort survives redraws.
+const sorts = {};
+const cellKey = (r, c) => { const cell = r.cells[c]; if (!cell) return ''; const raw = (cell.dataset.s ?? cell.textContent).trim(); const n = Number(raw.replace(/[$,%+\s]/g, '')); return raw && raw !== '—' && /\d/.test(raw) && Number.isFinite(n) ? n : raw.toLowerCase(); };
+function sortable(root = app) {
+  root.querySelectorAll('table').forEach((t, i) => {
+    const tb = t.tBodies[0], ths = [...(t.tHead?.rows[0]?.cells || [])];
+    if (!tb || ths.length < 2 || t.dataset.sortable) return;
+    t.dataset.sortable = 1;
+    const key = location.hash.split('/')[0] + ':' + (tb.id || t.closest('.section')?.querySelector('h2')?.textContent || i);
+    const ob = new MutationObserver(() => apply());
+    const apply = () => {
+      const st = sorts[key]; ths.forEach((h, j) => h.setAttribute('aria-sort', st && j === st.c ? (st.dir > 0 ? 'ascending' : 'descending') : 'none'));
+      if (bar) { bar.querySelector('select').value = st ? st.c : ''; bar.querySelector('button').textContent = st && st.dir < 0 ? 'High to low' : 'Low to high'; }
+      if (!st) return;
+      ob.disconnect();
+      const rows = [...tb.rows], blank = x => x === '' || x === '—';
+      rows.sort((a, b) => { const x = cellKey(a, st.c), y = cellKey(b, st.c); if (x === y) return 0; if (blank(x)) return 1; if (blank(y)) return -1; return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, {numeric: true})) * st.dir; });
+      tb.append(...rows);
+      ob.observe(tb, {childList: true});
+    };
+    const set = (c, dir) => { sorts[key] = {c, dir}; apply(); };
+    ths.forEach((th, c) => {
+      if (!th.textContent.trim()) return;
+      th.classList.add('sorth'); th.tabIndex = 0;
+      const go = () => { const st = sorts[key]; set(c, st && st.c === c ? -st.dir : (th.classList.contains('n') ? -1 : 1)); };
+      th.onclick = go; th.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } };
+    });
+    let bar = null;
+    if (t.classList.contains('stack')) {
+      bar = document.createElement('div'); bar.className = 'sortbar';
+      bar.innerHTML = `<label class="f">Sort by</label><select><option value="">As listed</option>${ths.map((h, c) => h.textContent.trim() ? `<option value="${c}">${esc(h.textContent.trim())}</option>` : '').join('')}</select><button class="btn quiet sm" type="button">Low to high</button>`;
+      (t.closest('.scroll') || t).before(bar);
+      bar.querySelector('select').onchange = e => { if (e.target.value === '') { delete sorts[key]; apply(); return; } const c = Number(e.target.value); set(c, ths[c].classList.contains('n') ? -1 : 1); };
+      bar.querySelector('button').onclick = () => { const st = sorts[key]; if (st) set(st.c, -st.dir); };
+    }
+    ob.observe(tb, {childList: true}); apply();
+  });
+}
+new MutationObserver(() => sortable(app)).observe(app, {childList: true, subtree: true});
+
+/* ---------- Store page ---------- */
+const TOPIC_TAG = {good: 'won', bad: 'lost', follow: 'recover', info: 'vmi'};
+async function storeView() {
+  const id = decodeURIComponent(location.hash.split('/')[1] || '');
+  if (!id) { location.hash = 'orgs'; return; }
+  const {org: o, members, orders, deals, activities, people: opeople = [], counts = {}, notes = {learnings: []}} = await api('org?id=' + encodeURIComponent(id));
+  const row = (k, l) => `<tr><td>${l}</td><td class="n">${(counts[k] || [0, 0])[0]}</td><td class="n">${(counts[k] || [0, 0])[1]}</td></tr>`;
+  app.innerHTML = `<p class="meta"><a href="#orgs">Organizations</a> / ${esc(o.id)}</p>
+    <div class="head"><div><h1>${esc(o.name)}</h1><p class="meta">${esc(o.kind === 'parent' ? 'Parent group' : o.rollsUp ? 'Store in ' + o.parentName : 'Store')}${o.market ? ' · ' + esc(o.market) : ''}${o.rep ? ' · ' + esc(o.rep) : ''}${o.route ? ' · ' + esc(o.route) : ''}${o.classNow ? ' · Class ' + esc(o.classNow) : ''}${o.segment ? ' · ' + esc(o.segment) : ''}</p></div>
+    <div class="actions"><button class="btn quiet" id="sedit">${me.can.admin ? 'Edit store record' : 'Details'}</button></div></div>
+    <div class="cols">
+      <div class="section"><h2>Activity</h2><table><thead><tr><th>Type</th><th class="n">Last 30 days</th><th class="n">Last 90 days</th></tr></thead><tbody>${row('call', 'Calls')}${row('visit', 'Store visits')}${row('meeting', 'Meetings')}${row('sample', 'Samples')}</tbody></table>
+        <p class="meta">Done activities logged against this store${members.length ? ' and its ' + members.length + ' stores' : ''}.</p></div>
+      <div class="section"><h2>5 key learnings · last 30 days</h2>${notes.learnings.length ? `<ol class="learn">${notes.learnings.map(l => `<li><b>${esc(l.label)}</b> <span class="tag ${TOPIC_TAG[l.kind] || ''}">${l.count} note${l.count > 1 ? 's' : ''}</span>${l.quote ? `<br>"${esc(l.quote)}"<span class="meta"> ${label(l.date)}${l.who ? ' · ' + esc(l.who) : ''}</span>` : ''}</li>`).join('')}</ol>${notes.products.length ? `<p class="meta">Products mentioned: ${notes.products.map(p => `${esc(p.product)} (${p.count})`).join(', ')}</p>` : ''}<p class="meta">From ${notes.notes} activity notes. Topics are matched on keywords, not read by AI.</p>` : '<p class="meta">No activity notes in the last 30 days.</p>'}</div>
+    </div>
+    <div class="cols">
+      <div class="section"><h2>People</h2><ul class="feed">${opeople.map(x => `<li><a href="#" data-person="${x.id}">${esc(x.name)}</a>${x.leadBuyer ? ' <span class="tag vmi">Lead buyer</span>' : ''}${x.role ? ' · ' + esc(x.role) : ''}<span class="meta">${esc([(x.emails || [])[0], (x.phones || [])[0]].filter(Boolean).join(' · '))}</span></li>`).join('') || '<li class="meta">No people linked yet.</li>'}</ul></div>
+      <div class="section"><h2>Deals</h2><ul class="feed">${deals.slice(0, 12).map(d => `<li><a href="#" data-deal="${d.id}">${esc(d.title)}</a> · ${usd(d.value)} <span class="meta">${esc(d.stageName)}${d.status !== 'open' ? ' · ' + esc(d.status) : ''}</span></li>`).join('') || '<li class="meta">No deals yet.</li>'}</ul></div>
+    </div>
+    <div class="section"><h2>Recent activities</h2><ul class="feed">${activities.slice(0, 25).map(a => `<li><b>${esc(actName(a.type))}</b>${a.outcome ? ' · ' + esc(a.outcome) : ''} · ${esc(a.subject)}${a.note ? '<br>' + esc(a.note) : ''}<span class="meta">${label(a.due)} · ${esc(a.ownerName || '')}</span></li>`).join('') || '<li class="meta">None yet.</li>'}</ul></div>
+    <div class="section"><h2>Orders</h2><div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Client</th><th>Order</th><th class="n">Total</th></tr></thead><tbody>${orders.map(r => `<tr><td data-l="Date" data-s="${esc(r.date)}">${label(r.date)}</td><td data-l="Client">${esc(r.client)}</td><td data-l="Order">#${esc(r.orderNo)}${r.status ? ' · ' + esc(r.status) : ''}</td><td data-l="Total" class="n">${usd(r.total)}</td></tr>`).join('') || '<tr><td colspan="4" class="meta">No orders matched to this store.</td></tr>'}</tbody></table></div></div>`;
+  $('#sedit').onclick = guard(() => orgPanel(o.id));
+  app.querySelectorAll('[data-deal]').forEach(a => a.onclick = guard(e => { e.preventDefault(); dealPanel(a.dataset.deal); }));
+  app.querySelectorAll('[data-person]').forEach(a => a.onclick = guard(e => { e.preventDefault(); personPanel(a.dataset.person); }));
+}
+
+/* ---------- Activity Planner ---------- */
+// Smart ideas for the week's 60 calls, 17 (Field Week) or 5 (Follow-Up & Prep) store visits and 5 meetings, built from
+// the rep's book: recovers, win-backs, growing stores and declining stores. Rule-based; see crm/insights.mjs.
+const BUCKET = {recover: ['Recover', 'recover'], resuscitate: ['Win back', 'lost'], growing: ['Growing', 'growth'], declining: ['Declining', 'lost'], cadence: ['Due on cadence', 'vmi'], checkin: ['Check in', '']};
+async function plannerView() {
+  const rep = sessionStorage.getItem('crm-prep') || me.email, week = sessionStorage.getItem('crm-pweek') || monday(meta.today);
+  const p = await api(`planner?rep=${encodeURIComponent(rep)}&week=${week}`);
+  const own = rep === me.email, canSet = own || me.can.admin;
+  const prog = (k, l) => { const d = p.done[k] || 0, t = p.targets[k]; return `<div class="kpi"><span class="meta">${l}</span><b>${d} <span class="meta">of ${t}</span></b><div class="bar"><i style="width:${Math.min(100, Math.round(d / t * 100))}%"></i></div></div>`; };
+  const list = (key, items, type) => items.length ? `<div class="scroll"><table class="stack plan"><thead><tr><th>Store</th><th>Why</th><th>Route</th><th>Class</th><th class="n">Revenue 90</th><th>Last touch</th><th></th></tr></thead><tbody>${items.map((x, i) => `<tr class="${x.doneThisWeek ? 'done' : ''}"><td data-l="Store"><a href="#store/${encodeURIComponent(x.orgId)}">${esc(x.name)}</a> <span class="tag ${BUCKET[x.bucket][1]}">${BUCKET[x.bucket][0]}</span></td><td data-l="Why">${esc(x.why)}</td><td data-l="Route">${esc(x.route)}</td><td data-l="Class">${esc(x.storeClass)}</td><td data-l="Revenue 90" class="n">${usd(x.r90)}</td><td data-l="Last touch" data-s="${x.touchedDaysAgo ?? 9999}">${x.touchedDaysAgo === null ? '—' : x.touchedDaysAgo + ' days ago'}</td><td>${x.doneThisWeek ? '<span class="meta">Done this week</span>' : me.can.work ? `<button class="btn quiet sm" data-add="${key}:${i}">Add ${type === 'visit' ? 'visit' : type}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">Nothing to suggest here this week.</p>';
+  app.innerHTML = `<div class="head"><div><h1>Activity Planner</h1><p class="meta">${esc(p.repName)} · week of ${label(p.weekStart)}. Ideas for the week's calls, store visits and meetings, built from the book: recovers, win-backs, growing and declining stores. Rule-based, not AI.</p></div></div>
+    <div class="filters"><div><label class="f" for="prep">Rep</label><select id="prep"><option value="${esc(me.email)}">Me</option>${people.reps.filter(x => x.email !== me.email).map(x => `<option value="${esc(x.email)}" ${rep === x.email ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div><label class="f" for="pwk">Week</label><select id="pwk">${[-7, 0, 7].map(n => { const w = addDays(monday(meta.today), n); return `<option value="${w}" ${w === week ? 'selected' : ''}>${n < 0 ? 'Last week' : n ? 'Next week' : 'This week'} · ${label(w)}</option>`; }).join('')}</select></div>
+      <div><label class="f" for="pwt">Week type</label><select id="pwt" ${canSet ? '' : 'disabled'}><option value="field">Field Week · 17 visits</option><option value="followup" ${p.weekType === 'followup' ? 'selected' : ''}>Follow-Up &amp; Prep · 5 visits</option></select></div></div>
+    <div class="kpis">${prog('call', 'Calls')}${prog('visit', 'Store visits')}${prog('meeting', 'Meetings')}${prog('sample', 'Samples')}</div>
+    <p class="meta">In ${esc(p.repName)}'s book: ${p.buckets.recover} recover · ${p.buckets.resuscitate} win back · ${p.buckets.growing} growing · ${p.buckets.declining} declining · ${p.buckets.cadenceDue} due on cadence.</p>
+    <div class="section"><h2>Meetings <span class="meta">${p.meetings.length}</span></h2><p class="meta">Biggest declines to assess, strongest growers to expand.</p>${list('meetings', p.meetings, 'meeting')}</div>
+    <div class="section"><h2>Store visits <span class="meta">${p.visits.length}</span></h2><p class="meta">${p.routes.length ? 'Clustered on ' + p.routes.map(esc).join(', ') + '.' : 'Highest-value stores first.'}</p>${list('visits', p.visits, 'visit')}</div>
+    <div class="section"><h2>Calls <span class="meta">${p.calls.length}</span></h2><p class="meta">Every recover first, then win-backs, declines, growers, stores due on their cadence and steady stores nobody has talked to in 3 weeks.</p>${list('calls', p.calls, 'call')}</div>`;
+  $('#prep').onchange = e => { sessionStorage.setItem('crm-prep', e.target.value); plannerView(); };
+  $('#pwk').onchange = e => { sessionStorage.setItem('crm-pweek', e.target.value); plannerView(); };
+  $('#pwt').onchange = guard(async e => { await api('planner/week', {rep, week: p.weekStart, type: e.target.value}); plannerView(); });
+  const typeOf = {meetings: 'meeting', visits: 'visit', calls: 'call'};
+  app.querySelectorAll('[data-add]').forEach(b => b.onclick = guard(async () => {
+    const [k, i] = b.dataset.add.split(':'), x = p[k][Number(i)], t = typeOf[k];
+    const due = p.weekStart > meta.today ? p.weekStart : meta.today;
+    await api('activity', {type: t, orgId: x.orgId, owner: rep, due, subject: `${actName(t)} · ${x.name}`, note: x.why});
+    b.replaceWith(Object.assign(document.createElement('span'), {className: 'meta', textContent: 'Added'}));
+  }));
+}
+
+/* ---------- Rep insights (Activities page) ---------- */
+const insightList = (items, empty) => items.length ? `<ul class="feed">${items.map(x => `<li><b>${esc(x.text)}</b>${x.detail ? `<br><span class="meta">${esc(x.detail)}</span>` : ''}</li>`).join('')}</ul>` : `<p class="meta">${empty}</p>`;
+async function insightsBlock(owner) {
+  const box = $('#ains'); if (!box) return;
+  const week = monday(meta.today);
+  const r = await api(`insights?rep=${encodeURIComponent(owner)}&week=${week}`);
+  if (owner === 'all') {
+    box.innerHTML = `<h2>Insights · week of ${label(week)}</h2><div class="scroll"><table class="stack"><thead><tr><th>Rep</th><th class="n">Calls</th><th class="n">Visits</th><th class="n">Meetings</th><th class="n">Samples</th><th>Coaching</th></tr></thead><tbody>${r.reps.map(x => `<tr><td data-l="Rep">${esc(x.name)}</td>${['call', 'visit', 'meeting', 'sample'].map(k => `<td data-l="${k}" class="n">${x.counts[k]} / ${x.targets[k]}</td>`).join('')}<td data-l="Coaching">${esc(x.coaching[0] || '')}</td></tr>`).join('')}</tbody></table></div><p class="meta">Pick a rep under Whose for the full summary.</p>`;
+    return;
+  }
+  const c = r.counts, t = r.targets;
+  box.innerHTML = `<h2>Insights · ${esc(r.repName)} · week of ${label(week)}</h2>
+    <p class="meta">Calls ${c.call} of ${t.call} · Store visits ${c.visit} of ${t.visit} · Meetings ${c.meeting} of ${t.meeting} · Samples ${c.sample} of ${t.sample}${r.topics.length ? ' · Big topics: ' + r.topics.map(x => `${esc(x.label.toLowerCase())} (${x.count})`).join(', ') : ''}</p>
+    <div class="cols"><div><h3>Wins</h3>${insightList(r.wins, 'No wins logged yet this week.')}</div><div><h3>Follow up</h3>${insightList(r.followUps, 'Nothing waiting.')}</div><div><h3>Problems to fix</h3>${insightList(r.problems, 'No problems flagged.')}</div></div>
+    <h3>Coaching</h3><ul class="feed">${r.coaching.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+    <p class="meta">Built from this week's activities and notes, the last 4 weeks' call and visit results, and orders. Rule-based, not AI.</p>`;
+}

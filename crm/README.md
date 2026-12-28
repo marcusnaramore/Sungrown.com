@@ -152,3 +152,35 @@ On Organizations → Import (managers and leadership). Import organizations and 
 - Organizations and People show the full list. The filter panel (attributes, cadence, rep, territory, search) is shared with the Dashboard, so a view set up on one page carries to the others; People filter by their store's attributes.
 - **Export CSV** downloads exactly the filtered rows. **Open in Google Sheets** appears once `CRM_EXPORT_SHEET_ID` is set: each export becomes a new tab in that sheet. The sheet is "CRM Exports" in Marcus's Sungrown folder, shared with the site's service account (`GOOGLE_SA_KEY`, brand-portal-sync@…) as Editor; the account can't create files in someone's Drive. The Google Sheets API must be on in that account's Google Cloud project.
 - The Dashboard keeps the summary and the 10 biggest declines, with a link to the full filtered list on Organizations.
+
+## Sortable lists
+Every list table keeps its header row in view while the list scrolls (the list box is capped at 72% of the screen) and
+sorts when a header is clicked; click again to flip. On phones, where table headers are hidden, a **Sort by** bar does
+the same. A sort survives filtering and redraws until the page is left.
+
+## Store page
+`#store/<Sungrown ID>` (Organizations rows open it; the store drawer links to it). It shows calls, store visits,
+meetings and samples done in the last 30 and 90 days, and **5 key learnings** from the last 30 days of activity notes:
+the most common note topics (stock, sell-through, feedback, pricing, budget, competition, reach, samples, education,
+displays, product issues, follow-ups), each with its count and the most recent matching line. Topics are keyword
+matches (`crm/insights.mjs`), not AI.
+
+## Activity Planner
+`#planner`. For a rep and a week: the week's targets (60 calls, 17 store visits in a Field Week or 5 in a Follow-Up &
+Prep week, 5 meetings, 5 samples) with progress from done activities, and suggested stores for each:
+- **Meetings:** the biggest declines (to assess), then the strongest growers (to expand).
+- **Store visits:** the best of declines, recovers, growers and high-class win-backs; in a Field Week clustered on the
+  2-3 routes with the most value.
+- **Calls:** every recover (no order in 31-90 days), then win-backs (90+ days), declines, growers, stores due on their
+  cadence, then steady stores nobody has contacted in 3 weeks.
+Each suggestion says why, and **Add** puts a planned activity on the rep's list. Each rep picks their week type at the
+top (stored per rep and week; Admins can set anyone's). Ranking weighs class, partner tier, VMI and 90-day revenue.
+
+## Rep insights
+At the top of Activities, for the chosen rep and this week: counts against target, the week's big note topics,
+**Wins** (orders from their stores, deals approved, positive feedback, targets hit), **Follow up** (overdue activities,
+promised follow-ups in notes, sample drops with no follow-up in 5 days), **Problems to fix** (stock, product, price,
+budget and competition notes, the biggest declines, recovers not contacted in 2 weeks) and up to four **coaching**
+tips. Tips compare the rep's last 4 weeks with the team median: phone reach (Connected outcomes and note wording),
+calls and visits that led to an order within 2 weeks, topics per visit note, notes coverage. "Everyone" shows one row
+per rep. Rule-based; an AI version can come later.

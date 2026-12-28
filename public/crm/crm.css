@@ -102,3 +102,22 @@ details.imports summary{cursor:pointer;list-style:none}
 details.imports summary h2{display:inline}
 details.imports summary::before{content:'▸ ';color:var(--meta)}
 details.imports[open] summary::before{content:'▾ '}
+
+/* Long lists: the header row stays in view while the list scrolls; headers sort on click. */
+.scroll{max-height:72vh;overflow:auto}
+.scroll thead th{position:sticky;top:0;z-index:1;background:var(--paper);box-shadow:inset 0 -1px 0 var(--line)}
+th.sorth{cursor:pointer;user-select:none}th.sorth:hover{color:var(--ink)}
+th.sorth[aria-sort=ascending]::after{content:" \2191"}th.sorth[aria-sort=descending]::after{content:" \2193"}
+.sortbar{display:none}
+@media(max-width:640px){.scroll{max-height:none}.sortbar{display:flex;gap:8px;align-items:end;margin:6px 0}.sortbar select{flex:1}}
+/* Planner and insights */
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;margin:14px 0 6px}
+.kpi b{display:block;font-size:22px;font-family:"Space Grotesk",Inter,sans-serif}
+@media(max-width:640px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+table.plan tr.done td{color:var(--meta)}
+table.plan td:nth-child(2){min-width:260px}
+.insights h3{margin:14px 0 4px;font-size:15px}
+ol.learn{padding-left:20px;margin:6px 0}ol.learn li{margin:0 0 10px}
+.insights .feed b{text-transform:none}
+.insights .cols{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 28px}
+@media(max-width:900px){.insights .cols{grid-template-columns:1fr}}
