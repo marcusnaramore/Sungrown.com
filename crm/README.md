@@ -184,3 +184,40 @@ budget and competition notes, the biggest declines, recovers not contacted in 2 
 tips. Tips compare the rep's last 4 weeks with the team median: phone reach (Connected outcomes and note wording),
 calls and visits that led to an order within 2 weeks, topics per visit note, notes coverage. "Everyone" shows one row
 per rep. Rule-based; an AI version can come later.
+
+## Pilot fixes (panel review, Dec 27 2026)
+- **App edits win over imports.** Once a store, contact, deal or activity is edited here it carries `appEdited`. Store,
+  people and Pipedrive imports then only fill fields that are blank here, and list every field where the file differs
+  (shown before you import, and saved with the import). Stores and contacts keep an **Edit history** (`crm_history`):
+  every change made here or by an import, with who and when. **Import switches** (Organizations → Import) turn the
+  store, people and Pipedrive imports off at cutover.
+- **Orders from BigQuery.** WA orders sync from `sungrown_data.order_summary` once a day, the first time someone opens the
+  CRM (or *Sync orders now*). Each sync replaces the last 120 days (`CRM_ORDERS_WINDOW_DAYS`): changed orders update,
+  orders gone from Cultivera are removed, older orders and NJ orders are left alone. Cancelled and void orders are never
+  stored and every order read skips them. NJ orders are still uploaded. Same source as Performance, so revenue matches.
+  The site's service account (`GOOGLE_SA_KEY`) needs **BigQuery Job User** on project `sungrown` and **BigQuery Data
+  Viewer** on dataset `sungrown_data`.
+- **Phones.** A deal opens with Call, Visit and Sample buttons; contacts are tap to call, text or email; the deal's fields
+  sit under *Deal details* and the board filters under one *Filters* button (both open on a wide screen).
+- **Contacts and exports.** Buyer emails and phones are sent only to Sales, Managers, Admins and VMI specialists; everyone
+  else gets names and roles. CSV and Google Sheets exports are for Sales, Managers and Admins, go through the server and
+  are logged (`crm_exports`, Organizations → Import → Export log).
+- **Help** tab, a **Tools** menu linking the other staff tools, and `/crm/*` page protections in `public/_headers`.
+
+### Retest fixes (R1 to R5, Dec 27)
+- **R1:** the first store, people or Pipedrive import after this update can't tell older app edits from file values, so it
+  overwrites nothing in an existing record: every difference, blanks included, is listed with a tick box ("Use file", or
+  all). Unticked values are kept and that record is protected from then on. For deals, only deals with a person-made
+  change in their history are held back; on that first Pipedrive import, activities already here are left as they are.
+  `import-reviewed` (crm_settings) records each kind's first reviewed import.
+- **R2:** contact history is only for `CONTACT_ROLES`; others see store history with email and phone values blanked, and
+  `me` never carries import conflict lists.
+- **R3:** an orders sync that would remove more than 5% of the window's orders (at least 10) stops and changes nothing;
+  Managers and Admins can choose *Sync anyway*. A stopped or failed sync doesn't count as the day's sync.
+- **R4:** the automatic sync waits until 7:15 AM Pacific. A *Sync now* before then works but doesn't count as the day's.
+- **R5:** `appEdited.fields` records which fields a person changed; a field they cleared or unticked is never refilled
+  by an import, only listed.
+- **Notes (Marcus, Dec 27):** activity notes, deal comments, store and contact notes, and the quotes in key learnings and
+  rep insights go only to `CONTACT_ROLES`, because reps type phone numbers and emails into them. Others still see the
+  activities, topics and counts.
+- **Phone menu:** under 820px wide the CRM menu is one line that scrolls sideways, with the NJ / WA / All switch first.
