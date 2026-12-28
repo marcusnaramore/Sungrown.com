@@ -182,3 +182,34 @@ test('phone: Call, Visit and Sample come first on a deal, contacts are tappable,
   const board = src.slice(src.indexOf('async function dealsView'), src.indexOf('async function dealPanel'));
   assert.match(board, /filterDrawer\(/);
 });
+
+/* ---------- 4. Who can see and copy buyer contacts ---------- */
+
+test('buyer emails and phones: Sales, Managers, Admins and VMI see them; exports are Sales, Managers and Admins only, and logged', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep'), vmi = await t.login('vmi'), other = await t.login('marketing');
+  await t.crm('orgs/import', {csv: STORES}, lead);
+  await t.crm('org', {id: 'WA - 1', contact: 'Pat Example', contactEmail: 'pat@example.com', phone: '(206) 555-0111'}, lead);
+  await t.crm('people/import', {csv: 'Person - ID,Person - Name,Person - Organization,Person - Email,Person - Phone,Person - Organization ID\n2101,Pat Example,Alpha Leaf - Fictional,pat@example.com,(206) 555-0100,1001'}, lead);
+  const recent = addDays(today(), -3);
+  await t.crm('pipedrive/import', {kind: 'deals', csv: `Deal - ID,Deal - Title,Deal - Value,Deal - Pipeline,Deal - Stage,Deal - Status,Deal - Owner,Deal - Organization,Deal - Organization ID,Deal - Update time,Deal - Deal created\n801,Alpha,1000,WA - Monthly Orders,1: Working This Week,open,Sam,Alpha Leaf - Fictional,1001,${recent},${recent}`}, lead);
+  const dealId = (await t.crm('deals?pipeline=wa-monthly', undefined, lead)).body.deals[0].id;
+  const pid = (await t.crm('people/list', undefined, lead)).body.people[0].id;
+  const seen = async who => {
+    const list = (await t.crm('people/list', undefined, who)).body.people[0], one = (await t.crm('person?id=' + pid, undefined, who)).body.person;
+    const deal = (await t.crm('deal?id=' + dealId, undefined, who)).body.people[0], org = (await t.crm('org?id=WA - 1', undefined, who)).body;
+    return [list.email, list.phone, (one.emails || []).join(), (one.phones || []).join(), deal.email, deal.phone, org.people[0].emails?.join() || '', org.org.contactEmail || ''];
+  };
+  const full = ['pat@example.com', '(206) 555-0100', 'pat@example.com', '(206) 555-0100', 'pat@example.com', '(206) 555-0100', 'pat@example.com', 'pat@example.com'];
+  for (const who of [lead, rep, vmi]) assert.deepEqual(await seen(who), full);
+  assert.deepEqual(await seen(other), ['', '', '', '', '', '', '', '']); // view only, contractors, other teams: names and roles, no email or phone
+  assert.equal((await t.crm('person?id=' + pid, undefined, other)).body.person.name, 'Pat Example');
+  assert.equal((await t.crm('me', undefined, vmi)).body.staff.can.contacts, true); assert.equal((await t.crm('me', undefined, vmi)).body.staff.can.export, false);
+  // Exports: CSV and Google Sheets go through the server, which checks the role and logs each one.
+  const rows = [['Name', 'Email'], ['Pat Example', 'pat@example.com']];
+  for (const who of [vmi, other]) { assert.equal((await t.crm('export/csv', {title: 'People', rows}, who)).status, 403); assert.equal((await t.crm('export/sheet', {title: 'People', rows}, who)).status, 403); }
+  const csv = await t.crm('export/csv', {title: 'People', rows}, rep);
+  assert.equal(csv.status, 200); assert.equal(csv.body.csv, 'Name,Email\r\nPat Example,pat@example.com\r\n');
+  assert.equal((await t.crm('exports', undefined, rep)).status, 403);
+  const log = (await t.crm('exports', undefined, lead)).body.exports;
+  assert.deepEqual(log.map(e => [e.who, e.kind, e.title, e.rows]), [['Sam · Sales rep', 'csv', 'People', 1]]);
+});

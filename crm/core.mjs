@@ -23,6 +23,10 @@ const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
 // Who may do what. Everyone signed in can see the CRM.
 export const WORK_ROLES = ['rep', 'manager', 'lead'];     // move deals, log activities, edit their deals
 export const ADMIN_ROLES = ['manager', 'lead'];          // import data, run the lead engine, close blocks
+// Buyer emails and phones: Sales, Managers, Admins, and VMI specialists (who look buyers up but can't export).
+// Everyone else signed in (view only, contractors, other teams) sees names and roles only.
+export const CONTACT_ROLES = ['rep', 'manager', 'lead', 'vmi'];
+export const EXPORT_ROLES = ['rep', 'manager', 'lead'];   // CSV and Google Sheets exports, each one logged
 
 // The deal boards, copied stage for stage from Pipedrive (ids kept so the mirror can place each deal on the same column there).
 // Stage: [key, name, Pipedrive stage id, flags]. flags: won = counts as approved / won; lost = counts as lost; rot = days before a deal in it goes stale.
@@ -79,6 +83,8 @@ CREATE TABLE IF NOT EXISTS crm_settings(key TEXT PRIMARY KEY,data TEXT NOT NULL,
 CREATE TABLE IF NOT EXISTS crm_people(id TEXT PRIMARY KEY,key TEXT,name TEXT NOT NULL,org_id TEXT,data TEXT NOT NULL,created TEXT NOT NULL,updated TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS crm_people_key ON crm_people(key);
 CREATE INDEX IF NOT EXISTS crm_people_org ON crm_people(org_id);
+CREATE TABLE IF NOT EXISTS crm_exports(id TEXT PRIMARY KEY,at TEXT NOT NULL,email TEXT NOT NULL,who TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,rows INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS crm_exports_at ON crm_exports(at);
 CREATE TABLE IF NOT EXISTS crm_history(id TEXT PRIMARY KEY,kind TEXT NOT NULL,record_id TEXT NOT NULL,at TEXT NOT NULL,who TEXT NOT NULL,field TEXT NOT NULL,before TEXT,after TEXT);
 CREATE INDEX IF NOT EXISTS crm_history_record ON crm_history(kind,record_id,at)`;
 let ready = false;
@@ -605,9 +611,13 @@ export async function handle(req, env) {
 
     const s = await staffSession(req, env);
     const roles = rolesOf(s);
-    const can = {work: roles.some(r => WORK_ROLES.includes(r)), admin: roles.some(r => ADMIN_ROLES.includes(r))};
+    const can = {work: roles.some(r => WORK_ROLES.includes(r)), admin: roles.some(r => ADMIN_ROLES.includes(r)), contacts: roles.some(r => CONTACT_ROLES.includes(r)), export: roles.some(r => EXPORT_ROLES.includes(r))};
     const me = {email: s.email, name: s.name || s.email, roles, csrf: s.csrf, can};
-    const need = k => { if (!can[k]) fail(k === 'admin' ? 'Only Managers and Admins can do this.' : 'View only: ask an Admin to add you to the Sales Team on the Users page.', 403); };
+    const need = k => { if (!can[k]) fail(k === 'admin' ? 'Only Managers and Admins can do this.' : k === 'export' ? 'Exports are for Sales, Managers and Admins.' : 'View only: ask an Admin to add you to the Sales Team on the Users page.', 403); };
+    // Strip buyer emails and phones for anyone outside CONTACT_ROLES (server-side, not just hidden on the page).
+    const shown = p => can.contacts || !p ? p : {...p, ...('emails' in p ? {emails: []} : {}), ...('phones' in p ? {phones: []} : {}), ...('email' in p ? {email: ''} : {}), ...('phone' in p ? {phone: ''} : {})};
+    const shownOrg = o => can.contacts || !o ? o : {...o, contactEmail: '', groupContact: /@|\d{3}\D?\d{4}/.test(o.groupContact || '') ? '' : o.groupContact};
+    const logExport = (kind, title, n) => q(env, 'INSERT INTO crm_exports VALUES(?,?,?,?,?,?,?)', uid(), now(), me.email, clean(me.name, 120), kind, clean(title, 120), n).run();
     const G = req.method === 'GET', P = req.method === 'POST';
 
     if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, sheetExport: !!(env.CRM_EXPORT_SHEET_ID && (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY)), pipedriveImport: await setting(env, 'pipedrive-import', null), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
@@ -624,7 +634,7 @@ export async function handle(req, env) {
       const last = new Map((await q(env, `SELECT org_id,MAX(date) d,COUNT(*) n FROM crm_orders WHERE org_id IS NOT NULL AND ${LIVE} GROUP BY org_id`).all()).results.map(r => [r.org_id, r]));
       return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, county: o.county, territory: o.territory, route: o.route, storeClass: classOf(o), tier: tierOf(o), vmi: isVmiOrg(o), closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
     }
-    if (path === 'org' && G) return json(await orgDetail(env, clean(url.searchParams.get('id'), 40)));
+    if (path === 'org' && G) { const o = await orgDetail(env, clean(url.searchParams.get('id'), 40)); return json({...o, org: shownOrg(o.org), people: o.people.map(shown)}); }
     if (path === 'org' && P) {
       need('admin'); const b = await body();
       const r = await q(env, 'SELECT * FROM crm_orgs WHERE id=?', clean(b.id, 40)).first(); if (!r) fail('Organization not found.', 404);
@@ -637,7 +647,7 @@ export async function handle(req, env) {
       const {id, name, kind, ...data} = o;
       await env.RETURNS_DB.batch([q(env, 'UPDATE crm_orgs SET data=?,updated=? WHERE id=?', JSON.stringify(data), now(), id), ...hist]);
       if ('aliases' in b) await matchOrders(env);
-      return json(await orgDetail(env, id));
+      const od = await orgDetail(env, id); return json({...od, org: shownOrg(od.org), people: od.people.map(shown)});
     }
     if (path === 'history' && G) {
       const kind = url.searchParams.get('kind') === 'person' ? 'person' : 'org';
@@ -697,7 +707,7 @@ export async function handle(req, env) {
       const people = d.orgId ? (await q(env, "SELECT * FROM crm_people WHERE org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE name=(SELECT json_extract(data,'$.parentName') FROM crm_orgs WHERE id=?)) ORDER BY name", d.orgId, d.orgId).all()).results.map(personRow).filter(p => !p.archived).map(p => ({id: p.id, name: p.name, role: p.role, email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer})) : [];
       const og = d.orgId ? await q(env, "SELECT name,kind,json_extract(data,'$.parentName') parent FROM crm_orgs WHERE id=?", d.orgId).first() : null;
       const group = !og ? '' : og.kind === 'parent' ? og.name : (og.parent || '');
-      return json({deal: {...dealView(d), group}, activities: acts, history: hist, orders, people});
+      return json({deal: {...dealView(d), group}, activities: acts, history: hist, orders, people: people.map(shown)});
     }
     if (path === 'deal' && P) {
       need('work'); const b = await body();
@@ -749,22 +759,33 @@ export async function handle(req, env) {
     if (path === 'blocks/close' && P) { need('admin'); return json(await closeBlock(env, me, await body())); }
 
     if (path === 'cadence' && G) return json(await cadenceData(env));
+    if (path === 'export/csv' && P) {
+      need('export'); const b = await body();
+      const rows = Array.isArray(b.rows) ? b.rows.slice(0, 20001).map(r => (Array.isArray(r) ? r : []).slice(0, 60).map(v => String(v ?? '').slice(0, 4000))) : [];
+      if (rows.length < 2) fail('Nothing to export.');
+      const cell = v => /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : /^[=+\-@]/.test(v) ? "'" + v : v;
+      await logExport('csv', b.title || 'CRM export', rows.length - 1);
+      return json({csv: rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n'});
+    }
+    if (path === 'exports' && G) { need('admin'); return json({exports: (await q(env, 'SELECT at,email,who,kind,title,rows FROM crm_exports ORDER BY at DESC LIMIT 500').all()).results}); }
     if (path === 'export/sheet' && P) {
-      const b = await body();
+      need('export'); const b = await body();
       if (!env.CRM_EXPORT_SHEET_ID) fail('Google Sheets export isn\'t set up yet (CRM_EXPORT_SHEET_ID). Use CSV for now.', 409);
       const rows = Array.isArray(b.rows) ? b.rows.slice(0, 10001).map(r => (Array.isArray(r) ? r : []).slice(0, 40).map(v => String(v ?? '').slice(0, 2000))) : [];
       if (rows.length < 2) fail('Nothing to export.');
       const title = `${clean(b.title, 60) || 'CRM export'} · ${new Date().toLocaleString('en-US', {timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})} · ${me.name}`.replace(/[\[\]*?:\/\\']/g, ' ');
-      return json({url: await writeSheetTab(env, env.CRM_EXPORT_SHEET_ID, title, rows)});
+      const link = await writeSheetTab(env, env.CRM_EXPORT_SHEET_ID, title, rows);
+      await logExport('sheet', b.title || 'CRM export', rows.length - 1);
+      return json({url: link});
     }
 
     /* people */
     if (path === 'people/list' && G) {
       const orgRows = (await q(env, "SELECT id,name,json_extract(data,'$.market') market FROM crm_orgs").all()).results, orgs = new Map(orgRows.map(r => [r.id, r.name])), mkts = new Map(orgRows.map(r => [r.id, r.market]));
       const rows = (await q(env, 'SELECT * FROM crm_people ORDER BY name').all()).results.map(personRow);
-      return json({people: rows.map(p => ({id: p.id, name: p.name, orgId: p.orgId, orgName: orgs.get(p.orgId) || '', market: mkts.get(p.orgId) || '', company: p.company || '', role: p.role || '', email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer, archived: !!p.archived, pipedriveId: p.pipedriveId || ''}))});
+      return json({people: rows.map(p => ({id: p.id, name: p.name, orgId: p.orgId, orgName: orgs.get(p.orgId) || '', market: mkts.get(p.orgId) || '', company: p.company || '', role: p.role || '', email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer, archived: !!p.archived, pipedriveId: p.pipedriveId || ''})).map(shown)});
     }
-    if (path === 'person' && G) return json(await personDetail(env, clean(url.searchParams.get('id'), 40)));
+    if (path === 'person' && G) { const pd = await personDetail(env, clean(url.searchParams.get('id'), 40)); return json({...pd, person: shown(pd.person)}); }
     if (path === 'person' && P) {
       need('work'); const b = await body(), at = now();
       let p;

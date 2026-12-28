@@ -341,10 +341,11 @@ function bindFilterPanel(draw, rerender) {
   $('#fclear').onclick = () => { dash = {attrs: [], cad: [], rep: '', territory: '', q: '', sort: dash.sort}; saveDash(); rerender ? rerender() : route(); };
 }
 // Export: CSV download always; a new tab in the shared export sheet when Google Sheets export is set up.
-const toCsv = rows => rows.map(r => r.map(v => { v = String(v ?? ''); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(',')).join('\n');
-const exportBar = id => `<div class="actions" style="margin:0"><button class="btn quiet sm" id="${id}-csv">Export CSV</button>${meta.sheetExport ? `<button class="btn quiet sm" id="${id}-sheet">Open in Google Sheets</button>` : ''}</div>`;
+// Exports are for Sales, Managers and Admins. Both kinds go through the server, which checks the role and logs each one.
+const exportBar = id => !me.can.export ? '' : `<div class="actions" style="margin:0"><button class="btn quiet sm" id="${id}-csv">Export CSV</button>${meta.sheetExport ? `<button class="btn quiet sm" id="${id}-sheet">Open in Google Sheets</button>` : ''}</div>`;
 function bindExport(id, title, getRows) {
-  $(`#${id}-csv`).onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([toCsv(getRows())], {type: 'text/csv'})); a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${meta.today}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
+  if (!$(`#${id}-csv`)) return;
+  $(`#${id}-csv`).onclick = guard(async () => { const {csv} = await api('export/csv', {title, rows: getRows()}); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'})); a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${meta.today}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); });
   if ($(`#${id}-sheet`)) $(`#${id}-sheet`).onclick = guard(async () => { const w = window.open('', '_blank'); const r = await api('export/sheet', {title, rows: getRows()}); if (w) w.location = r.url; else location.href = r.url; });
 }
 // Every organization with its 30 / 90-day numbers (cached for a minute).
@@ -462,6 +463,11 @@ async function orgsView() {
   if ($('#pdapid')) $('#pdapid').onclick = guard(() => pdrive({kind: 'deals', source: 'api'}));
   if ($('#pdapia')) $('#pdapia').onclick = guard(() => pdrive({kind: 'activities', source: 'api'}));
   importSwitches($('#iswitch'));
+  exportLog();
+}
+async function exportLog() {
+  const {exports} = await api('exports');
+  $('#iswitch').insertAdjacentHTML('afterend', `<details class="section"><summary><h2>Export log</h2></summary><p class="meta">Every CSV and Google Sheets export, newest first. Buyer emails and phones can be seen by Sales, Managers, Admins and VMI specialists; only Sales, Managers and Admins can export.</p>${exports.length ? `<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Kind</th><th class="n">Rows</th></tr></thead><tbody>${exports.map(e => `<tr><td data-l="When" data-s="${esc(e.at)}">${when(e.at)}</td><td data-l="Who">${esc(e.who)}</td><td data-l="What">${esc(e.title)}</td><td data-l="Kind">${e.kind === 'sheet' ? 'Google Sheets' : 'CSV'}</td><td data-l="Rows" class="n">${e.rows}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No exports yet.</p>'}</details>`);
 }
 // At cutover each import is turned off, so nothing from the old sheets or Pipedrive can overwrite the CRM.
 async function importSwitches(el) {
