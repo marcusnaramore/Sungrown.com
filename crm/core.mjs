@@ -236,6 +236,9 @@ async function closeBlock(env, me, b) {
 // Trend: last 90 days' revenue against the 90 before, increasing/declining past 15% either way.
 export const TREND = 0.15;
 const tierOf = o => { const s = String(o.segment || '').toLowerCase(); return /closed/.test(s) ? 'closed' : (/preferred|key account/.test(s) || /^y/i.test(o.partner || '')) ? 'preferred' : /prospect/.test(s) ? 'prospect' : /partner/.test(s) ? 'partner' : 'prospect'; };
+// Store class from monthly LCB revenue (WA); falls back to the class typed on 5rd.
+export const CLASS_BANDS = [[750000, '1 - AAA'], [500000, '2 - AA'], [250000, '3 - A'], [175000, '4 - BBB'], [100000, '5 - BB'], [0, '6 - B']];
+export const classOf = o => { const n = Number(o.lcbMonthly); if (Number.isFinite(n) && n > 0) return CLASS_BANDS.find(([min]) => n >= min)[1]; return o.storeClass || ''; };
 const isVmiOrg = o => /^(yes|auto)$/i.test(String(o.vmiStatus || '').trim());
 async function cadenceData(env) {
   const orgs = (await allOrgs(env)).filter(o => !o.closed && tierOf(o) !== 'closed');
@@ -438,7 +441,7 @@ async function orgDetail(env, id) {
   const deals = (await q(env, `SELECT * FROM crm_deals WHERE org_id IN (${marks}) ORDER BY due DESC LIMIT 40`, ...ids).all()).results.map(dealRow).map(dealView);
   const activities = (await q(env, `SELECT * FROM crm_activities WHERE org_id IN (${marks}) ORDER BY COALESCE(due,created) DESC LIMIT 40`, ...ids).all()).results.map(activityRow);
   const people = (await q(env, `SELECT * FROM crm_people WHERE org_id IN (${marks}) ORDER BY name`, ...ids).all()).results.map(personRow).filter(p => !p.archived);
-  return {org, members, orders, deals, activities, people};
+  return {org: {...org, classNow: classOf(org)}, members, orders, deals, activities, people};
 }
 const activityRow = r => ({id: r.id, dealId: r.deal_id, orgId: r.org_id, due: r.due, done: !!r.done, owner: r.owner, ...JSON.parse(r.data), created: r.created});
 
@@ -519,14 +522,14 @@ export async function handle(req, env) {
     if (path === 'orgs' && G) {
       const orgs = await allOrgs(env);
       const last = new Map((await q(env, 'SELECT org_id,MAX(date) d,COUNT(*) n FROM crm_orders WHERE org_id IS NOT NULL GROUP BY org_id').all()).results.map(r => [r.org_id, r]));
-      return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, county: o.county, territory: o.territory, route: o.route, tier: tierOf(o), vmi: isVmiOrg(o), closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
+      return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, county: o.county, territory: o.territory, route: o.route, storeClass: classOf(o), tier: tierOf(o), vmi: isVmiOrg(o), closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
     }
     if (path === 'org' && G) return json(await orgDetail(env, clean(url.searchParams.get('id'), 40)));
     if (path === 'org' && P) {
       need('admin'); const b = await body();
       const r = await q(env, 'SELECT * FROM crm_orgs WHERE id=?', clean(b.id, 40)).first(); if (!r) fail('Organization not found.', 404);
       const o = orgRow(r);
-      for (const k of ['rep', 'cadence', 'vmiStatus', 'vmiWeek', 'vmiSpecialist', 'sharedRole', 'contact', 'contactEmail', 'groupContact', 'phone', 'notes', 'segment']) if (k in b) o[k] = clean(b[k], k === 'notes' ? 4000 : 200);
+      for (const k of ['rep', 'cadence', 'vmiStatus', 'vmiWeek', 'vmiSpecialist', 'vmiConfidence', 'sharedRole', 'contact', 'contactEmail', 'groupContact', 'phone', 'notes', 'segment', 'address', 'city', 'county', 'territory', 'route', 'license', 'ubi', 'tribal', 'monthAdded', 'returnsException', 'storeClass']) if (k in b) o[k] = clean(b[k], k === 'notes' ? 4000 : 200);
       if ('growth' in b) o.growth = !!b.growth; if ('closed' in b) o.closed = !!b.closed;
       if ('aliases' in b) o.aliases = (Array.isArray(b.aliases) ? b.aliases : String(b.aliases).split(',')).map(a => clean(a, 200)).filter(Boolean).slice(0, 10);
       const {id, name, kind, ...data} = o;

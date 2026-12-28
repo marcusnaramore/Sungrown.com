@@ -428,15 +428,17 @@ async function orgsView() {
   if ($('#pdapid')) $('#pdapid').onclick = guard(() => pdrive({kind: 'deals', source: 'api'}));
   if ($('#pdapia')) $('#pdapia').onclick = guard(() => pdrive({kind: 'activities', source: 'api'}));
 }
-const ORG_FIELDS = [['rep', 'Rep'], ['cadence', 'Cadence (weeks)'], ['vmiStatus', 'VMI status (yes, auto, pause)'], ['vmiWeek', 'VMI week (Blue, Orange, Weekly or Both, 1–4)'], ['vmiSpecialist', 'VMI specialist'], ['sharedRole', 'Shared role (Point / Support)'], ['contact', 'Buyer contact'], ['contactEmail', 'Buyer email'], ['groupContact', 'Multi-store buyer'], ['phone', 'Store phone'], ['segment', 'Segment']];
+const ORG_FIELDS = [['rep', 'Rep'], ['cadence', 'Cadence (weeks)'], ['vmiStatus', 'VMI status (yes, auto, pause)'], ['vmiWeek', 'VMI week (Blue, Orange, Weekly or Both, 1–4)'], ['vmiSpecialist', 'VMI specialist'], ['vmiConfidence', 'VMI confidence'], ['sharedRole', 'Shared role (Point / Support)'], ['contact', 'Buyer contact'], ['contactEmail', 'Buyer email'], ['groupContact', 'Multi-store buyer'], ['phone', 'Store phone'], ['segment', 'Segment']];
+const STORE_FIELDS = [['address', 'Address'], ['city', 'City'], ['county', 'County'], ['territory', 'Territory'], ['route', 'Route'], ['license', 'License'], ['ubi', 'UBI'], ['tribal', 'Tribal'], ['monthAdded', 'Month added (YYYY MM)'], ['returnsException', 'Returns exception (days)'], ['storeClass', 'Class (used when there is no LCB revenue)']];
 async function orgPanel(id) {
   const {org: o, members, orders, deals, activities, people: opeople = []} = await api('org?id=' + encodeURIComponent(id));
   const edit = me.can.admin;
   openDrawer(`<p class="meta">${esc(o.id)} · ${esc(o.kind === 'parent' ? 'Parent group' : o.rollsUp ? 'Store in ' + o.parentName : 'Store')}${o.market ? ' · ' + esc(o.market) : ''}</p><h2>${esc(o.name)}</h2>
-    <dl class="kv">${o.address ? `<dt>Address</dt><dd>${esc(o.address)}</dd>` : ''}${o.license ? `<dt>License</dt><dd>${esc(o.license)}</dd>` : ''}${o.growth ? '<dt>Growth</dt><dd>Growth account</dd>' : ''}${o.pipedriveId ? `<dt>Pipedrive</dt><dd>Org ${esc(o.pipedriveId)}</dd>` : ''}</dl>
+    <dl class="kv">${o.address ? `<dt>Address</dt><dd>${esc(o.address)}</dd>` : ''}${o.route ? `<dt>Route</dt><dd>${esc(o.route)}</dd>` : ''}${o.license ? `<dt>License</dt><dd>${esc(o.license)}</dd>` : ''}${o.classNow ? `<dt>Class</dt><dd>${esc(o.classNow)}${o.lcbMonthly ? ` · ${usd(o.lcbMonthly)}/mo LCB` : ''}</dd>` : ''}${o.returnsException ? `<dt>Returns</dt><dd>${esc(o.returnsException)}-day exception</dd>` : ''}${o.growth ? '<dt>Growth</dt><dd>Growth account</dd>' : ''}${o.pipedriveId ? `<dt>Pipedrive</dt><dd>Org ${esc(o.pipedriveId)}</dd>` : ''}</dl>
     ${members.length ? `<p class="meta">Stores in this group: ${members.map(m => `<a href="#" data-org="${esc(m.id)}">${esc(m.name)}</a> (${esc(m.rep)}${m.sharedRole ? ', ' + esc(m.sharedRole) : ''})`).join(', ')}</p>` : ''}
     <h3>People</h3><ul class="feed">${opeople.map(x => `<li><a href="#" data-person="${x.id}">${esc(x.name)}</a>${x.leadBuyer ? ' <span class="tag vmi">Lead buyer</span>' : ''}${x.role ? ' · ' + esc(x.role) : ''}<span class="meta">${esc([(x.emails || [])[0], (x.phones || [])[0]].filter(Boolean).join(' · '))}</span></li>`).join('') || '<li class="meta">No people linked yet.</li>'}</ul>
     ${me.can.work ? `<button class="btn quiet sm" id="oaddp">Add a person</button>` : ''}
+    ${edit ? `<h3>Store record</h3>${STORE_FIELDS.map(([k, l]) => `<label class="f" for="of-${k}" style="margin-top:8px">${l}</label><input type="text" id="of-${k}" value="${esc(o[k] || '')}">`).join('')}` : ''}
     <h3>Lead rules</h3>${ORG_FIELDS.map(([k, l]) => edit ? `<label class="f" for="of-${k}" style="margin-top:8px">${l}</label><input type="text" id="of-${k}" value="${esc(o[k] || '')}">` : (o[k] ? `<p><span class="meta">${l}:</span> ${esc(o[k])}</p>` : '')).join('')}
     ${edit ? `<label class="f" for="of-al" style="margin-top:8px">Other names in order data (comma-separated)</label><input type="text" id="of-al" value="${esc((o.aliases || []).join(', '))}">
     <label class="f" for="of-notes" style="margin-top:8px">Notes</label><textarea id="of-notes">${esc(o.notes || '')}</textarea>
@@ -450,7 +452,7 @@ async function orgPanel(id) {
   if ($('#oaddp')) $('#oaddp').onclick = guard(() => personPanel(null, {id: o.id, name: o.name}));
   if (edit) $('#osave').onclick = guard(async () => {
     const b = {id: o.id, aliases: $('#of-al').value, notes: $('#of-notes').value, growth: $('#of-g').checked, closed: $('#of-c').checked};
-    for (const [k] of ORG_FIELDS) b[k] = $('#of-' + k).value;
+    for (const [k] of [...ORG_FIELDS, ...STORE_FIELDS]) b[k] = $('#of-' + k).value;
     await api('org', b); flash('Saved. Preview the lead engine again to see the effect.'); orgPanel(o.id);
   });
 }
