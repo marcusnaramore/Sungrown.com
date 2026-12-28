@@ -1,6 +1,6 @@
 // Sungrown CRM (/crm/): Deals board, Lead engine, Organizations, Activities, Analytics. Talks to /api/crm/*.
 // Sign-in is the shared staff session. The server enforces every permission; the page only hides what you can't use.
-import {contactLinks, quickLog, filterDrawer, foldable, CALL_OUTCOMES} from './views.js';
+import {contactLinks, quickLog, filterDrawer, foldable, CALL_OUTCOMES, movers} from './views.js';
 const $ = s => document.querySelector(s);
 const wide = () => matchMedia('(min-width: 760px)').matches;
 const app = $('#app'), nav = $('#nav'), who = $('#who'), notice = $('#notice'), drawer = $('#drawer'), din = $('#drawer-in');
@@ -79,17 +79,17 @@ function signin(cfg, msg) {
 // Master market switch: NJ, WA or All. Every list, board, the dashboard and the lead engine follow it.
 let market = sessionStorage.getItem('crm-market') || 'All';
 const inMarket = m => market === 'All' || m === market;
-const VIEWS = [['deals', 'Deals'], ['dashboard', 'Dashboard'], ['planner', 'Planner'], ['engine', 'Lead engine'], ['orgs', 'Organizations'], ['people', 'People'], ['activities', 'Activities'], ['analytics', 'Analytics'], ['help', 'Help']];
+const VIEWS = [['deals', 'Deals'], ['dashboard', 'Dashboard'], ['planner', 'Planner'], ['engine', 'Lead engine'], ['orgs', 'Organizations'], ['people', 'People'], ['activities', 'Activities'], ['analytics', 'Analytics'], ['data', 'Data'], ['help', 'Help']];
 // The other staff tools, linked from every CRM page.
 const TOOLS = [['/vmi/team/', 'VMI'], ['/performance/', 'Performance'], ['/support/team/', 'Returns & support'], ['/academy/', 'Academy']];
 function route() {
   if (!me) return;
   const v = (location.hash.slice(1) || 'deals').split('/')[0];
-  nav.innerHTML = VIEWS.map(([k, l]) => `<a href="#${k}" class="${k === v || (k === 'orgs' && v === 'store') ? 'on' : ''}">${l}</a>`).join('')
+  nav.innerHTML = VIEWS.filter(([k]) => k !== 'data' || me.can.admin).map(([k, l]) => `<a href="#${k}" class="${k === v || (k === 'orgs' && v === 'store') ? 'on' : ''}">${l}</a>`).join('')
     + `<span class="mkt" role="group" aria-label="Market">${['NJ', 'WA', 'All'].map(m => `<button data-mkt="${m}" class="${m === market ? 'on' : ''}" aria-pressed="${m === market}">${m}</button>`).join('')}</span>`;
   nav.querySelectorAll('[data-mkt]').forEach(b => b.onclick = () => { market = b.dataset.mkt; try { sessionStorage.setItem('crm-market', market); } catch {} route(); });
   closeDrawer();
-  const go = {deals: dealsView, dashboard: dashboardView, planner: plannerView, engine: engineView, orgs: orgsView, store: storeView, people: peopleView, activities: activitiesView, analytics: analyticsView, help: helpView}[v] || dealsView;
+  const go = {deals: dealsView, dashboard: dashboardView, planner: plannerView, engine: engineView, orgs: orgsView, store: storeView, people: peopleView, activities: activitiesView, analytics: analyticsView, help: helpView, data: dataView}[v] || dealsView;
   guard(go)();
 }
 addEventListener('hashchange', route);
@@ -382,6 +382,8 @@ async function dashboardView() {
     <div id="dkpi"></div>
     <div class="section"><h2>By segment</h2><p class="meta">For ${market === 'All' ? 'both markets' : market}${dash.rep ? ', ' + esc(dash.rep) : ''}${dash.territory ? ', ' + esc(dash.territory) : ''}; the attribute and cadence boxes don't apply here.</p><div class="scroll"><table><thead><tr><th>Segment</th><th class="n">Accounts</th><th class="n">Current 30</th><th class="n">Current 90</th><th class="n">% current 90</th><th class="n">Orders / month / account</th><th class="n">$ / month / account</th><th class="n">Revenue, last 90</th><th class="n">vs prior 90</th></tr></thead><tbody id="dseg"></tbody></table></div></div>
     <div class="section"><h2>Last 6 months</h2><div class="scroll"><table><thead><tr><th>Month</th><th class="n">Accounts ordering</th><th class="n">Orders</th><th class="n">Revenue</th><th class="n">Orders / account</th></tr></thead><tbody id="dmon"></tbody></table></div></div>
+    <div class="section"><div class="head" style="margin:0"><div><h2 style="margin:0">Biggest growers</h2><p class="meta" id="gcount"></p></div><a class="btn quiet" href="#orgs">See the full list on Organizations</a></div>
+      <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Rep</th><th>Last order</th><th class="n">Revenue 90</th><th class="n">Prior 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="grows"></tbody></table></div></div>
     <div class="section"><div class="head" style="margin:0"><div><h2 style="margin:0">Biggest declines</h2><p class="meta" id="dcount"></p></div><a class="btn quiet" href="#orgs">See the full list on Organizations</a></div>
       <div class="scroll"><table class="stack"><thead><tr><th>Store</th><th>Rep</th><th>Last order</th><th class="n">Revenue 90</th><th class="n">Prior 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="drows"></tbody></table></div></div>`;
   const draw = () => {
@@ -392,7 +394,11 @@ async function dashboardView() {
     const segs = [['Growth', scoped.filter(r => r.growth)], ['Preferred partners', scoped.filter(r => r.tier === 'preferred')], ['Regular partners', scoped.filter(r => r.tier === 'partner')], ['Prospects', scoped.filter(r => r.tier === 'prospect')], ['All accounts', scoped]];
     $('#dseg').innerHTML = segs.map(([n, l]) => { const x = summarize(l); return `<tr class="${n === 'All accounts' ? 'total' : ''}"><td>${n}</td><td class="n">${x.n}</td><td class="n">${x.c30}</td><td class="n">${x.c90}</td><td class="n">${pct(x.c90, x.n)}</td><td class="n">${x.perMo.toFixed(2)}</td><td class="n">${usd(x.usdMo)}</td><td class="n">${usd(x.r90)}</td><td class="n">${vs(x.vs)}</td></tr>`; }).join('');
     $('#dmon').innerHTML = data.months.slice().reverse().map(m => { const act = rows.filter(r => r.months[m]); const n = act.reduce((a, r) => a + r.months[m][0], 0), v = act.reduce((a, r) => a + r.months[m][1], 0); return `<tr><td>${new Date(m + '-15').toLocaleDateString('en-US', {month: 'short', year: 'numeric'})}${m === data.asOf.slice(0, 7) ? ' <span class="meta">so far</span>' : ''}</td><td class="n">${act.length}</td><td class="n">${n}</td><td class="n">${usd(v)}</td><td class="n">${act.length ? (n / act.length).toFixed(2) : '—'}</td></tr>`; }).join('');
-    const drops = rows.filter(r => r.rp90 > 0 && r.r90 < r.rp90).sort((a, b) => (a.r90 - a.rp90) - (b.r90 - b.rp90)).slice(0, 10);
+    const {growers, drops} = movers(rows, 10);
+    const moverRow = r => `<tr class="go" data-org="${esc(r.id)}"><td data-l="Store">${esc(r.name)} ${attrTags(r)}</td><td data-l="Rep">${esc(r.rep)}</td><td data-l="Last order" data-s="${esc(r.last || '')}">${r.last ? label(r.last) : '—'}</td><td data-l="Revenue 90" class="n">${usd(r.r90)}</td><td data-l="Prior 90" class="n">${usd(r.rp90)}</td><td data-l="vs prior 90" class="n">${r.rp90 > 0 ? vs(r.trendPct) : '<span class="up">new</span>'}</td><td data-l="Status"><span class="chip st-${r.status}">${STATUS_NAME[r.status]}</span></td></tr>`;
+    $('#gcount').textContent = `The 10 stores with the biggest dollar gain, last 90 days vs the 90 before.`;
+    $('#grows').innerHTML = growers.map(moverRow).join('') || '<tr><td colspan="7" class="meta">No growers in this view.</td></tr>';
+    app.querySelectorAll('#grows [data-org]').forEach(t => t.onclick = guard(() => orgPanel(t.dataset.org)));
     $('#dcount').textContent = `${rows.length} stores match these filters; the 10 with the biggest dollar drop are here.`;
     $('#drows').innerHTML = drops.map(r => `<tr class="go" data-org="${esc(r.id)}"><td data-l="Store">${esc(r.name)} ${attrTags(r)}</td><td data-l="Rep">${esc(r.rep)}</td><td data-l="Last order" data-s="${esc(r.last || '')}">${r.last ? label(r.last) : '—'}</td><td data-l="Revenue 90" class="n">${usd(r.r90)}</td><td data-l="Prior 90" class="n">${usd(r.rp90)}</td><td data-l="vs prior 90" class="n">${vs(r.trendPct)}</td><td data-l="Status"><span class="chip st-${r.status}">${STATUS_NAME[r.status]}</span></td></tr>`).join('') || '<tr><td colspan="7" class="meta">No declines in this view.</td></tr>';
     app.querySelectorAll('#drows [data-org]').forEach(t => t.onclick = guard(() => orgPanel(t.dataset.org)));
@@ -411,11 +417,7 @@ async function orgsView() {
     ${filterPanel(all, {search: 'Name, Sungrown ID, city or group', extra: `<div><label class="f" for="fclosed">Closed</label><select id="fclosed"><option value="">Hide closed</option><option value="1" ${dash.closed ? 'selected' : ''}>Show closed</option></select></div>`})}
     <div class="listbar"><p class="meta" id="ocount"></p>${exportBar('ox')}</div>
     <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>ID</th><th>Rep</th><th>Territory</th><th>Attributes</th><th class="n">Cadence</th><th>Last order</th><th class="n">Orders 90</th><th class="n">Revenue 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="olist"></tbody></table></div>
-    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><div id="iswitch"></div><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID. A store edited here keeps its values: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
-    <div><p class="meta">WA orders come from BigQuery (Cultivera Order Summary), once a day when someone first opens the CRM after 7:15 AM, once the bot has finished. Each sync replaces the last 120 days, so changed and deleted orders are corrected; cancelled orders never count. A sync that would remove more than 5% of the orders (and at least 10) stops and changes nothing. ${syncLine()}</p><div class="actions"><button class="btn quiet" id="osync">Sync orders now</button><button class="btn quiet" id="oback">Reload 2 years</button></div>
-    <p class="meta" style="margin-top:10px">NJ orders, or WA if BigQuery is down: upload the order summary as a CSV.</p><div class="actions"><label class="btn quiet">Upload WA orders CSV<input type="file" id="of" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload NJ orders CSV<input type="file" id="ofnj" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="os">Read orders from Google</button></div><div id="oout"></div></div></div>
-    <h2 style="margin-top:18px">Pipedrive deals &amp; activities</h2><p class="meta">Brings in open deals plus deals closed or updated in the last 180 days, and open activities plus those due or done in the last 180 days (older history belongs in the BigQuery vault). Import organizations and people first so everything links up. Running it again updates what's already here; a lead-engine deal for the same store and week takes the Pipedrive deal's place instead of doubling.${meta.pipedriveImport ? ' Last: ' + ['deals', 'activities'].filter(k => meta.pipedriveImport[k]).map(k => `${k} ${when(meta.pipedriveImport[k].at)} (${meta.pipedriveImport[k].count}, ${esc(meta.pipedriveImport[k].source)})`).join(' · ') + '.' : ''}</p>
-    <div class="actions"><label class="btn quiet">Upload deals CSV<input type="file" id="pdd" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload activities CSV<input type="file" id="pda" accept=".csv,text/csv" hidden></label>${meta.pipedriveApi ? '<button class="btn quiet" id="pdapid">Pull deals from Pipedrive</button><button class="btn quiet" id="pdapia">Pull activities from Pipedrive</button>' : '<span class="meta">Pulling straight from Pipedrive needs an API token (PIPEDRIVE_API_TOKEN).</span>'}</div><div id="pdout"></div></details>` : ''}`;
+    ${me.can.admin ? '<p class="meta">Uploads and syncs are on the <a href="#data">Data</a> tab.</p>' : ''}`;
   const draw = () => {
     const t = dash.q.toLowerCase();
     shown = all.filter(r => (dash.closed || !r.closed) && matchStore(r) && (!t || (r.name + ' ' + r.id + ' ' + (r.city || '') + ' ' + r.parent).toLowerCase().includes(t)));
@@ -428,12 +430,49 @@ async function orgsView() {
   bindExport('ox', 'Organizations', () => [['Sungrown ID', 'Name', 'Market', 'Kind', 'Group', 'Rep', 'Territory', 'Route', 'City', 'Segment', 'Growth', 'VMI', 'VMI week', 'Cadence (weeks)', 'Last order', 'Orders 30', 'Revenue 30', 'Orders 90', 'Revenue 90', 'Revenue prior 90', 'vs prior 90 %', 'Status', 'Closed'],
     ...shown.map(o => [o.id, o.name, o.market, o.kind, o.parent, o.rep, o.territory, o.route || '', o.city || '', o.segment || '', o.growth ? 'yes' : '', o.vmi ? 'yes' : '', o.vmiWeek || '', o.cadence || '', o.last || '', o.o30, o.r30, o.o90, o.r90, o.rp90, o.trendPct ?? '', STATUS_NAME[o.status], o.closed ? 'yes' : ''])]);
   draw();
-  if (!me.can.admin) return;
+}
+/* ---------- Data: every upload and sync in one place (Managers and Admins) ---------- */
+function pipedriveLiveBlock() {
+  const live = meta.pipedriveLive, url = location.origin + '/api/crm/pipedrive/webhook';
+  return `<div class="section"><h2>Pipedrive live updates</h2>${meta.pipedriveLiveReady
+    ? `<p class="meta">${live?.at ? `Last update from Pipedrive ${when(live.at)} (${esc(live.last || '')}); ${live.count || 0} so far.` : 'Ready, but nothing has arrived from Pipedrive yet.'} Activities added, changed or deleted in Pipedrive arrive here within seconds. Activities edited in the CRM are never overwritten, and nothing comes in while Pipedrive imports are off.</p>`
+    : `<p class="meta">Not switched on yet. Activities added, changed or deleted in Pipedrive can arrive here within seconds, instead of waiting for the next upload.</p>`}
+    <details><summary class="meta">How to set it up</summary><ol class="meta">
+      <li>In Cloudflare (Workers &amp; Pages → sungrown-com → Settings → Variables and Secrets), add two secrets for Production: <b>PIPEDRIVE_WEBHOOK_USER</b> (any name, e.g. sungrown-crm) and <b>PIPEDRIVE_WEBHOOK_PASSWORD</b> (a long random password).</li>
+      <li>In Pipedrive: Settings → Tools and apps → Webhooks → Create new webhook. Event action: <b>*</b> (all), event object: <b>activity</b>, endpoint URL: <code>${esc(url)}</code>, and the same HTTP username and password.</li>
+      <li>Add or tick off an activity in Pipedrive and check the time above.</li></ol></details></div>`;
+}
+function bindPipedriveLive() {}
+async function dataView() {
+  if (!me.can.admin) { app.innerHTML = '<div class="head"><div><h1>Data</h1><p class="meta">Uploads and syncs are for Managers and Admins.</p></div></div>'; return; }
+  const {imports} = await api('settings/imports');
+  const s = meta.ordersSync, pd = meta.pipedriveImport || {}, live = meta.pipedriveLive;
+  const ok = t => `<span class="chip st-current">${t}</span>`, bad = t => `<span class="chip st-resuscitate">${t}</span>`, idle = t => `<span class="chip">${t}</span>`;
+  const last = x => x?.at ? `${when(x.at)}${x.by ? ' · ' + esc(x.by) : ''}` : '—';
+  const sw = k => imports[k]?.off ? ' · import <b>off</b>' : '';
+  const rows = [
+    ['WA orders', 'BigQuery (Cultivera Order Summary), daily after 7:15 AM', s?.at ? last(s) : '—', !meta.bigQuery ? idle('Not set up') : s?.ok === false ? bad('Last sync failed') : s?.at ? ok(`${s.count} orders, ${label(s.from)}–${label(s.to)}`) : idle('Not synced yet')],
+    ['Order uploads', 'CSV upload: NJ orders, or WA when BigQuery is down', last(meta.ordersImport), meta.ordersImport ? ok(`${meta.ordersImport.count} orders in the last file`) : idle('Not uploaded')],
+    ['Store list', '5rd tab or CSV', last(meta.storesImport), (meta.storesImport ? ok(`${meta.storesImport.count} rows${meta.storesImport.conflicts ? ` · ${meta.storesImport.conflicts} conflicts kept` : ''}`) : idle('Not imported')) + sw('stores')],
+    ['People', 'Master Contacts or Pipedrive People CSV', last(meta.peopleImport), (meta.peopleImport ? ok(`${meta.peopleImport.count} people${meta.peopleImport.conflicts ? ` · ${meta.peopleImport.conflicts} conflicts kept` : ''}`) : idle('Not imported')) + sw('people')],
+    ['Pipedrive deals', 'CSV or Pipedrive API', last(pd.deals), (pd.deals ? ok(`${pd.deals.count} deals`) : idle('Not imported')) + sw('pipedrive')],
+    ['Pipedrive activities', 'CSV or API, plus live updates', live?.at ? `${when(live.at)} · live` : last(pd.activities), (live?.at ? ok(`Live: ${live.count || 0} updates`) : pd.activities ? ok(`${pd.activities.count} activities`) : idle('Not imported')) + sw('pipedrive')],
+  ];
+  app.innerHTML = `<div class="head"><div><h1>Data</h1><p class="meta">Where each kind of data comes from, when it last came in, and the buttons to bring it in again. Organizations and People no longer hold these.</p></div></div>
+    <div class="section"><h2>Status</h2><div class="scroll"><table class="stack"><thead><tr><th>Data</th><th>Comes from</th><th>Last in</th><th>Status</th></tr></thead><tbody>${rows.map(r => `<tr><td data-l="Data"><b>${r[0]}</b></td><td data-l="Comes from">${r[1]}</td><td data-l="Last in">${r[2]}</td><td data-l="Status">${r[3]}</td></tr>`).join('')}</tbody></table></div></div>
+    <div id="iswitch"></div>
+    ${pipedriveLiveBlock()}
+<div class="section imports"><h2>Store list, orders and Pipedrive</h2><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID. A store edited here keeps its values: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
+    <div><p class="meta">WA orders come from BigQuery (Cultivera Order Summary), once a day when someone first opens the CRM after 7:15 AM, once the bot has finished. Each sync replaces the last 120 days, so changed and deleted orders are corrected; cancelled orders never count. A sync that would remove more than 5% of the orders (and at least 10) stops and changes nothing. ${syncLine()}</p><div class="actions"><button class="btn quiet" id="osync">Sync orders now</button><button class="btn quiet" id="oback">Reload 2 years</button></div>
+    <p class="meta" style="margin-top:10px">NJ orders, or WA if BigQuery is down: upload the order summary as a CSV.</p><div class="actions"><label class="btn quiet">Upload WA orders CSV<input type="file" id="of" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload NJ orders CSV<input type="file" id="ofnj" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="os">Read orders from Google</button></div><div id="oout"></div></div></div>
+    <h2 style="margin-top:18px">Pipedrive deals &amp; activities</h2><p class="meta">Brings in open deals plus deals closed or updated in the last 180 days, and open activities plus those due or done in the last 180 days (older history belongs in the BigQuery vault). Import organizations and people first so everything links up. Running it again updates what's already here; a lead-engine deal for the same store and week takes the Pipedrive deal's place instead of doubling.${meta.pipedriveImport ? ' Last: ' + ['deals', 'activities'].filter(k => meta.pipedriveImport[k]).map(k => `${k} ${when(meta.pipedriveImport[k].at)} (${meta.pipedriveImport[k].count}, ${esc(meta.pipedriveImport[k].source)})`).join(' · ') + '.' : ''}</p>
+    <div class="actions"><label class="btn quiet">Upload deals CSV<input type="file" id="pdd" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload activities CSV<input type="file" id="pda" accept=".csv,text/csv" hidden></label>${meta.pipedriveApi ? '<button class="btn quiet" id="pdapid">Pull deals from Pipedrive</button><button class="btn quiet" id="pdapia">Pull activities from Pipedrive</button>' : '<span class="meta">Pulling straight from Pipedrive needs an API token (PIPEDRIVE_API_TOKEN).</span>'}</div><div id="pdout"></div></div>
+    <div class="section imports"><h2>People</h2><p class="meta">Upload the Master Contacts sheet or a Pipedrive People export as a CSV. People are matched by Contact ID, Pipedrive ID or email, and linked to an organization by Pipedrive org ID or company name. Rows marked archived or merge are skipped. A person edited here keeps their details: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload people CSV<input type="file" id="pf" accept=".csv,text/csv" hidden></label></div><div id="pout"></div></div><div id="xlog"></div>`;
   const stores = async body => {
     const p = await api('orgs/preview', body);
     $('#sout').innerHTML = `<p class="meta">${p.count} rows (${p.stores} stores, ${p.parents} groups): ${p.added} new, ${p.changed} changed.</p>${conflictTable(p.conflicts, p.conflictCount, 'store', p.firstReview)}${p.problems.length ? `<ul class="problems">${p.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="sgo">Import ${p.count} rows</button>`;
     const acc = accepted($('#sout'));
-    $('#sgo').onclick = guard(async () => { const r = await api('orgs/import', {...body, ...acc()}); flash(`Store list imported${r.conflictCount ? `: ${r.conflictCount} conflicts kept the app value` : ''}.`); meta = await api('me'); orgsView(); });
+    $('#sgo').onclick = guard(async () => { const r = await api('orgs/import', {...body, ...acc()}); flash(`Store list imported${r.conflictCount ? `: ${r.conflictCount} conflicts kept the app value` : ''}.`); meta = await api('me'); dataView(); });
   };
   const sync = async (days, force) => { $('#oout').innerHTML = '<p class="meta">Reading BigQuery…</p>'; try { const r = await api('orders/sync', {...(days ? {days} : {}), ...(force ? {force: true} : {})}); $('#oout').innerHTML = `<p class="meta">${r.count} orders ${label(r.from)}–${label(r.to)}, latest ${label(r.latest)}; ${r.removed} no longer in Cultivera removed; ${r.skipped} cancelled skipped. ${r.unmatched.length ? r.unmatched.length + ' customer names not matched to a store (see Lead engine → Preview).' : 'All names matched.'}</p>`; }
     catch (e) { if (e.status === 409 && /Sync anyway/.test(e.message)) { $('#oout').innerHTML = `<p class="problems">${esc(e.message)}</p><button class="btn quiet" id="oforce">Sync anyway</button>`; $('#oforce').onclick = guard(() => sync(days, true)); return; } throw e; }
@@ -468,19 +507,27 @@ async function orgsView() {
           if (x.last !== false) break;
         }
       } catch (e) { go.disabled = false; go.textContent = `Retry import (${done} imported so far)`; throw e; }
-      flash(`Pipedrive ${r.kind} imported: ${done}.`); meta = await api('me'); orgsView();
+      flash(`Pipedrive ${r.kind} imported: ${done}.`); meta = await api('me'); dataView();
     });
   };
   $('#pdd').onchange = guard(async e => pdrive({kind: 'deals', csv: await readFile(e.target.files[0])}));
   $('#pda').onchange = guard(async e => pdrive({kind: 'activities', csv: await readFile(e.target.files[0])}));
   if ($('#pdapid')) $('#pdapid').onclick = guard(() => pdrive({kind: 'deals', source: 'api'}));
   if ($('#pdapia')) $('#pdapia').onclick = guard(() => pdrive({kind: 'activities', source: 'api'}));
+
+  $('#pf').onchange = guard(async e => {
+    const csv = await readFile(e.target.files[0]); const pv = await api('people/preview', {csv});
+    $('#pout').innerHTML = `<p class="meta">${pv.count} people: ${pv.added} new, ${pv.changed} already here; ${pv.linked} linked to an organization, ${pv.unlinked} not linked; ${pv.skipped || 0} archived rows skipped.</p>${conflictTable(pv.conflicts || [], pv.conflictCount || 0, 'person', pv.firstReview)}${pv.problems.length ? `<ul class="problems">${pv.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pgo">Import ${pv.count} people</button>`;
+    const acc = accepted($('#pout'));
+    $('#pgo').onclick = guard(async () => { await api('people/import', {csv, ...acc()}); flash('People imported.'); meta = await api('me'); dataView(); });
+  });
   importSwitches($('#iswitch'));
-  exportLog();
+  exportLog($('#xlog'));
+  bindPipedriveLive();
 }
-async function exportLog() {
+async function exportLog(el = $('#iswitch')) {
   const {exports} = await api('exports');
-  $('#iswitch').insertAdjacentHTML('afterend', `<details class="section"><summary><h2>Export log</h2></summary><p class="meta">Every CSV and Google Sheets export, newest first. Buyer emails and phones can be seen by Sales, Managers, Admins and VMI specialists; only Sales, Managers and Admins can export.</p>${exports.length ? `<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Kind</th><th class="n">Rows</th></tr></thead><tbody>${exports.map(e => `<tr><td data-l="When" data-s="${esc(e.at)}">${when(e.at)}</td><td data-l="Who">${esc(e.who)}</td><td data-l="What">${esc(e.title)}</td><td data-l="Kind">${e.kind === 'sheet' ? 'Google Sheets' : 'CSV'}</td><td data-l="Rows" class="n">${e.rows}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No exports yet.</p>'}</details>`);
+  el.insertAdjacentHTML(el.id === 'xlog' ? 'beforeend' : 'afterend', `<details class="section"><summary><h2>Export log</h2></summary><p class="meta">Every CSV and Google Sheets export, newest first. Buyer emails and phones can be seen by Sales, Managers, Admins and VMI specialists; only Sales, Managers and Admins can export.</p>${exports.length ? `<div class="scroll"><table class="stack"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Kind</th><th class="n">Rows</th></tr></thead><tbody>${exports.map(e => `<tr><td data-l="When" data-s="${esc(e.at)}">${when(e.at)}</td><td data-l="Who">${esc(e.who)}</td><td data-l="What">${esc(e.title)}</td><td data-l="Kind">${e.kind === 'sheet' ? 'Google Sheets' : 'CSV'}</td><td data-l="Rows" class="n">${e.rows}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">No exports yet.</p>'}</details>`);
 }
 // At cutover each import is turned off, so nothing from the old sheets or Pipedrive can overwrite the CRM.
 async function importSwitches(el) {
@@ -521,6 +568,7 @@ async function orgPanel(id) {
 let orgCache = null;
 const orgList = async () => orgCache || (orgCache = (await api('orgs')).orgs.filter(o => !o.closed));
 async function peopleView() {
+  if (!sorts['#people:plist']) sorts['#people:plist'] = {c: 0, dir: 1};   // A to Z by name until someone clicks a header
   const [{people}, data] = await Promise.all([api('people/list'), storeRows()]);
   const byOrg = new Map(data.rows.map(r => [r.id, r]));
   // Each person carries their store's attributes, rep and territory, so the same filters work here.
@@ -531,7 +579,7 @@ async function peopleView() {
     ${filterPanel(all, {search: 'Name, store, email or phone', extra: `<div><label class="f" for="ps">Show</label><select id="ps">${[['all', 'Everyone'], ['buyers', 'Lead buyers'], ['nolink', 'Not linked to a store'], ['archived', 'Archived']].map(([v, l]) => `<option value="${v}" ${st.show === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`})}
     <div class="listbar"><p class="meta" id="pcount"></p>${exportBar('px')}</div>
     <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Organization</th><th>Role</th><th>Rep</th><th>Territory</th><th>Email</th><th>Phone</th></tr></thead><tbody id="plist"></tbody></table></div>
-    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><p class="meta">Upload the Master Contacts sheet or a Pipedrive People export as a CSV. People are matched by Contact ID, Pipedrive ID or email, and linked to an organization by Pipedrive org ID or company name. Rows marked archived or merge are skipped. A person edited here keeps their details: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload people CSV<input type="file" id="pf" accept=".csv,text/csv" hidden></label></div><div id="pout"></div></details>` : ''}`;
+    ${me.can.admin ? '<p class="meta">Uploads and syncs are on the <a href="#data">Data</a> tab.</p>' : ''}`;
   const draw = () => {
     const t = dash.q.toLowerCase(), sh = $('#ps').value; sessionStorage.setItem('crm-pshow', sh);
     shown = all.filter(x => (sh === 'archived' ? x.archived : !x.archived) && (sh !== 'buyers' || x.leadBuyer) && (sh !== 'nolink' || !x.orgId) && ((!dash.attrs.length && !dash.cad.length) || x.orgId) && matchStore(x) && (!t || [x.name, x.orgName, x.company, x.email, x.phone].join(' ').toLowerCase().includes(t)));
@@ -544,12 +592,6 @@ async function peopleView() {
   bindExport('px', 'People', () => [['Name', 'Organization', 'Role', 'Lead buyer', 'Email', 'Phone', 'Rep', 'Territory', 'Pipedrive ID'], ...shown.map(x => [x.name, x.orgName || x.company, x.role, x.leadBuyer ? 'yes' : '', x.email, x.phone, x.rep, x.territory, x.pipedriveId])]);
   draw();
   if ($('#padd')) $('#padd').onclick = guard(() => personPanel(null));
-  if ($('#pf')) $('#pf').onchange = guard(async e => {
-    const csv = await readFile(e.target.files[0]); const pv = await api('people/preview', {csv});
-    $('#pout').innerHTML = `<p class="meta">${pv.count} people: ${pv.added} new, ${pv.changed} already here; ${pv.linked} linked to an organization, ${pv.unlinked} not linked; ${pv.skipped || 0} archived rows skipped.</p>${conflictTable(pv.conflicts || [], pv.conflictCount || 0, 'person', pv.firstReview)}${pv.problems.length ? `<ul class="problems">${pv.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pgo">Import ${pv.count} people</button>`;
-    const acc = accepted($('#pout'));
-    $('#pgo').onclick = guard(async () => { await api('people/import', {csv, ...acc()}); flash('People imported.'); meta = await api('me'); peopleView(); });
-  });
 }
 async function personPanel(id, forOrg) {
   const hist = id ? (await api('history?kind=person&id=' + id)).history : [];
@@ -707,7 +749,7 @@ function helpView() {
     <ul class="feed"><li><b>Orders</b>: WA orders come from BigQuery (Cultivera's Order Summary) once a day, when someone first opens the CRM. Each sync replaces the last 120 days, so changed and deleted orders are corrected. Cancelled orders never count. NJ orders are uploaded.</li>
     <li><b>Stores and contacts</b>: edited here. Once you change a store, contact or deal here, an import can only fill blanks; anything it disagrees with is listed for a Manager to check. Each store and contact has an <b>Edit history</b>.</li></ul>
     <h2>Who can do what</h2>
-    <ul class="feed"><li><b>Sales</b>: work deals, log activities, edit contacts, export.</li><li><b>Managers and Admins</b>: also edit stores, run imports and the lead engine, and see the export log.</li><li><b>VMI specialists</b>: see everything including buyer emails and phones; no editing or exports.</li><li><b>Everyone else</b> (view only, other teams): see the CRM without buyer emails, phones or notes.</li></ul>
+    <ul class="feed"><li><b>Sales</b>: work deals, log activities, edit contacts, export.</li><li><b>Managers and Admins</b>: also edit stores, run the lead engine, and use the <b>Data</b> tab: every upload and sync, their on/off switches, Pipedrive live updates and the export log.</li><li><b>VMI specialists</b>: see everything including buyer emails and phones; no editing or exports.</li><li><b>Everyone else</b> (view only, other teams): see the CRM without buyer emails, phones or notes.</li></ul>
     <p class="meta">You are: ${esc(me.name)} · ${can.admin ? 'Manager / Admin' : can.work ? 'Sales' : can.contacts ? 'VMI specialist' : 'view only'}.</p>
   </div></div>`;
 }
@@ -717,23 +759,28 @@ function helpView() {
 // the rep's book: recovers, win-backs, growing stores and declining stores. Rule-based; see crm/insights.mjs.
 const BUCKET = {recover: ['Recover', 'recover'], resuscitate: ['Win back', 'lost'], growing: ['Growing', 'growth'], declining: ['Declining', 'lost'], cadence: ['Due on cadence', 'vmi'], checkin: ['Check in', '']};
 async function plannerView() {
-  const rep = sessionStorage.getItem('crm-prep') || me.email, week = sessionStorage.getItem('crm-pweek') || monday(meta.today);
-  const p = await api(`planner?rep=${encodeURIComponent(rep)}&week=${week}`);
-  const own = rep === me.email, canSet = own || me.can.admin;
+  // A person (their email) or a "Rep Name" from the store list ("book:<name>").
+  const pick = sessionStorage.getItem('crm-prep') || me.email, week = sessionStorage.getItem('crm-pweek') || monday(meta.today);
+  const isBook = pick.startsWith('book:'), bookName = isBook ? pick.slice(5) : '';
+  const p = await api(isBook ? `planner?book=${encodeURIComponent(bookName)}&week=${week}` : `planner?rep=${encodeURIComponent(pick)}&week=${week}`);
+  const rep = p.rep || me.email, own = !isBook && pick === me.email, canSet = own || me.can.admin;
+  const books = (p.books || []).filter(b => !b.email || !people.reps.some(x => x.email === b.email));
   const prog = (k, l) => { const d = p.done[k] || 0, t = p.targets[k]; return `<div class="kpi"><span class="meta">${l}</span><b>${d} <span class="meta">of ${t}</span></b><div class="bar"><i style="width:${Math.min(100, Math.round(d / t * 100))}%"></i></div></div>`; };
   const list = (key, items, type) => items.length ? `<div class="scroll"><table class="stack plan"><thead><tr><th>Store</th><th>Why</th><th>Route</th><th>Class</th><th class="n">Revenue 90</th><th>Last touch</th><th></th></tr></thead><tbody>${items.map((x, i) => `<tr class="${x.doneThisWeek ? 'done' : ''}"><td data-l="Store"><a href="#store/${encodeURIComponent(x.orgId)}">${esc(x.name)}</a> <span class="tag ${BUCKET[x.bucket][1]}">${BUCKET[x.bucket][0]}</span></td><td data-l="Why">${esc(x.why)}</td><td data-l="Route">${esc(x.route)}</td><td data-l="Class">${esc(x.storeClass)}</td><td data-l="Revenue 90" class="n">${usd(x.r90)}</td><td data-l="Last touch" data-s="${x.touchedDaysAgo ?? 9999}">${x.touchedDaysAgo === null ? '—' : x.touchedDaysAgo + ' days ago'}</td><td>${x.doneThisWeek ? '<span class="meta">Done this week</span>' : me.can.work ? `<button class="btn quiet sm" data-add="${key}:${i}">Add ${type === 'visit' ? 'visit' : type}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<p class="meta">Nothing to suggest here this week.</p>';
   app.innerHTML = `<div class="head"><div><h1>Activity Planner</h1><p class="meta">${esc(p.repName)} · week of ${label(p.weekStart)}. Ideas for the week's calls, store visits and meetings, built from the book: recovers, win-backs, growing and declining stores. Rule-based, not AI.</p></div></div>
-    <div class="filters"><div><label class="f" for="prep">Rep</label><select id="prep"><option value="${esc(me.email)}">Me</option>${people.reps.filter(x => x.email !== me.email).map(x => `<option value="${esc(x.email)}" ${rep === x.email ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+    <div class="filters"><div><label class="f" for="prep">Rep</label><select id="prep"><option value="${esc(me.email)}">Me</option><optgroup label="People">${people.reps.filter(x => x.email !== me.email).map(x => `<option value="${esc(x.email)}" ${pick === x.email ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>${books.length ? `<optgroup label="Reps in the store list">${books.map(b => `<option value="book:${esc(b.name)}" ${pick === 'book:' + b.name ? 'selected' : ''}>${esc(b.name)} (${b.count})</option>`).join('')}</optgroup>` : ''}</select></div>
       <div><label class="f" for="pwk">Week</label><select id="pwk">${[-7, 0, 7].map(n => { const w = addDays(monday(meta.today), n); return `<option value="${w}" ${w === week ? 'selected' : ''}>${n < 0 ? 'Last week' : n ? 'Next week' : 'This week'} · ${label(w)}</option>`; }).join('')}</select></div>
       <div><label class="f" for="pwt">Week type</label><select id="pwt" ${canSet ? '' : 'disabled'}><option value="field">Field Week · 17 visits</option><option value="followup" ${p.weekType === 'followup' ? 'selected' : ''}>Follow-Up &amp; Prep · 5 visits</option></select></div></div>
     <div class="kpis">${prog('call', 'Calls')}${prog('visit', 'Store visits')}${prog('meeting', 'Meetings')}${prog('sample', 'Samples')}</div>
-    <p class="meta">In ${esc(p.repName)}'s book: ${p.buckets.recover} recover · ${p.buckets.resuscitate} win back · ${p.buckets.growing} growing · ${p.buckets.declining} declining · ${p.buckets.cadenceDue} due on cadence.</p>
+    ${!p.storeCount ? `<div class="notice-inline"><b>No stores in the store list have ${esc(p.repName)} as their rep</b>, so there's nothing to plan yet. A book comes from each store's <b>Rep Name</b>: it matches the person's full name, a first name only they have, or the first part of their email. Pick a rep's book from the list:<div class="actions" style="margin-top:8px">${(p.books || []).slice(0, 12).map(b => `<button class="btn quiet sm" data-book="${esc(b.name)}">${esc(b.name)} · ${b.count}</button>`).join('')}</div></div>` : ''}
+    <p class="meta">In ${esc(p.repName)}'s book (${p.storeCount} stores): ${p.buckets.recover} recover · ${p.buckets.resuscitate} win back · ${p.buckets.growing} growing · ${p.buckets.declining} declining · ${p.buckets.cadenceDue} due on cadence.</p>
     <div class="section"><h2>Meetings <span class="meta">${p.meetings.length}</span></h2><p class="meta">Biggest declines to assess, strongest growers to expand.</p>${list('meetings', p.meetings, 'meeting')}</div>
     <div class="section"><h2>Store visits <span class="meta">${p.visits.length}</span></h2><p class="meta">${p.routes.length ? 'Clustered on ' + p.routes.map(esc).join(', ') + '.' : 'Highest-value stores first.'}</p>${list('visits', p.visits, 'visit')}</div>
     <div class="section"><h2>Calls <span class="meta">${p.calls.length}</span></h2><p class="meta">Every recover first, then win-backs, declines, growers, stores due on their cadence and steady stores nobody has talked to in 3 weeks.</p>${list('calls', p.calls, 'call')}</div>`;
   $('#prep').onchange = e => { sessionStorage.setItem('crm-prep', e.target.value); plannerView(); };
   $('#pwk').onchange = e => { sessionStorage.setItem('crm-pweek', e.target.value); plannerView(); };
-  $('#pwt').onchange = guard(async e => { await api('planner/week', {rep, week: p.weekStart, type: e.target.value}); plannerView(); });
+  $('#pwt').onchange = guard(async e => { await api('planner/week', {...(isBook ? {book: bookName} : {rep}), week: p.weekStart, type: e.target.value}); plannerView(); });
+  app.querySelectorAll('[data-book]').forEach(b => b.onclick = () => { sessionStorage.setItem('crm-prep', 'book:' + b.dataset.book); plannerView(); });
   const typeOf = {meetings: 'meeting', visits: 'visit', calls: 'call'};
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = guard(async () => {
     const [k, i] = b.dataset.add.split(':'), x = p[k][Number(i)], t = typeOf[k];
