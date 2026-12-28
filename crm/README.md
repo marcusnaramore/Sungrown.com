@@ -21,7 +21,7 @@ The Pipedrive replacement. It holds the store list, order history, the lead engi
 
 | Table | One row per | Notes |
 |---|---|---|
-| `crm_orgs` | Store or parent group, keyed by Sungrown ID | Imported from 5rd. Lead rules (rep, cadence, VMI status, VMI week, VMI specialist, shared role), aliases, notes and a Closed mark are edited in the app. Re-importing keeps notes and Closed marks. |
+| `crm_orgs` | Store or parent group, keyed by Sungrown ID | Imported from 5rd. Lead rules (rep, cadence, VMI status, VMI week, VMI specialist, VMI confidence, shared role), the store record (address, city, county, territory, route, license, UBI, tribal, month added, returns exception, class), aliases, notes and a Closed mark are edited in the app. Class comes from the monthly LCB revenue on 5rd (AAA $750K+, AA $500K+, A $250K+, BBB $175K+, BB $100K+, B under $100K); the typed Class is used only when there is no LCB figure. The 5rd Cultivera Name column becomes an alias, so orders match stores whose Cultivera name differs from Pipedrive's. Re-importing keeps notes and Closed marks. |
 | `crm_orders` | Cultivera order number | Upserted on import. `org_id` is filled by matching the client name to a store name or alias. |
 | `crm_deals` | Deal | `key` is the lead engine's opportunity key (`B<block>\|<Sungrown ID>\|<rep>\|<due or Recover>`), so running the engine twice never duplicates deals. Deals added by hand have no key. |
 | `crm_activities` | Call, email, text, visit, meeting, sample, vendor day or task | Linked to a deal and its organization. |

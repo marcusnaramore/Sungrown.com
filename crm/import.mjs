@@ -46,8 +46,10 @@ export function parseStores(table) {
       license: get(r, 'License'), phone: get(r, 'Store Phone #'),
       contact: get(r, 'Contact', 'Single Store Buyer'), contactEmail: get(r, 'Contact Email'),
       groupContact: get(r, 'Multiple Store Buyer'), groupEmail: get(r, 'Multiple Store Email'),
-      cadence: get(r, 'Desired Cadence (Weeks)'), vmiStatus: get(r, 'VMI Status'), vmiWeek: get(r, 'VMI Week'), vmiSpecialist: get(r, 'VMI Specialist'),
-      aliases: [get(r, 'Store Name'), get(r, 'Alternative Name'), get(r, 'Name on Headset Bridge'), get(r, 'Retail Partner')].filter(a => a && a !== name),
+      cadence: get(r, 'Desired Cadence (Weeks)'), vmiStatus: get(r, 'VMI Status'), vmiWeek: get(r, 'VMI Week'), vmiSpecialist: get(r, 'VMI Specialist'), vmiConfidence: get(r, 'Confidence'),
+      storeClass: get(r, 'Class', 'Store Class'), lcbMonthly: money(get(r, 'LCB Revenue - Most Recent Month')) || null,
+      ubi: get(r, 'UBI'), tribal: get(r, 'Tribal'), monthAdded: get(r, 'Month Added'), returnsException: get(r, 'Returns Policy Exceptions'),
+      aliases: [...new Set([get(r, 'Cultivera Name'), get(r, 'Store Name'), get(r, 'Alternative Name'), get(r, 'Name on Headset Bridge'), get(r, 'Retail Partner')].filter(a => a && a !== name))],
     });
   });
   return {orgs, problems};

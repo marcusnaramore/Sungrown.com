@@ -2,6 +2,7 @@ import {test} from 'node:test'; import assert from 'node:assert/strict'; import 
 import {handle as returns} from '../returns/core.mjs'; import {handle as crm} from '../crm/core.mjs'; import {handle as vmi} from '../vmi/core.mjs'; import {adapter} from '../returns/dev.mjs';
 import {buildBlock, schedule, typicalOrder, statusOf, isoWeek, eligibleOrders, addDays} from '../crm/engine.mjs';
 import {parseStores, parseOrders, csvRows, isoDate} from '../crm/import.mjs';
+import {classOf} from '../crm/core.mjs';
 // Fictional stores and orders only. Real store data lives in the private database.
 
 const START = '2026-12-07', AS_OF = '2026-12-05'; // block W50–W53
@@ -270,4 +271,13 @@ test('Google Sheets export says so when it is not set up; org list carries terri
   assert.equal(r.status, 409); assert.match(r.body.error, /CSV/);
   const o = (await t.crm('orgs', undefined, lead)).body.orgs[0];
   assert.ok('territory' in o && 'tier' in o && 'vmi' in o);
+});
+
+test('store record fields: class from LCB revenue, Cultivera name as alias', () => {
+  const s = parseStores(csvRows('State,Sungrown ID,Name,Rep Name,Class,LCB Revenue - Most Recent Month,UBI,Tribal,Month Added,Returns Policy Exceptions,Confidence,Cultivera Name\nWA,WA - 9,Novel Tree,Rep A,3 - A,"$260,000.00",603,yes,2024 01,365,High,Star Buds\nNJ,NJ - 9,Jersey,Rep B,5 - BB,,,,,,,'));
+  const [a, b] = s.orgs;
+  assert.equal(a.lcbMonthly, 260000); assert.equal(a.ubi, '603'); assert.equal(a.returnsException, '365'); assert.equal(a.vmiConfidence, 'High');
+  assert.deepEqual(a.aliases, ['Star Buds']);
+  assert.equal(classOf(a), '3 - A'); assert.equal(classOf({lcbMonthly: 800000, storeClass: '6 - B'}), '1 - AAA'); assert.equal(classOf({lcbMonthly: 99999}), '6 - B');
+  assert.equal(classOf(b), '5 - BB'); assert.equal(b.lcbMonthly, null);
 });
