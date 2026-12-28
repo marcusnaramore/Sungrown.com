@@ -333,7 +333,8 @@ async function importPdDeals(env, me, rows, commit) {
     if (d) {
       Object.assign(d, {stage: fields.stage, status: fields.status, value: fields.value, owner: fields.owner, ownerName: fields.ownerName, pipeline: pipe.key, pipedriveId: String(r.pdId), labels, lostReason: fields.lostReason || d.lostReason, approvedAt: fields.approvedAt || d.approvedAt, finalized: fields.finalized || d.finalized, pdUpdated: fields.pdUpdated, ...(fields.personId ? {personId: fields.personId} : {})});
       const {id, key, block, due: dd, owner, stage, status: stt, orgId, created, _updated, ...data} = d;
-      stmts.push(q(env, 'UPDATE crm_deals SET owner=?,stage=?,status=?,data=?,updated=? WHERE id=?', owner, stage, stt, JSON.stringify(data), at, id));
+      if (org && !orgId) { data.orgName = org.name; delete data.company; out.relinked = (out.relinked || 0) + 1; }
+      stmts.push(q(env, 'UPDATE crm_deals SET owner=?,stage=?,status=?,org_id=COALESCE(org_id,?),data=?,updated=? WHERE id=?', owner, stage, stt, org ? org.id : null, JSON.stringify(data), at, id));
     } else {
       out.added++;
       const data = {pipeline: pipe.key, pipedriveId: String(r.pdId), stageAt: at, title: r.title || (org ? org.name : r.orgName) || 'Pipedrive deal', value: r.value, planned: r.value, type: 'Pipedrive', labels, week: isoWeek(due),
