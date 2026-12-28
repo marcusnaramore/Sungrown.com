@@ -90,3 +90,73 @@ test('imports can be turned off at cutover; only Managers and Admins can switch 
   await t.crm('settings/imports', {kind: 'stores', off: false}, lead);
   assert.equal((await t.crm('orgs/import', {csv: STORES}, lead)).status, 200);
 });
+
+/* ---------- 2. Dashboard totals: cancelled orders never count, orders come from BigQuery ---------- */
+
+const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles'}).format(new Date());
+
+test('a cancelled order never counts on the Dashboard, and one cancelled after import drops out', async () => {
+  const t = setup(), lead = await t.login('lead');
+  await t.crm('orgs/import', {csv: STORES}, lead);
+  const d = addDays(today(), -10);
+  const csv = s => `Order #,Submitted Date,Client,Status,Grand Total\n81,${d},Alpha Leaf - Fictional,Invoiced,1700\n82,${d},Alpha Leaf - Fictional,${s},5000`;
+  await t.crm('orders/import', {csv: csv('Cancelled')}, lead);
+  let a = (await t.crm('cadence', undefined, lead)).body.rows.find(r => r.id === 'WA - 1');
+  assert.equal(a.r90, 1700); // $6,700 before the fix
+  await t.crm('orders/import', {csv: csv('Invoiced')}, lead);
+  assert.equal((await t.crm('cadence', undefined, lead)).body.rows.find(r => r.id === 'WA - 1').r90, 6700);
+  await t.crm('orders/import', {csv: csv('Void')}, lead); // the same order, cancelled after it came in
+  a = (await t.crm('cadence', undefined, lead)).body.rows.find(r => r.id === 'WA - 1');
+  assert.equal(a.r90, 1700);
+  assert.deepEqual((await t.crm('org?id=WA - 1', undefined, lead)).body.orders.map(o => o.orderNo), ['81']);
+});
+
+async function fakeGoogle(rowsFor) {
+  const {generateKeyPairSync} = await import('node:crypto');
+  const pem = generateKeyPairSync('rsa', {modulusLength: 2048}).privateKey.export({type: 'pkcs8', format: 'pem'});
+  const real = globalThis.fetch, seen = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const u = String(input);
+    if (u.startsWith('https://oauth2.googleapis.com/token')) return Response.json({access_token: 'tok'});
+    if (u.startsWith('https://bigquery.googleapis.com/')) { const b = JSON.parse(init.body); seen.push(b); return rowsFor(b); }
+    throw new Error('unexpected fetch ' + u);
+  };
+  return {key: JSON.stringify({client_email: 'site@x.iam.gserviceaccount.com', private_key: pem}), seen, restore: () => { globalThis.fetch = real; }};
+}
+const bqRows = rows => Response.json({jobComplete: true, jobReference: {jobId: 'j'}, rows: rows.map(r => ({f: r.map(v => ({v}))}))});
+
+test('orders sync from BigQuery replaces the true-up window: removed orders go, cancelled skip, older and NJ orders stay', async () => {
+  const g = await fakeGoogle(() => bqRows([
+    ['91', 'Alpha Leaf - Fictional', addDays(today(), -5), '1200', 'Invoiced', 'Sam'],
+    ['92', 'Bravo Buds - Fictional', addDays(today(), -2), '800', 'Submitted', 'Sam'],
+    ['93', 'Bravo Buds - Fictional', addDays(today(), -3), '999', 'Cancelled', 'Sam'],
+  ]));
+  try {
+    const t = setup({GOOGLE_SA_KEY: g.key}), lead = await t.login('lead'), rep = await t.login('rep');
+    await t.crm('orgs/import', {csv: STORES}, lead);
+    // Already here: 90 was deleted in Cultivera since; 50 is older than the window; 60 is NJ.
+    await t.crm('orders/import', {csv: `Order #,Submitted Date,Client,Status,Grand Total\n90,${addDays(today(), -6)},Alpha Leaf - Fictional,Invoiced,4000\n50,${addDays(today(), -300)},Alpha Leaf - Fictional,Invoiced,700`}, lead);
+    await t.crm('orders/import', {market: 'NJ', csv: `Order #,Submitted Date,Client,Status,Grand Total\n60,${addDays(today(), -4)},Jersey Shop,Invoiced,300`}, lead);
+    const r = await t.crm('orders/sync', {}, lead);
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.count, r.body.removed, r.body.skipped], [2, 1, 1]);
+    assert.match(g.seen[0].query, /order_summary/); assert.equal(g.seen[0].queryParameters.find(p => p.name === 'from').parameterValue.value, addDays(today(), -120));
+    const nos = t.db.prepare('SELECT order_no FROM crm_orders ORDER BY order_no').all().map(x => x.order_no);
+    assert.deepEqual(nos, ['50', '60', '91', '92']);
+    const me = (await t.crm('me', undefined, rep)).body;
+    assert.equal(me.ordersSync.ok, true); assert.equal(me.ordersSync.count, 2);
+    // Once a day: a second automatic sync is skipped; only Managers and Admins can force one.
+    assert.equal((await t.crm('orders/sync', {auto: true}, rep)).body.skipped, 'fresh');
+    assert.equal((await t.crm('orders/sync', {}, rep)).status, 403);
+  } finally { g.restore(); }
+});
+
+test('orders sync says exactly what access is missing when BigQuery refuses the site', async () => {
+  const g = await fakeGoogle(() => new Response('{}', {status: 403}));
+  try {
+    const t = setup({GOOGLE_SA_KEY: g.key}), lead = await t.login('lead');
+    const r = await t.crm('orders/sync', {}, lead);
+    assert.equal(r.status, 502); assert.match(r.body.error, /site@x\.iam\.gserviceaccount\.com/); assert.match(r.body.error, /BigQuery Job User/);
+    const s = (await t.crm('me', undefined, lead)).body.ordersSync; assert.equal(s.ok, false); assert.match(s.error, /Data Viewer/);
+  } finally { g.restore(); }
+});

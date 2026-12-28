@@ -44,7 +44,15 @@ async function start() {
   blocks = (await api('blocks')).blocks;
   if (!block || !blocks.some(b => b.block === block)) block = blocks.find(b => b.block <= meta.today)?.block || blocks[0]?.block || null;
   route();
+  autoSync();
 }
+// The first person to open the CRM each day pulls WA orders from BigQuery (the server skips it if today's sync is done).
+async function autoSync() {
+  const s = meta.ordersSync;
+  if (!meta.bigQuery || (s && s.day === meta.today) || (s && s.failedAt && Date.now() - Date.parse(s.failedAt) < 3600000)) return;
+  try { const r = await api('orders/sync', {auto: true}); if (!r.skipped) { meta = await api('me'); flash(`Orders refreshed from BigQuery: ${r.count} in the last ${Math.round((Date.parse(r.to) - Date.parse(r.from)) / 864e5)} days.`); } } catch { meta = await api('me').catch(() => meta); }
+}
+const syncLine = () => { const s = meta.ordersSync; return !s ? 'Not synced from BigQuery yet.' : s.ok === false ? `<b>Last sync failed</b> ${when(s.failedAt)}: ${esc(s.error)}${s.at ? ` Last good sync ${when(s.at)}.` : ''}` : `Synced from BigQuery ${when(s.at)} (${esc(s.by)}): ${s.count} orders ${label(s.from)}–${label(s.to)}, ${s.removed} removed, ${s.skipped} cancelled skipped.`; };
 function signin(cfg, msg) {
   nav.innerHTML = ''; who.innerHTML = '';
   app.innerHTML = `<div style="max-width:560px;padding:40px 0"><h1 style="font-size:40px">Sungrown CRM</h1>
@@ -239,7 +247,7 @@ async function engineView() {
   const settings = await api('engine/settings');
   app.innerHTML = `<div class="head"><div><h1>Lead engine</h1><p class="lede">Builds a 4-week block of deals from the store list and order history: scheduled leads by cadence, one recovery lead for slipping stores, split groups as Point / Support, VMI and Growth tagged. VMI stores also land on the VMI board.</p></div></div>
     ${meta.lastRun ? `<p class="meta">Last run: ${esc(meta.lastRun.label)} by ${esc(meta.lastRun.by)}, ${when(meta.lastRun.at)} · ${meta.lastRun.created} deals, ${meta.lastRun.vmiAdded} VMI board entries.</p>` : ''}
-    <p class="meta">Store list: ${meta.storesImport ? `${meta.storesImport.count} rows, imported ${when(meta.storesImport.at)}` : 'not imported yet'} · Orders: ${meta.ordersImport ? `imported ${when(meta.ordersImport.at)}` : 'not imported yet'} (<a href="#orgs">Organizations</a>)</p>
+    <p class="meta">Store list: ${meta.storesImport ? `${meta.storesImport.count} rows, imported ${when(meta.storesImport.at)}` : 'not imported yet'} · Orders: ${meta.ordersSync?.at ? `synced from BigQuery ${when(meta.ordersSync.at)}${meta.ordersSync.ok === false ? ' (latest sync failed)' : ''}` : meta.ordersImport ? `imported ${when(meta.ordersImport.at)}` : 'not imported yet'} (<a href="#orgs">Organizations</a>)</p>
     <div class="filters"><div><label class="f" for="es">Block starts (Monday of week 1)</label><input type="date" id="es" value="${next}"></div><div><label class="f" for="ea">Order history as of</label><input type="date" id="ea" value="${meta.today}"></div><div><label class="f">&nbsp;</label><button class="btn pri" id="ego">Preview block</button></div></div>
     <div id="eout"></div>
     ${me.can.admin ? `<div class="section"><h2>Settings</h2><div class="filters"><div><label class="f" for="erv">Recovery lead value ($)</label><input type="number" id="erv" value="${settings.recoveryValue}"></div><div><label class="f" for="emo">Minimum order ($)</label><input type="number" id="emo" value="${settings.minOrder}"></div><div><label class="f">&nbsp;</label><button class="btn quiet" id="esave">Save settings</button></div></div>
@@ -377,7 +385,8 @@ async function orgsView() {
     <div class="listbar"><p class="meta" id="ocount"></p>${exportBar('ox')}</div>
     <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>ID</th><th>Rep</th><th>Territory</th><th>Attributes</th><th class="n">Cadence</th><th>Last order</th><th class="n">Orders 90</th><th class="n">Revenue 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="olist"></tbody></table></div>
     ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><div id="iswitch"></div><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID. A store edited here keeps its values: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
-    <div><p class="meta">Orders (Cultivera Order Summary). Upserted by order number.</p><div class="actions"><label class="btn quiet">Upload orders CSV<input type="file" id="of" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="os">Read orders from Google</button></div><div id="oout"></div></div></div>
+    <div><p class="meta">WA orders come from BigQuery (Cultivera Order Summary), once a day when someone first opens the CRM. Each sync replaces the last 120 days, so changed and deleted orders are corrected; cancelled orders never count. ${syncLine()}</p><div class="actions"><button class="btn quiet" id="osync">Sync orders now</button><button class="btn quiet" id="oback">Reload 2 years</button></div>
+    <p class="meta" style="margin-top:10px">NJ orders, or WA if BigQuery is down: upload the order summary as a CSV.</p><div class="actions"><label class="btn quiet">Upload WA orders CSV<input type="file" id="of" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload NJ orders CSV<input type="file" id="ofnj" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="os">Read orders from Google</button></div><div id="oout"></div></div></div>
     <h2 style="margin-top:18px">Pipedrive deals &amp; activities</h2><p class="meta">Brings in open deals plus deals closed or updated in the last 180 days, and open activities plus those due or done in the last 180 days (older history belongs in the BigQuery vault). Import organizations and people first so everything links up. Running it again updates what's already here; a lead-engine deal for the same store and week takes the Pipedrive deal's place instead of doubling.${meta.pipedriveImport ? ' Last: ' + ['deals', 'activities'].filter(k => meta.pipedriveImport[k]).map(k => `${k} ${when(meta.pipedriveImport[k].at)} (${meta.pipedriveImport[k].count}, ${esc(meta.pipedriveImport[k].source)})`).join(' · ') + '.' : ''}</p>
     <div class="actions"><label class="btn quiet">Upload deals CSV<input type="file" id="pdd" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload activities CSV<input type="file" id="pda" accept=".csv,text/csv" hidden></label>${meta.pipedriveApi ? '<button class="btn quiet" id="pdapid">Pull deals from Pipedrive</button><button class="btn quiet" id="pdapia">Pull activities from Pipedrive</button>' : '<span class="meta">Pulling straight from Pipedrive needs an API token (PIPEDRIVE_API_TOKEN).</span>'}</div><div id="pdout"></div></details>` : ''}`;
   const draw = () => {
@@ -398,7 +407,11 @@ async function orgsView() {
     $('#sout').innerHTML = `<p class="meta">${p.count} rows (${p.stores} stores, ${p.parents} groups): ${p.added} new, ${p.changed} changed.</p>${conflictTable(p.conflicts, p.conflictCount, 'store')}${p.problems.length ? `<ul class="problems">${p.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="sgo">Import ${p.count} rows</button>`;
     $('#sgo').onclick = guard(async () => { const r = await api('orgs/import', body); flash(`Store list imported${r.conflictCount ? `: ${r.conflictCount} conflicts kept the app value` : ''}.`); meta = await api('me'); orgsView(); });
   };
-  const orders = async body => { const r = await api('orders/import', body); $('#oout').innerHTML = `<p class="meta">${r.count} orders imported, latest ${label(r.latest)}. ${r.unmatched.length ? r.unmatched.length + ' customer names not matched to a store (see Lead engine → Preview).' : 'All names matched.'}</p>`; meta = await api('me'); };
+  const sync = async days => { $('#oout').innerHTML = '<p class="meta">Reading BigQuery…</p>'; try { const r = await api('orders/sync', days ? {days} : {}); $('#oout').innerHTML = `<p class="meta">${r.count} orders ${label(r.from)}–${label(r.to)}, latest ${label(r.latest)}; ${r.removed} no longer in Cultivera removed; ${r.skipped} cancelled skipped. ${r.unmatched.length ? r.unmatched.length + ' customer names not matched to a store (see Lead engine → Preview).' : 'All names matched.'}</p>`; } finally { meta = await api('me'); } };
+  $('#osync').onclick = guard(() => sync());
+  $('#oback').onclick = guard(() => sync(730));
+  $('#ofnj').onchange = guard(async e => orders({market: 'NJ', csv: await readFile(e.target.files[0])}));
+  const orders = async body => { const r = await api('orders/import', body); $('#oout').innerHTML = `<p class="meta">${r.count} orders imported${r.cancelled ? `, ${r.cancelled} cancelled skipped` : ''}, latest ${label(r.latest)}. ${r.unmatched.length ? r.unmatched.length + ' customer names not matched to a store (see Lead engine → Preview).' : 'All names matched.'}</p>`; meta = await api('me'); };
   $('#sf').onchange = guard(async e => stores({csv: await readFile(e.target.files[0])}));
   $('#ss').onclick = guard(() => stores({}));
   $('#of').onchange = guard(async e => orders({csv: await readFile(e.target.files[0])}));

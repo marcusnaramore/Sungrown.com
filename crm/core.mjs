@@ -9,6 +9,7 @@ import {writeSheetTab} from '../vmi/plan.mjs';
 import {parseDealsCsv, parseActivitiesCsv, pullPipedrive, DEAL_DAYS, ACTIVITY_DAYS} from './pipedrive.mjs';
 import {buildBlock, mondayOf, addDays, isoWeek, blockMondays, norm} from './engine.mjs';
 import {plan, repInsights, repStats, median, learnings, activityCounts} from './insights.mjs';
+import {bigQuery} from '../performance/auto.mjs';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow'}});
 function fail(message, status = 400) { throw Object.assign(new Error(message), {status}); }
@@ -157,15 +158,46 @@ async function importStores(env, me, b, commit) {
   return {source, count: orgs.length, stores: orgs.filter(o => o.kind === 'store').length, parents: orgs.filter(o => o.kind === 'parent').length, added, changed, conflicts: conflicts.slice(0, 300), conflictCount: conflicts.length, problems: problems.slice(0, 30)};
 }
 
-// Orders: upsert by order number, then match each client name to a store.
+// Cancelled and void orders never count anywhere: they aren't stored, and one cancelled after it came in is deleted.
+const CANCELLED = /cancel|void/i;
+const LIVE = "COALESCE(status,'') NOT LIKE '%cancel%' AND COALESCE(status,'') NOT LIKE '%void%'";
+const orderRow = (env, o) => q(env, 'INSERT INTO crm_orders(order_no,client,date,total,status,market,rep) VALUES(?,?,?,?,?,?,?) ON CONFLICT(order_no) DO UPDATE SET client=excluded.client,date=excluded.date,total=excluded.total,status=excluded.status,market=excluded.market,rep=excluded.rep', clean(o.orderNo, 40), clean(o.client, 200), o.date, o.total, clean(o.status, 60), o.market, clean(o.rep, 120));
+
+// Orders from a file (NJ, or WA when BigQuery can't be reached): upsert by order number, then match each client to a store.
 async function importOrders(env, me, b) {
   const {table: t, source} = await table(env, b, env.CRM_ORDERS_TAB || 'Data - 2026 Cultivera Summary', 'Cultivera order summary');
   const {orders, problems} = parseOrders(t, b.market === 'NJ' ? 'NJ' : 'WA');
-  const stmts = orders.map(o => q(env, 'INSERT INTO crm_orders(order_no,client,date,total,status,market,rep) VALUES(?,?,?,?,?,?,?) ON CONFLICT(order_no) DO UPDATE SET client=excluded.client,date=excluded.date,total=excluded.total,status=excluded.status,market=excluded.market,rep=excluded.rep', clean(o.orderNo, 40), clean(o.client, 200), o.date, o.total, clean(o.status, 60), o.market, clean(o.rep, 120)));
-  for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
+  const live = orders.filter(o => !CANCELLED.test(o.status || '')), gone = orders.filter(o => CANCELLED.test(o.status || ''));
+  await runBatches(env, [...live.map(o => orderRow(env, o)), ...gone.map(o => q(env, 'DELETE FROM crm_orders WHERE order_no=?', clean(o.orderNo, 40))), q(env, `DELETE FROM crm_orders WHERE NOT (${LIVE})`)]);
   const m = await matchOrders(env);
-  await setSetting(env, 'orders-import', {at: now(), by: me.name, source, count: orders.length});
-  return {source, count: orders.length, latest: orders.reduce((a, o) => o.date > a ? o.date : a, ''), ...m, problems: problems.slice(0, 20)};
+  await setSetting(env, 'orders-import', {at: now(), by: me.name, source, count: live.length});
+  return {source, count: live.length, cancelled: gone.length, latest: live.reduce((a, o) => o.date > a ? o.date : a, ''), ...m, problems: problems.slice(0, 20)};
+}
+
+// WA orders from the BigQuery copy of Cultivera's Order Summary (refreshed by the bot each morning). Every sync replaces the
+// whole true-up window: orders changed in Cultivera are updated, orders no longer there are removed, cancelled ones skipped.
+// Orders older than the window and NJ orders are left alone. Runs once a day when someone first opens the CRM, or on demand.
+const SYNC_DAYS = env => Math.min(800, Math.max(14, Number(env.CRM_ORDERS_WINDOW_DAYS) || 120));
+const ORDERS_SQL = t => `SELECT CAST(order_id AS STRING), client_name, FORMAT_DATE('%F', submitted_date), CAST(grand_total AS STRING), status, submitted_by FROM \`${t}.order_summary\` WHERE submitted_date BETWEEN @from AND @to AND order_id IS NOT NULL`;
+async function syncOrders(env, me, b) {
+  const last = await setting(env, 'orders-sync', null), day = today();
+  if (b.auto && last && (last.day === day || (last.started && Date.now() - Date.parse(last.started) < 10 * 60000))) return {...last, skipped: last.day === day ? 'fresh' : 'running'};
+  const days = b.days ? Math.min(800, Math.max(14, Math.round(Number(b.days)) || 0)) : SYNC_DAYS(env), from = addDays(day, -days);
+  const t = `${env.BIGQUERY_PROJECT || 'sungrown'}.${env.BIGQUERY_DATASET || 'sungrown_data'}`; if (!/^[\w.-]+$/.test(t)) fail('Bad BigQuery settings.', 500);
+  await setSetting(env, 'orders-sync', {...(last || {}), started: now()});
+  let rows;
+  try { rows = await bigQuery(env, ORDERS_SQL(t), {from, to: day}); }
+  catch (e) { await setSetting(env, 'orders-sync', {...(last || {}), started: null, ok: false, error: e.message, failedAt: now(), by: me.name}); throw e; }
+  const orders = rows.map(([orderNo, client, date, total, status, rep]) => ({orderNo, client: client || '', date, total: Math.round(Number(total) * 100) / 100 || 0, status: status || '', rep: rep || '', market: 'WA'})).filter(o => o.orderNo && isDate(o.date));
+  const live = orders.filter(o => !CANCELLED.test(o.status)), keep = new Set(live.map(o => clean(o.orderNo, 40)));
+  if (!live.length) { await setSetting(env, 'orders-sync', {...(last || {}), started: null, ok: false, error: 'BigQuery returned no orders for the window, so nothing was changed.', failedAt: now(), by: me.name}); fail('BigQuery returned no orders for the window, so nothing was changed.', 502); }
+  const here = (await q(env, "SELECT order_no FROM crm_orders WHERE COALESCE(market,'WA')='WA' AND date>=? AND date<=?", from, day).all()).results.map(r => r.order_no);
+  const removed = here.filter(n => !keep.has(n));
+  await runBatches(env, [...live.map(o => orderRow(env, o)), ...removed.map(n => q(env, 'DELETE FROM crm_orders WHERE order_no=?', n)), q(env, `DELETE FROM crm_orders WHERE NOT (${LIVE})`)]);
+  const m = await matchOrders(env);
+  const res = {ok: true, day, at: now(), by: b.auto ? 'Daily sync' : me.name, from, to: day, count: live.length, removed: removed.length, skipped: orders.length - live.length, latest: live.reduce((a, o) => o.date > a ? o.date : a, ''), started: null};
+  await setSetting(env, 'orders-sync', res);
+  return {...res, unmatched: m.unmatched};
 }
 async function matchOrders(env) {
   const alias = new Map();
@@ -186,7 +218,7 @@ async function runEngine(env, b) {
   const all = await allOrgs(env);
   if (!all.length) fail('Import the store list first (Organizations → Import).', 409);
   const orgs = market ? all.filter(o => o.market === market) : all;
-  const orders = (await q(env, 'SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE date>=? AND date<=?', addDays(asOf, -400), asOf).all()).results;
+  const orders = (await q(env, `SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE date>=? AND date<=? AND ${LIVE}`, addDays(asOf, -400), asOf).all()).results;
   const res = buildBlock({orgs, orders, start, asOf, ...settings});
   const keys = new Set((await q(env, 'SELECT key FROM crm_deals WHERE block=?', start).all()).results.map(r => r.key));
   res.leads.forEach(l => { l.exists = keys.has(l.key); });
@@ -277,12 +309,12 @@ export const classOf = o => { const n = Number(o.lcbMonthly); if (Number.isFinit
 const isVmiOrg = o => /^(yes|auto)$/i.test(String(o.vmiStatus || '').trim());
 async function cadenceData(env) {
   const orgs = (await allOrgs(env)).filter(o => !o.closed && tierOf(o) !== 'closed');
-  const asOf = (await q(env, 'SELECT MAX(date) d FROM crm_orders').first())?.d || today();
+  const asOf = (await q(env, `SELECT MAX(date) d FROM crm_orders WHERE ${LIVE}`).first())?.d || today();
   const d30 = addDays(asOf, -30), d90 = addDays(asOf, -90), d180 = addDays(asOf, -180);
   const months = []; { let m = asOf.slice(0, 7); for (let i = 0; i < 6; i++) { months.unshift(m); const [y, mo] = m.split('-').map(Number); m = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; } }
-  const lastEver = new Map((await q(env, 'SELECT org_id, MAX(date) d FROM crm_orders WHERE org_id IS NOT NULL AND total>0 GROUP BY org_id').all()).results.map(r => [r.org_id, r.d]));
+  const lastEver = new Map((await q(env, `SELECT org_id, MAX(date) d FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND ${LIVE} GROUP BY org_id`).all()).results.map(r => [r.org_id, r.d]));
   const by = new Map();
-  for (const r of (await q(env, 'SELECT org_id,date,total FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND date>? AND date<=?', addDays(months[0] + '-01', -1), asOf).all()).results) { if (!by.has(r.org_id)) by.set(r.org_id, []); by.get(r.org_id).push(r); }
+  for (const r of (await q(env, `SELECT org_id,date,total FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND date>? AND date<=? AND ${LIVE}`, addDays(months[0] + '-01', -1), asOf).all()).results) { if (!by.has(r.org_id)) by.set(r.org_id, []); by.get(r.org_id).push(r); }
   const sum = l => Math.round(l.reduce((a, x) => a + x.total, 0));
   const rows = orgs.filter(o => o.kind === 'store' || lastEver.has(o.id)).map(o => {
     const os = by.get(o.id) || [], last = lastEver.get(o.id) || '';
@@ -501,7 +533,7 @@ async function orgDetail(env, id) {
   const members = org.kind === 'parent' ? (await allOrgs(env)).filter(o => o.rollsUp && norm(o.parentName) === norm(org.name)) : [];
   const ids = [org.id, ...members.map(m => m.id)];
   const marks = ids.map(() => '?').join(',');
-  const orders = (await q(env, `SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE org_id IN (${marks}) ORDER BY date DESC LIMIT 60`, ...ids).all()).results;
+  const orders = (await q(env, `SELECT order_no orderNo,client,org_id orgId,date,total,status FROM crm_orders WHERE org_id IN (${marks}) AND ${LIVE} ORDER BY date DESC LIMIT 60`, ...ids).all()).results;
   const deals = (await q(env, `SELECT * FROM crm_deals WHERE org_id IN (${marks}) ORDER BY due DESC LIMIT 40`, ...ids).all()).results.map(dealRow).map(dealView);
   const activities = (await q(env, `SELECT * FROM crm_activities WHERE org_id IN (${marks}) ORDER BY COALESCE(due,created) DESC LIMIT 40`, ...ids).all()).results.map(activityRow);
   const people = (await q(env, `SELECT * FROM crm_people WHERE org_id IN (${marks}) ORDER BY name`, ...ids).all()).results.map(personRow).filter(p => !p.archived);
@@ -579,7 +611,7 @@ export async function handle(req, env) {
     const G = req.method === 'GET', P = req.method === 'POST';
 
     if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, sheetExport: !!(env.CRM_EXPORT_SHEET_ID && (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY)), pipedriveImport: await setting(env, 'pipedrive-import', null), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
-      lastRun: await setting(env, 'last-run', null), storesImport: await setting(env, 'stores-import', null), ordersImport: await setting(env, 'orders-import', null), peopleImport: await setting(env, 'people-import', null)});
+      lastRun: await setting(env, 'last-run', null), storesImport: await setting(env, 'stores-import', null), ordersImport: await setting(env, 'orders-import', null), ordersSync: await setting(env, 'orders-sync', null), bigQuery: !!(env.GOOGLE_SA_KEY || env.VMI_PLAN_SERVICE_ACCOUNT), peopleImport: await setting(env, 'people-import', null)});
     if (path === 'demo-seed' && P) { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
     if (path === 'people' && G) {
       const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
@@ -589,7 +621,7 @@ export async function handle(req, env) {
     /* organizations */
     if (path === 'orgs' && G) {
       const orgs = await allOrgs(env);
-      const last = new Map((await q(env, 'SELECT org_id,MAX(date) d,COUNT(*) n FROM crm_orders WHERE org_id IS NOT NULL GROUP BY org_id').all()).results.map(r => [r.org_id, r]));
+      const last = new Map((await q(env, `SELECT org_id,MAX(date) d,COUNT(*) n FROM crm_orders WHERE org_id IS NOT NULL AND ${LIVE} GROUP BY org_id`).all()).results.map(r => [r.org_id, r]));
       return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, county: o.county, territory: o.territory, route: o.route, storeClass: classOf(o), tier: tierOf(o), vmi: isVmiOrg(o), closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
     }
     if (path === 'org' && G) return json(await orgDetail(env, clean(url.searchParams.get('id'), 40)));
@@ -623,6 +655,7 @@ export async function handle(req, env) {
     }
     if ((path === 'orgs/preview' || path === 'orgs/import') && P) { need('admin'); return json(await importStores(env, me, await body(), path === 'orgs/import')); }
     if (path === 'orders/import' && P) { need('admin'); return json(await importOrders(env, me, await body())); }
+    if (path === 'orders/sync' && P) { const b = await body(); if (!b.auto) need('admin'); return json(await syncOrders(env, me, {auto: !!b.auto, days: b.auto ? null : b.days})); }
     if (path === 'orders/unmatched' && G) return json(await matchOrders(env));
 
     /* lead engine */
@@ -660,7 +693,7 @@ export async function handle(req, env) {
       const d = await loadDeal(env, clean(url.searchParams.get('id'), 40));
       const acts = (await q(env, 'SELECT * FROM crm_activities WHERE deal_id=? ORDER BY done,COALESCE(due,created)', d.id).all()).results.map(activityRow);
       const hist = (await q(env, 'SELECT at,who,kind,text FROM crm_events WHERE deal_id=? ORDER BY at DESC LIMIT 100', d.id).all()).results;
-      const orders = d.orgId ? (await q(env, 'SELECT order_no orderNo,client,date,total FROM crm_orders WHERE (org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE json_extract(data,\'$.rollsUp\')=1 AND json_extract(data,\'$.parentName\')=(SELECT name FROM crm_orgs WHERE id=?))) AND date>=? ORDER BY date DESC LIMIT 20', d.orgId, d.orgId, addDays(d.block || d.due || today(), -56)).all()).results : [];
+      const orders = d.orgId ? (await q(env, `SELECT order_no orderNo,client,date,total FROM crm_orders WHERE (org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE json_extract(data,'$.rollsUp')=1 AND json_extract(data,'$.parentName')=(SELECT name FROM crm_orgs WHERE id=?))) AND date>=? AND ${LIVE} ORDER BY date DESC LIMIT 20`, d.orgId, d.orgId, addDays(d.block || d.due || today(), -56)).all()).results : [];
       const people = d.orgId ? (await q(env, "SELECT * FROM crm_people WHERE org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE name=(SELECT json_extract(data,'$.parentName') FROM crm_orgs WHERE id=?)) ORDER BY name", d.orgId, d.orgId).all()).results.map(personRow).filter(p => !p.archived).map(p => ({id: p.id, name: p.name, role: p.role, email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer})) : [];
       const og = d.orgId ? await q(env, "SELECT name,kind,json_extract(data,'$.parentName') parent FROM crm_orgs WHERE id=?", d.orgId).first() : null;
       const group = !og ? '' : og.kind === 'parent' ? og.name : (og.parent || '');
@@ -780,7 +813,7 @@ export async function handle(req, env) {
       const dir = await staffDirectory(env);
       const reps = Object.entries(dir).filter(([, m]) => rolesOf(m).some(r => WORK_ROLES.includes(r))).map(([email, m]) => ({email, name: m.name || email}));
       const acts = (await q(env, 'SELECT * FROM crm_activities WHERE (due>=? OR done=0)', from).all()).results.map(activityRow).map(a => ({...a, orgName: nameOf.get(a.orgId) || ''}));
-      const orders = (await q(env, 'SELECT org_id orgId,date,total FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND date>=?', addDays(from, -1)).all()).results.map(o => ({...o, orgName: nameOf.get(o.orgId) || ''}));
+      const orders = (await q(env, `SELECT org_id orgId,date,total FROM crm_orders WHERE org_id IS NOT NULL AND total>0 AND date>=? AND ${LIVE}`, addDays(from, -1)).all()).results.map(o => ({...o, orgName: nameOf.get(o.orgId) || ''}));
       const won = (await q(env, 'SELECT * FROM crm_deals WHERE updated>=?', week).all()).results.map(dealRow).filter(d => isWon(d.stage) && String(d.approvedAt || d.closedAt || d.pdUpdated || d.stageAt || '').slice(0, 10) >= week && String(d.approvedAt || d.closedAt || d.pdUpdated || d.stageAt || '').slice(0, 10) <= addDays(week, 6));
       const book = name => stores.filter(s => norm(s.rep) === norm(name));
       const ordersOf = list => { const ids = new Set(list.map(s => s.id)); return orders.filter(o => ids.has(o.orgId)); };
