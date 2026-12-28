@@ -9,7 +9,14 @@ const usd = n => '$' + Math.round(Number(n || 0)).toLocaleString('en-US');
 const label = iso => iso ? new Date(iso.slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'}) : '';
 const when = iso => iso ? new Date(iso).toLocaleString('en-US', {timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
 // Records edited in the app keep their values on import; these are the fields where the file said something else.
-const conflictTable = (list, total = list.length, what = 'record') => !total ? '' : `<p class="meta"><b>${total} conflict${total > 1 ? 's' : ''}</b>: ${what}s edited here keep the app value; the file only fills blanks. Change any of these by hand if the file is right.${total > list.length ? ` First ${list.length} shown.` : ''}</p><div class="scroll"><table class="stack"><thead><tr><th>Record</th><th>Field</th><th>Kept (app)</th><th>In the file</th></tr></thead><tbody>${list.map(c => `<tr><td data-l="Record">${esc(c.name)}${c.id && !/^[0-9a-f-]{30,}$/.test(c.id) ? ` <span class="meta">${esc(c.id)}</span>` : ''}</td><td data-l="Field">${esc(c.field)}</td><td data-l="Kept (app)">${esc(c.app)}</td><td data-l="In the file">${esc(c.file)}</td></tr>`).join('')}</tbody></table></div>`;
+// Tick a row to take the file's value; unticked rows keep the app value and stay protected.
+const conflictTable = (list, total = list.length, what = 'record', first = false) => (first ? `<p class="notice-inline"><b>First import since the update.</b> Older edits made here can't be told apart from the file's values, so nothing in an existing ${what} is overwritten: every difference is listed below, blanks included. Tick the ones where the file is right.</p>` : '') + (!total ? '' : `<p class="meta"><b>${total} conflict${total > 1 ? 's' : ''}</b>: the app value is kept unless you tick "Use file".${total > list.length ? ` First ${list.length} shown; "all" also covers the rest.` : ''}</p><div class="scroll"><table class="stack conflicts"><thead><tr><th><label class="check"><input type="checkbox" data-accall> Use file (all)</label></th><th>Record</th><th>Field</th><th>Kept (app)</th><th>In the file</th></tr></thead><tbody>${list.map(c => `<tr><td data-l="Use file"><input type="checkbox" data-acc="${esc(c.id + '|' + c.field)}" aria-label="Use the file's ${esc(c.field)} for ${esc(c.name)}"></td><td data-l="Record">${esc(c.name)}${c.id && !/^[0-9a-f-]{30,}$/.test(c.id) ? ` <span class="meta">${esc(c.id)}</span>` : ''}</td><td data-l="Field">${esc(c.field)}</td><td data-l="Kept (app)">${esc(c.app || '(blank)')}</td><td data-l="In the file">${esc(c.file)}</td></tr>`).join('')}</tbody></table></div>`);
+// What the admin ticked in a conflict table, for the import request.
+function accepted(el) {
+  const all = el.querySelector('[data-accall]');
+  if (all) all.onchange = () => el.querySelectorAll('[data-acc]').forEach(x => { x.checked = all.checked; });
+  return () => all && all.checked ? {acceptAll: true} : {accept: [...el.querySelectorAll('[data-acc]:checked')].map(x => x.dataset.acc)};
+}
 const historyBlock = rows => `<details class="section"><summary><h2>Edit history</h2></summary>${rows.length ? `<ul class="feed">${rows.map(h => `<li><b>${esc(h.field)}</b>: ${esc(h.before || '(blank)')} → ${esc(h.after || '(blank)')}<span class="meta">${when(h.at)} · ${esc(h.who)}</span></li>`).join('')}</ul>` : '<p class="meta">No changes recorded yet. Edits made here and changes from imports are listed from Dec 27, 2026.</p>'}</details>`;
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const monday = iso => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
@@ -51,7 +58,7 @@ async function start() {
 // The first person to open the CRM each day pulls WA orders from BigQuery (the server skips it if today's sync is done).
 async function autoSync() {
   const s = meta.ordersSync;
-  if (!meta.bigQuery || (s && s.day === meta.today) || (s && s.failedAt && Date.now() - Date.parse(s.failedAt) < 3600000)) return;
+  if (!meta.bigQuery || (s && s.day === meta.today && s.auto) || (s && s.failedAt && Date.now() - Date.parse(s.failedAt) < 3600000)) return;
   try { const r = await api('orders/sync', {auto: true}); if (!r.skipped) { meta = await api('me'); flash(`Orders refreshed from BigQuery: ${r.count} in the last ${Math.round((Date.parse(r.to) - Date.parse(r.from)) / 864e5)} days.`); } } catch { meta = await api('me').catch(() => meta); }
 }
 const syncLine = () => { const s = meta.ordersSync; return !s ? 'Not synced from BigQuery yet.' : s.ok === false ? `<b>Last sync failed</b> ${when(s.failedAt)}: ${esc(s.error)}${s.at ? ` Last good sync ${when(s.at)}.` : ''}` : `Synced from BigQuery ${when(s.at)} (${esc(s.by)}): ${s.count} orders ${label(s.from)}–${label(s.to)}, ${s.removed} removed, ${s.skipped} cancelled skipped.`; };
@@ -405,7 +412,7 @@ async function orgsView() {
     <div class="listbar"><p class="meta" id="ocount"></p>${exportBar('ox')}</div>
     <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>ID</th><th>Rep</th><th>Territory</th><th>Attributes</th><th class="n">Cadence</th><th>Last order</th><th class="n">Orders 90</th><th class="n">Revenue 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="olist"></tbody></table></div>
     ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><div id="iswitch"></div><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID. A store edited here keeps its values: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
-    <div><p class="meta">WA orders come from BigQuery (Cultivera Order Summary), once a day when someone first opens the CRM. Each sync replaces the last 120 days, so changed and deleted orders are corrected; cancelled orders never count. ${syncLine()}</p><div class="actions"><button class="btn quiet" id="osync">Sync orders now</button><button class="btn quiet" id="oback">Reload 2 years</button></div>
+    <div><p class="meta">WA orders come from BigQuery (Cultivera Order Summary), once a day when someone first opens the CRM after 7:15 AM, once the bot has finished. Each sync replaces the last 120 days, so changed and deleted orders are corrected; cancelled orders never count. A sync that would remove more than 5% of the orders (and at least 10) stops and changes nothing. ${syncLine()}</p><div class="actions"><button class="btn quiet" id="osync">Sync orders now</button><button class="btn quiet" id="oback">Reload 2 years</button></div>
     <p class="meta" style="margin-top:10px">NJ orders, or WA if BigQuery is down: upload the order summary as a CSV.</p><div class="actions"><label class="btn quiet">Upload WA orders CSV<input type="file" id="of" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload NJ orders CSV<input type="file" id="ofnj" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="os">Read orders from Google</button></div><div id="oout"></div></div></div>
     <h2 style="margin-top:18px">Pipedrive deals &amp; activities</h2><p class="meta">Brings in open deals plus deals closed or updated in the last 180 days, and open activities plus those due or done in the last 180 days (older history belongs in the BigQuery vault). Import organizations and people first so everything links up. Running it again updates what's already here; a lead-engine deal for the same store and week takes the Pipedrive deal's place instead of doubling.${meta.pipedriveImport ? ' Last: ' + ['deals', 'activities'].filter(k => meta.pipedriveImport[k]).map(k => `${k} ${when(meta.pipedriveImport[k].at)} (${meta.pipedriveImport[k].count}, ${esc(meta.pipedriveImport[k].source)})`).join(' · ') + '.' : ''}</p>
     <div class="actions"><label class="btn quiet">Upload deals CSV<input type="file" id="pdd" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload activities CSV<input type="file" id="pda" accept=".csv,text/csv" hidden></label>${meta.pipedriveApi ? '<button class="btn quiet" id="pdapid">Pull deals from Pipedrive</button><button class="btn quiet" id="pdapia">Pull activities from Pipedrive</button>' : '<span class="meta">Pulling straight from Pipedrive needs an API token (PIPEDRIVE_API_TOKEN).</span>'}</div><div id="pdout"></div></details>` : ''}`;
@@ -424,10 +431,13 @@ async function orgsView() {
   if (!me.can.admin) return;
   const stores = async body => {
     const p = await api('orgs/preview', body);
-    $('#sout').innerHTML = `<p class="meta">${p.count} rows (${p.stores} stores, ${p.parents} groups): ${p.added} new, ${p.changed} changed.</p>${conflictTable(p.conflicts, p.conflictCount, 'store')}${p.problems.length ? `<ul class="problems">${p.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="sgo">Import ${p.count} rows</button>`;
-    $('#sgo').onclick = guard(async () => { const r = await api('orgs/import', body); flash(`Store list imported${r.conflictCount ? `: ${r.conflictCount} conflicts kept the app value` : ''}.`); meta = await api('me'); orgsView(); });
+    $('#sout').innerHTML = `<p class="meta">${p.count} rows (${p.stores} stores, ${p.parents} groups): ${p.added} new, ${p.changed} changed.</p>${conflictTable(p.conflicts, p.conflictCount, 'store', p.firstReview)}${p.problems.length ? `<ul class="problems">${p.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="sgo">Import ${p.count} rows</button>`;
+    const acc = accepted($('#sout'));
+    $('#sgo').onclick = guard(async () => { const r = await api('orgs/import', {...body, ...acc()}); flash(`Store list imported${r.conflictCount ? `: ${r.conflictCount} conflicts kept the app value` : ''}.`); meta = await api('me'); orgsView(); });
   };
-  const sync = async days => { $('#oout').innerHTML = '<p class="meta">Reading BigQuery…</p>'; try { const r = await api('orders/sync', days ? {days} : {}); $('#oout').innerHTML = `<p class="meta">${r.count} orders ${label(r.from)}–${label(r.to)}, latest ${label(r.latest)}; ${r.removed} no longer in Cultivera removed; ${r.skipped} cancelled skipped. ${r.unmatched.length ? r.unmatched.length + ' customer names not matched to a store (see Lead engine → Preview).' : 'All names matched.'}</p>`; } finally { meta = await api('me'); } };
+  const sync = async (days, force) => { $('#oout').innerHTML = '<p class="meta">Reading BigQuery…</p>'; try { const r = await api('orders/sync', {...(days ? {days} : {}), ...(force ? {force: true} : {})}); $('#oout').innerHTML = `<p class="meta">${r.count} orders ${label(r.from)}–${label(r.to)}, latest ${label(r.latest)}; ${r.removed} no longer in Cultivera removed; ${r.skipped} cancelled skipped. ${r.unmatched.length ? r.unmatched.length + ' customer names not matched to a store (see Lead engine → Preview).' : 'All names matched.'}</p>`; }
+    catch (e) { if (e.status === 409 && /Sync anyway/.test(e.message)) { $('#oout').innerHTML = `<p class="problems">${esc(e.message)}</p><button class="btn quiet" id="oforce">Sync anyway</button>`; $('#oforce').onclick = guard(() => sync(days, true)); return; } throw e; }
+    finally { meta = await api('me'); } };
   $('#osync').onclick = guard(() => sync());
   $('#oback').onclick = guard(() => sync(730));
   $('#ofnj').onchange = guard(async e => orders({market: 'NJ', csv: await readFile(e.target.files[0])}));
@@ -444,16 +454,17 @@ async function orgsView() {
       ${(r.unlinkedNames || []).length ? `<p class="meta">Not on the store list (kept, but not linked): ${r.unlinkedNames.map(esc).join(', ')}.</p>` : ''}
       ${owners.length ? `<p class="meta">Owners not matched to a staff account (kept by name, shown in their deals): ${owners.map(([n, c]) => `${esc(n)} (${c})`).join(', ')}.</p>` : ''}
       ${stages.length ? `<ul class="problems">${stages.map(([k, c]) => `<li>${c} skipped: unknown board/stage ${esc(k)}</li>`).join('')}</ul>` : ''}
-      ${r.kind === 'deals' ? conflictTable(r.conflicts || [], r.conflictCount || 0, 'deal') : ''}
+      ${r.kind === 'deals' ? conflictTable(r.conflicts || [], r.conflictCount || 0, 'deal', r.firstReview) : r.firstReview ? '<p class="notice-inline"><b>First import since the update.</b> Activities already here are left as they are; only new ones are added.</p>' : ''}
       ${r.problems.length ? `<ul class="problems">${r.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pdgo">Import ${r.count} ${r.kind}</button>`;
     // Sent in parts of 1,000 rows, one request each, so a big export stays inside Cloudflare's per-request limits.
     // Each part is safe to send again (deals and activities are keyed by their Pipedrive id).
+    const acc = accepted($('#pdout'));
     $('#pdgo').onclick = guard(async () => {
-      const go = $('#pdgo'); go.disabled = true; let done = 0;
+      const go = $('#pdgo'); go.disabled = true; let done = 0; const choice = acc();
       try {
         for (let part = 0; ; part++) {
           go.textContent = `Importing… part ${part + 1}${r.parts ? ' of ' + r.parts : ''}`;
-          const x = await api('pipedrive/import', {...body, part}); done += x.count; r.parts = x.parts;
+          const x = await api('pipedrive/import', {...body, ...choice, part}); done += x.count; r.parts = x.parts;
           if (x.last !== false) break;
         }
       } catch (e) { go.disabled = false; go.textContent = `Retry import (${done} imported so far)`; throw e; }
@@ -535,8 +546,9 @@ async function peopleView() {
   if ($('#padd')) $('#padd').onclick = guard(() => personPanel(null));
   if ($('#pf')) $('#pf').onchange = guard(async e => {
     const csv = await readFile(e.target.files[0]); const pv = await api('people/preview', {csv});
-    $('#pout').innerHTML = `<p class="meta">${pv.count} people: ${pv.added} new, ${pv.changed} already here; ${pv.linked} linked to an organization, ${pv.unlinked} not linked; ${pv.skipped || 0} archived rows skipped.</p>${conflictTable(pv.conflicts || [], pv.conflictCount || 0, 'person')}${pv.problems.length ? `<ul class="problems">${pv.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pgo">Import ${pv.count} people</button>`;
-    $('#pgo').onclick = guard(async () => { await api('people/import', {csv}); flash('People imported.'); meta = await api('me'); peopleView(); });
+    $('#pout').innerHTML = `<p class="meta">${pv.count} people: ${pv.added} new, ${pv.changed} already here; ${pv.linked} linked to an organization, ${pv.unlinked} not linked; ${pv.skipped || 0} archived rows skipped.</p>${conflictTable(pv.conflicts || [], pv.conflictCount || 0, 'person', pv.firstReview)}${pv.problems.length ? `<ul class="problems">${pv.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pgo">Import ${pv.count} people</button>`;
+    const acc = accepted($('#pout'));
+    $('#pgo').onclick = guard(async () => { await api('people/import', {csv, ...acc()}); flash('People imported.'); meta = await api('me'); peopleView(); });
   });
 }
 async function personPanel(id, forOrg) {

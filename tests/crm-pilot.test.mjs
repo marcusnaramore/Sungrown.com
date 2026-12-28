@@ -235,3 +235,116 @@ test('the CRM has a Help tab and its menu links to the other staff tools', async
   assert.match(src, /\['help', 'Help'\]/); assert.match(src, /help: helpView/);
   for (const link of ['/vmi/team/', '/performance/', '/support/team/', '/academy/']) assert.ok(src.includes(`['${link}', `), link);
 });
+
+/* ---------- Retest fixes R1 to R5 (Dec 27) ---------- */
+
+test('R1: edits made before this update are protected: the first import after it lists every difference for approval', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep');
+  await t.crm('orgs/import', {csv: STORES}, lead);
+  // Before the update: imports were unreviewed and an edit left no marker. Recreate that state.
+  t.db.exec("DELETE FROM crm_settings WHERE key='import-reviewed'");
+  const row = t.db.prepare("SELECT data FROM crm_orgs WHERE id='WA - 1'").get(), data = JSON.parse(row.data);
+  t.db.prepare("UPDATE crm_orgs SET data=? WHERE id='WA - 1'").run(JSON.stringify({...data, rep: 'Taylor · Leadership', cadence: '3'}));
+  const pv = (await t.crm('orgs/preview', {csv: STORES}, lead)).body;
+  assert.equal(pv.firstReview, true);
+  assert.deepEqual(pv.conflicts.map(c => c.field).sort(), ['cadence', 'rep']);
+  // Approve the file's cadence, keep the app's rep.
+  const im = (await t.crm('orgs/import', {csv: STORES, accept: ['WA - 1|cadence']}, lead)).body;
+  assert.equal(im.conflictCount, 1);
+  let a = (await t.crm('org?id=WA - 1', undefined, lead)).body.org;
+  assert.deepEqual([a.rep, a.cadence], ['Taylor · Leadership', '2']);
+  // From now on the kept rep is protected like any edit made here; the next import is a normal one.
+  const again = (await t.crm('orgs/preview', {csv: STORES}, lead)).body;
+  assert.equal(again.firstReview, false); assert.deepEqual(again.conflicts.map(c => c.field), ['rep']);
+  // Deals: a deal a rep moved before the update keeps its stage on the first Pipedrive import after it.
+  const recent = addDays(today(), -3);
+  const deals = `Deal - ID,Deal - Title,Deal - Value,Deal - Pipeline,Deal - Stage,Deal - Status,Deal - Owner,Deal - Organization,Deal - Organization ID,Deal - Update time,Deal - Deal created\n901,Alpha,1000,WA - Monthly Orders,1: Working This Week,open,Sam,Alpha Leaf - Fictional,1001,${recent},${recent}`;
+  await t.crm('pipedrive/import', {kind: 'deals', csv: deals}, lead);
+  t.db.exec("DELETE FROM crm_settings WHERE key='import-reviewed'");
+  const d = (await t.crm('deals?pipeline=wa-monthly', undefined, rep)).body.deals[0];
+  const raw = JSON.parse(t.db.prepare('SELECT data FROM crm_deals WHERE id=?').get(d.id).data); delete raw.appEdited;
+  t.db.prepare("UPDATE crm_deals SET stage='approved',data=? WHERE id=?").run(JSON.stringify({...raw, value: 2500}), d.id);
+  t.db.prepare("INSERT INTO crm_events VALUES('e1',?,?,'Sam · Sales rep','change','Moved from 1: Working This Week to 4: Approved - This Week.')").run(d.id, new Date().toISOString()); // what an edit before the update left behind
+  const r = (await t.crm('pipedrive/import', {kind: 'deals', csv: deals}, lead)).body;
+  assert.deepEqual(r.conflicts.map(c => c.field).sort(), ['stage', 'value']);
+  const after = (await t.crm('deal?id=' + d.id, undefined, rep)).body.deal;
+  assert.deepEqual([after.stage, after.value], ['approved', 2500]);
+});
+
+test('R2: view-only people get no buyer emails or phones from edit history or from the import status', async () => {
+  const t = setup(), lead = await t.login('lead'), other = await t.login('marketing'), vmi = await t.login('vmi');
+  await t.crm('orgs/import', {csv: STORES}, lead);
+  await t.crm('org', {id: 'WA - 1', contactEmail: 'pat@example.com', phone: '(206) 555-0111', cadence: '3'}, lead);
+  const csv = 'Person - ID,Person - Name,Person - Organization,Person - Email,Person - Phone,Person - Organization ID\n2101,Pat Example,Alpha Leaf - Fictional,pat@example.com,(206) 555-0100,1001';
+  await t.crm('people/import', {csv}, lead);
+  const pid = (await t.crm('people/list', undefined, lead)).body.people[0].id;
+  await t.crm('person', {id: pid, phones: '(206) 555-0199'}, lead);
+  await t.crm('people/import', {csv}, lead); // leaves a phone conflict in the import status
+  assert.equal((await t.crm('history?kind=person&id=' + pid, undefined, other)).status, 403);
+  assert.equal((await t.crm('history?kind=person&id=' + pid, undefined, vmi)).status, 200);
+  const h = (await t.crm('history?kind=org&id=WA - 1', undefined, other)).body.history;
+  assert.ok(h.some(x => x.field === 'cadence' && x.after === '3'));
+  for (const x of h.filter(x => ['contactEmail', 'phone', 'groupContact'].includes(x.field))) assert.deepEqual([x.before, x.after], ['', '']);
+  assert.ok(h.some(x => x.field === 'contactEmail'));
+  const me = (await t.crm('me', undefined, other)).body;
+  assert.ok(!JSON.stringify(me).includes('555-0'), 'no phone numbers in me');
+  assert.equal(me.peopleImport.conflicts, 1); assert.equal(me.peopleImport.conflictList, undefined);
+});
+
+test('R3: a sync that would remove more than 5% of the window (at least 10 orders) changes nothing unless a Manager or Admin overrides it', async () => {
+  const rows = Array.from({length: 3}, (_, i) => [String(1000 + i), 'Alpha Leaf - Fictional', addDays(today(), -5), '100', 'Invoiced', 'Sam']);
+  const g = await fakeGoogle(() => bqRows(rows));
+  try {
+    const t = setup({GOOGLE_SA_KEY: g.key}), lead = await t.login('lead'), rep = await t.login('rep');
+    await t.crm('orgs/import', {csv: STORES}, lead);
+    const csv = 'Order #,Submitted Date,Client,Status,Grand Total\n' + Array.from({length: 200}, (_, i) => `${1000 + i},${addDays(today(), -(i % 100) - 1)},Alpha Leaf - Fictional,Invoiced,100`).join('\n');
+    await t.crm('orders/import', {csv}, lead);
+    const r = await t.crm('orders/sync', {}, lead);
+    assert.equal(r.status, 409); assert.match(r.body.error, /197 of 200/);
+    assert.equal(t.db.prepare('SELECT COUNT(*) n FROM crm_orders').get().n, 200);
+    const s = (await t.crm('me', undefined, lead)).body.ordersSync; assert.equal(s.ok, false); assert.notEqual(s.day, today());
+    assert.notEqual((await t.crm('orders/sync', {auto: true}, rep)).body.skipped, 'fresh'); // the automatic sync tries again
+    assert.equal((await t.crm('orders/sync', {force: true}, rep)).status, 403);
+    const f = await t.crm('orders/sync', {force: true}, lead);
+    assert.equal(f.status, 200); assert.equal(f.body.removed, 197);
+    // A normal day: 2 of 200 gone is fine.
+    rows.length = 0; for (let i = 0; i < 198; i++) rows.push([String(2000 + i), 'Alpha Leaf - Fictional', addDays(today(), -(i % 100) - 1), '100', 'Invoiced', 'Sam']);
+    await t.crm('orders/sync', {force: true}, lead);
+    rows.splice(0, 2);
+    assert.equal((await t.crm('orders/sync', {}, lead)).status, 200);
+  } finally { g.restore(); }
+});
+
+test('R4: the automatic sync waits until 7:15 AM Pacific, after the bot and its check finish', async () => {
+  const g = await fakeGoogle(() => bqRows([['91', 'Alpha Leaf - Fictional', '2027-01-04', '1200', 'Invoiced', 'Sam']]));
+  try {
+    const t = setup({GOOGLE_SA_KEY: g.key, CRM_TEST_NOW: '2027-01-05T13:00:00Z'}), lead = await t.login('lead'); // 5:00 AM PT
+    await t.crm('orgs/import', {csv: STORES}, lead);
+    assert.equal((await t.crm('orders/sync', {auto: true}, lead)).body.skipped, 'early');
+    assert.equal(g.seen.length, 0);
+    assert.equal((await t.crm('orders/sync', {}, lead)).status, 200); // "Sync now" still works early
+    t.env.CRM_TEST_NOW = '2027-01-05T15:20:00Z'; // 7:20 AM PT, and the early manual sync doesn't count as today's
+    const r = (await t.crm('orders/sync', {auto: true}, lead)).body; assert.equal(r.ok, true); assert.equal(r.day, '2027-01-05');
+    assert.equal((await t.crm('orders/sync', {auto: true}, lead)).body.skipped, 'fresh');
+  } finally { g.restore(); }
+});
+
+test('R5: a field someone cleared or unticked stays that way, and the import lists the difference', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep');
+  const csv = STORES.replace('Pipedrive ID', 'Pipedrive ID,Growth Account').replace(',1001', ',1001,yes').replace(',1002', ',1002,');
+  await t.crm('orgs/import', {csv}, lead);
+  assert.equal((await t.crm('org?id=WA - 1', undefined, lead)).body.org.growth, true);
+  await t.crm('org', {id: 'WA - 1', growth: false, cadence: ''}, lead);
+  const r = (await t.crm('orgs/import', {csv}, lead)).body;
+  assert.deepEqual(r.conflicts.filter(c => c.id === 'WA - 1').map(c => c.field).sort(), ['cadence', 'growth']);
+  const a = (await t.crm('org?id=WA - 1', undefined, lead)).body.org;
+  assert.deepEqual([a.growth, a.cadence], [false, '']);
+  // Contacts too: a phone cleared here doesn't come back.
+  const pc = 'Person - ID,Person - Name,Person - Organization,Person - Email,Person - Phone,Person - Organization ID\n2101,Pat Example,Alpha Leaf - Fictional,pat@example.com,(206) 555-0100,1001';
+  await t.crm('people/import', {csv: pc}, lead);
+  const pid = (await t.crm('people/list', undefined, rep)).body.people[0].id;
+  await t.crm('person', {id: pid, phones: ''}, rep);
+  const pr = (await t.crm('people/import', {csv: pc}, lead)).body;
+  assert.deepEqual(pr.conflicts.map(c => [c.field, c.app, c.file]), [['phones', '', '(206) 555-0100']]);
+  assert.deepEqual((await t.crm('person?id=' + pid, undefined, rep)).body.person.phones, []);
+});

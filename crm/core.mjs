@@ -106,23 +106,35 @@ async function setting(env, k, fallback) { const r = await q(env, 'SELECT data F
 const setSetting = (env, k, v) => q(env, 'INSERT INTO crm_settings VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data,updated=excluded.updated', k, JSON.stringify(v), now()).run();
 
 /* ---------- app edits win over imports (panel review item 1) ---------- */
-// Once someone edits a store, contact, deal or activity here, it carries appEdited {at, by}. From then on an import only
-// fills fields that are blank here, and lists every field where the file says something else (the app value stays).
+// Once someone edits a store, contact, deal or activity here, it carries appEdited {at, by, fields}. From then on an import
+// only fills fields that are blank here and nobody changed, and lists every field where the file says something else (the
+// app value stays). A field a person cleared or unticked counts as their choice (R5).
+// The first import of each kind after this update can't tell older edits apart, so it treats every record that way and
+// lists every difference, blanks included, for a Manager or Admin to approve (R1). Ticked conflicts ("accept", as
+// "<id>|<field>") take the file's value; the rest keep the app value and the record is protected from then on.
 const blank = v => v == null || v === '' || v === false || (Array.isArray(v) && !v.length);
-const show = v => Array.isArray(v) ? v.join(', ') : v == null ? '' : String(v);
+const show = v => Array.isArray(v) ? v.join(', ') : v == null ? '' : v === false ? 'no' : v === true ? 'yes' : String(v);
 const META = new Set(['id', 'key', 'name', 'kind', 'orgId', 'created', '_updated', 'appEdited', 'notes', 'closed']);
-function fillBlanks(old, incoming, ref, conflicts) {
-  const out = {...old};
+function fillBlanks(old, incoming, ref, conflicts, {strict = false, accept = {has: () => false}} = {}) {
+  const out = {...old}, touched = new Set(old.appEdited?.fields || []);
   for (const [k, f] of Object.entries(incoming)) {
-    if (META.has(k) || blank(f)) continue;
-    if (blank(old[k])) out[k] = f; else if (show(old[k]) !== show(f)) conflicts.push({...ref, field: k, app: show(old[k]), file: show(f)});
+    if (META.has(k) || blank(f) || show(old[k]) === show(f)) continue;
+    if (accept.has(ref.id + '|' + k)) out[k] = f;
+    else if (blank(old[k]) && !strict && !touched.has(k)) out[k] = f;
+    else conflicts.push({...ref, field: k, app: show(old[k]), file: show(f)});
   }
   return out;
 }
+const changedKeys = (before, after) => [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(k => !['_updated', 'appEdited', 'created'].includes(k) && show(before[k]) !== show(after[k]));
+const editMark = (rec, who, fields) => ({at: now(), by: who, fields: [...new Set([...(rec.appEdited?.fields || []), ...fields])]});
+// Which imports have had their first reviewed run since this update (R1).
+const reviewed = async env => await setting(env, 'import-reviewed', {});
+async function markReviewed(env, kind) { const r = await reviewed(env); if (!r[kind]) await setSetting(env, 'import-reviewed', {...r, [kind]: now()}); }
+const acceptSet = b => { const set = new Set((Array.isArray(b.accept) ? b.accept : []).slice(0, 5000).map(x => clean(x, 120))); return {has: k => b.acceptAll === true || set.has(k)}; };
 // One history row per field that changed (stores and contacts). Imports log too, so a bad import can be traced and undone.
 function historyRows(env, kind, id, who, before, after) {
-  const at = now(), keys = new Set([...Object.keys(before), ...Object.keys(after)].filter(k => !['_updated', 'appEdited', 'created'].includes(k)));
-  return [...keys].filter(k => show(before[k]) !== show(after[k])).map(k => q(env, 'INSERT INTO crm_history VALUES(?,?,?,?,?,?,?,?)', uid(), kind, id, at, clean(who, 120), k, show(before[k]).slice(0, 2000), show(after[k]).slice(0, 2000)));
+  const at = now();
+  return changedKeys(before, after).map(k => q(env, 'INSERT INTO crm_history VALUES(?,?,?,?,?,?,?,?)', uid(), kind, id, at, clean(who, 120), k, show(before[k]).slice(0, 2000), show(after[k]).slice(0, 2000)));
 }
 async function runBatches(env, stmts) { for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100)); }
 // Imports can be switched off one by one at cutover (Organizations → Import).
@@ -147,10 +159,18 @@ async function importStores(env, me, b, commit) {
   const {table: t, source} = await table(env, b, env.CRM_STORES_TAB || '5rd', 'store list (5rd tab)');
   const {orgs, problems} = parseStores(t);
   const existing = new Map((await allOrgs(env)).map(o => [o.id, o]));
+  const strict = !(await reviewed(env)).stores, accept = acceptSet(b);
   let added = 0, changed = 0; const conflicts = [], stmts = [], who = 'Store import · ' + me.name;
   for (const o of orgs) {
     const old = existing.get(o.id);
-    const next = !old ? o : old.appEdited ? {...fillBlanks(old, o, {id: o.id, name: old.name}, conflicts), name: o.name, kind: o.kind} : {...old, ...o, notes: old.notes, closed: old.closed};
+    let next;
+    if (!old) next = o;
+    else if (old.appEdited || strict) {
+      const before = conflicts.length;
+      next = {...fillBlanks(old, o, {id: o.id, name: old.name}, conflicts, {strict, accept}), name: o.name, kind: o.kind};
+      const kept = conflicts.slice(before).map(c => c.field);
+      if (kept.length) next.appEdited = editMark(old, 'Kept at import review · ' + me.name, kept);
+    } else next = {...old, ...o, notes: old.notes, closed: old.closed};
     if (!old) added++; else if (JSON.stringify(old) !== JSON.stringify(next)) changed++;
     const {id, name, kind, ...data} = next;
     stmts.push(q(env, 'INSERT INTO crm_orgs VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,kind=excluded.kind,data=excluded.data,updated=excluded.updated', id, name, kind, JSON.stringify(data), now()));
@@ -159,9 +179,10 @@ async function importStores(env, me, b, commit) {
   if (commit) {
     await runBatches(env, stmts);
     await setSetting(env, 'stores-import', {at: now(), by: me.name, source, count: orgs.length, conflicts: conflicts.length, conflictList: conflicts.slice(0, 300)});
+    await markReviewed(env, 'stores');
     await matchOrders(env);
   }
-  return {source, count: orgs.length, stores: orgs.filter(o => o.kind === 'store').length, parents: orgs.filter(o => o.kind === 'parent').length, added, changed, conflicts: conflicts.slice(0, 300), conflictCount: conflicts.length, problems: problems.slice(0, 30)};
+  return {source, firstReview: strict, count: orgs.length, stores: orgs.filter(o => o.kind === 'store').length, parents: orgs.filter(o => o.kind === 'parent').length, added, changed, conflicts: conflicts.slice(0, 300), conflictCount: conflicts.length, problems: problems.slice(0, 30)};
 }
 
 // Cancelled and void orders never count anywhere: they aren't stored, and one cancelled after it came in is deleted.
@@ -185,9 +206,17 @@ async function importOrders(env, me, b) {
 // Orders older than the window and NJ orders are left alone. Runs once a day when someone first opens the CRM, or on demand.
 const SYNC_DAYS = env => Math.min(800, Math.max(14, Number(env.CRM_ORDERS_WINDOW_DAYS) || 120));
 const ORDERS_SQL = t => `SELECT CAST(order_id AS STRING), client_name, FORMAT_DATE('%F', submitted_date), CAST(grand_total AS STRING), status, submitted_by FROM \`${t}.order_summary\` WHERE submitted_date BETWEEN @from AND @to AND order_id IS NOT NULL`;
+// The BigQuery bot and its accuracy check finish about 7 AM Pacific, so the automatic sync waits until 7:15 (R4).
+// A sync that would remove more than 5% of the window (and at least 10 orders) is stopped and changes nothing; a Manager
+// or Admin can override it with "Sync anyway" (R3). A failed or stopped sync doesn't count as today's, so it's retried.
+const SYNC_AFTER = '07:15';
+const clock = env => env.RETURNS_MODE === 'preview' && env.CRM_TEST_NOW ? new Date(env.CRM_TEST_NOW) : new Date();
+const pacific = (d, o) => new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Los_Angeles', ...o}).format(d);
+const maxRemoved = n => Math.max(10, Math.ceil(n * 0.05));
 async function syncOrders(env, me, b) {
-  const last = await setting(env, 'orders-sync', null), day = today();
-  if (b.auto && last && (last.day === day || (last.started && Date.now() - Date.parse(last.started) < 10 * 60000))) return {...last, skipped: last.day === day ? 'fresh' : 'running'};
+  const last = await setting(env, 'orders-sync', null), t0 = clock(env), day = pacific(t0, {}), hhmm = pacific(t0, {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  if (b.auto && hhmm < SYNC_AFTER) return {...(last || {}), skipped: 'early', after: SYNC_AFTER};
+  if (b.auto && last && ((last.day === day && last.auto) || (last.started && t0 - Date.parse(last.started) < 10 * 60000))) return {...last, skipped: last.day === day && last.auto ? 'fresh' : 'running'};
   const days = b.days ? Math.min(800, Math.max(14, Math.round(Number(b.days)) || 0)) : SYNC_DAYS(env), from = addDays(day, -days);
   const t = `${env.BIGQUERY_PROJECT || 'sungrown'}.${env.BIGQUERY_DATASET || 'sungrown_data'}`; if (!/^[\w.-]+$/.test(t)) fail('Bad BigQuery settings.', 500);
   await setSetting(env, 'orders-sync', {...(last || {}), started: now()});
@@ -199,9 +228,14 @@ async function syncOrders(env, me, b) {
   if (!live.length) { await setSetting(env, 'orders-sync', {...(last || {}), started: null, ok: false, error: 'BigQuery returned no orders for the window, so nothing was changed.', failedAt: now(), by: me.name}); fail('BigQuery returned no orders for the window, so nothing was changed.', 502); }
   const here = (await q(env, "SELECT order_no FROM crm_orders WHERE COALESCE(market,'WA')='WA' AND date>=? AND date<=?", from, day).all()).results.map(r => r.order_no);
   const removed = here.filter(n => !keep.has(n));
+  if (removed.length > maxRemoved(here.length) && !b.force) {
+    const msg = `Stopped: this sync would remove ${removed.length} of ${here.length} orders already here for ${from} to ${day}, more than the ${maxRemoved(here.length)} allowed. BigQuery may be part-way through a refresh, so nothing was changed. Try again later, or a Manager or Admin can choose Sync anyway.`;
+    await setSetting(env, 'orders-sync', {...(last || {}), started: null, ok: false, error: msg, failedAt: now(), by: me.name, wouldRemove: removed.length});
+    fail(msg, 409);
+  }
   await runBatches(env, [...live.map(o => orderRow(env, o)), ...removed.map(n => q(env, 'DELETE FROM crm_orders WHERE order_no=?', n)), q(env, `DELETE FROM crm_orders WHERE NOT (${LIVE})`)]);
   const m = await matchOrders(env);
-  const res = {ok: true, day, at: now(), by: b.auto ? 'Daily sync' : me.name, from, to: day, count: live.length, removed: removed.length, skipped: orders.length - live.length, latest: live.reduce((a, o) => o.date > a ? o.date : a, ''), started: null};
+  const res = {ok: true, day, auto: !!b.auto || hhmm >= SYNC_AFTER, at: now(), by: b.auto ? 'Daily sync' : me.name, from, to: day, count: live.length, removed: removed.length, forced: !!b.force, skipped: orders.length - live.length, latest: live.reduce((a, o) => o.date > a ? o.date : a, ''), started: null};
   await setSetting(env, 'orders-sync', res);
   return {...res, unmatched: m.unmatched};
 }
@@ -364,13 +398,16 @@ const stageFor = r => {
   const p = PIPELINES.find(x => norm(x.name) === norm(r.pipelineName));
   const st = p && p.stages.find(x => norm(x[1]) === norm(r.stageName)); return st ? STAGES.find(x => x[0] === st[0]) : null;
 };
-async function importPdDeals(env, me, rows, commit) {
+async function importPdDeals(env, me, rows, commit, {strict = false, accept = {has: () => false}} = {}) {
   const since = addDays(today(), -DEAL_DAYS), match = await ownerMatcher(env), grid = await blockGrid(env);
   const orgs = await allOrgs(env), byPd = new Map(), byName = new Map();
   for (const o of orgs) { if (o.pipedriveId) byPd.set(String(Math.round(Number(o.pipedriveId))), o); for (const n of [o.name, ...(o.aliases || [])]) if (norm(n) && !byName.has(norm(n))) byName.set(norm(n), o); }
   const people = new Map((await q(env, "SELECT id,json_extract(data,'$.pipedriveId') pd FROM crm_people WHERE json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(r => [String(r.pd), r.id]));
   const existing = new Map((await q(env, "SELECT * FROM crm_deals WHERE key LIKE 'pd:%' OR json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(dealRow).map(d => [String(d.pipedriveId || d.key.slice(3)), d]));
   const out = {count: 0, added: 0, updated: 0, merged: 0, older: 0, unknownStages: {}, owners: {}, unlinked: 0, unlinkedNames: [], conflicts: []};
+  // Before this update a deal had no edit marker, but every change a person made here wrote a "change" history entry.
+  // On the first import since the update, those deals are protected (R1); untouched lead-engine deals still merge.
+  const touchedHere = strict ? new Set((await q(env, "SELECT DISTINCT deal_id FROM crm_events WHERE kind='change'").all()).results.map(r => r.deal_id)) : new Set();
   const claimed = new Set();
   // Every lead-engine deal not yet tied to Pipedrive, loaded once and indexed by store + due week (one query, not one per row:
   // a few thousand per-row lookups is past what one Cloudflare request may make).
@@ -403,17 +440,20 @@ async function importPdDeals(env, me, rows, commit) {
     }
     else if (d) out.updated++;
     const labels = [...new Set([...((d && d.labels) || []).filter(l => !DEAL_LABELS.includes(l)), ...fields.pdLabels.filter(l => DEAL_LABELS.includes(l))])];
-    if (d && d.appEdited) {
-      // Edited here: keep stage, status, value and owner; fill only what's blank; list what Pipedrive says differently.
-      const ref = {id: d.id, name: d.title}, diff = (field, a, f, differs) => { if (differs) out.conflicts.push({...ref, field, app: show(a), file: show(f)}); };
-      diff('stage', stageOf(d.stage)?.[1] || d.stage, st[1], d.stage !== fields.stage);
-      diff('status', d.status, status, d.status !== status);
-      diff('value', d.value, fields.value, !blank(fields.value) && Number(fields.value) !== 0 && Number(d.value) !== Number(fields.value));
-      diff('owner', d.ownerName, fields.ownerName, d.owner !== fields.owner);
+    if (d && (d.appEdited || touchedHere.has(d.id))) {
+      // Edited here (or the first import since this update): keep stage, status, value and owner unless a conflict was
+      // approved; fill only what's blank; list what Pipedrive says differently.
+      const ref = {id: d.id, name: d.title}, kept = [];
+      const diff = (field, a, f, differs, take) => { if (!differs) return; if (accept.has(d.id + '|' + field)) take(); else { kept.push(field); out.conflicts.push({...ref, field, app: show(a), file: show(f)}); } };
+      diff('stage', stageOf(d.stage)?.[1] || d.stage, st[1], d.stage !== fields.stage, () => { d.stage = fields.stage; d.pipeline = pipe.key; d.stageAt = at; });
+      diff('status', d.status, status, d.status !== status, () => { d.status = status; });
+      diff('value', d.value, fields.value, !blank(fields.value) && Number(fields.value) !== 0 && Number(d.value) !== Number(fields.value), () => { d.value = fields.value; });
+      diff('owner', d.ownerName, fields.ownerName, d.owner !== fields.owner, () => { d.owner = fields.owner; d.ownerName = fields.ownerName; });
+      if (kept.length) d.appEdited = editMark(d, 'Kept at import review · ' + me.name, kept);
       Object.assign(d, {pipedriveId: String(r.pdId), pdUpdated: fields.pdUpdated, labels: (d.labels || []).some(l => DEAL_LABELS.includes(l)) ? d.labels : labels, lostReason: d.lostReason || fields.lostReason, approvedAt: d.approvedAt || fields.approvedAt, finalized: d.finalized || fields.finalized, personId: d.personId || fields.personId || null});
       const {id, key, block, due: dd, owner, stage, status: stt, orgId, created, _updated, ...data} = d;
       if (org && !orgId) { data.orgName = org.name; delete data.company; out.relinked = (out.relinked || 0) + 1; }
-      stmts.push(q(env, 'UPDATE crm_deals SET org_id=COALESCE(org_id,?),data=?,updated=? WHERE id=?', org ? org.id : null, JSON.stringify(data), at, id));
+      stmts.push(q(env, 'UPDATE crm_deals SET owner=?,stage=?,status=?,org_id=COALESCE(org_id,?),data=?,updated=? WHERE id=?', owner, stage, stt, org ? org.id : null, JSON.stringify(data), at, id));
     } else if (d) {
       Object.assign(d, {stage: fields.stage, status: fields.status, value: fields.value, owner: fields.owner, ownerName: fields.ownerName, pipeline: pipe.key, pipedriveId: String(r.pdId), labels, lostReason: fields.lostReason || d.lostReason, approvedAt: fields.approvedAt || d.approvedAt, finalized: fields.finalized || d.finalized, pdUpdated: fields.pdUpdated, ...(fields.personId ? {personId: fields.personId} : {})});
       const {id, key, block, due: dd, owner, stage, status: stt, orgId, created, _updated, ...data} = d;
@@ -430,7 +470,7 @@ async function importPdDeals(env, me, rows, commit) {
   if (commit) { for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100)); }
   return out;
 }
-async function importPdActivities(env, me, rows, commit) {
+async function importPdActivities(env, me, rows, commit, {strict = false} = {}) {
   const since = addDays(today(), -ACTIVITY_DAYS), match = await ownerMatcher(env);
   const deals = new Map((await q(env, "SELECT id,org_id,COALESCE(json_extract(data,'$.pipedriveId'),substr(key,4)) pd FROM crm_deals WHERE key LIKE 'pd:%' OR json_extract(data,'$.pipedriveId') IS NOT NULL").all()).results.map(r => [String(r.pd), r]));
   const allO = await allOrgs(env), orgs = new Map(allO.filter(o => o.pipedriveId).map(o => [String(Math.round(Number(o.pipedriveId))), o.id])), orgNames = new Map();
@@ -451,8 +491,9 @@ async function importPdActivities(env, me, rows, commit) {
     const orgId = deal ? deal.org_id : (orgs.get(String(r.orgPdId)) || orgNames.get(norm(r.orgName)) || (person && person.org_id) || null); if (orgId) out.linkedOrgs++; else if (out.unlinkedNames.length < 30 && r.orgName && !out.unlinkedNames.includes(r.orgName)) out.unlinkedNames.push(r.orgName);
     const data = {type, subject: r.subject || ACTIVITY_NAMES[type] + (r.orgName ? ' · ' + r.orgName : ''), note: String(r.note || '').slice(0, 4000), ownerName: who ? who.name : (r.ownerName || 'Pipedrive user'), personId: person ? person.id : null, pipedriveId: String(r.pdId),
       outcome: ACTIVITY_OUTCOMES.includes(r.outcome) ? r.outcome : '', source: 'Pipedrive import', ...(r.done ? {doneAt: r.doneAt || when, doneBy: who ? who.name : r.ownerName} : {})};
-    stmts.push(q(env, `INSERT INTO crm_activities VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET deal_id=excluded.deal_id,org_id=excluded.org_id,due=excluded.due,done=excluded.done,owner=excluded.owner,data=excluded.data,updated=excluded.updated WHERE json_extract(crm_activities.data,'$.appEdited') IS NULL`,
-      id, deal ? deal.id : null, orgId, when || today(), r.done ? 1 : 0, who ? who.email : `pipedrive:${r.ownerName || 'unknown'}`, JSON.stringify(data), (r.created || when || today()) + 'T12:00:00.000Z', at));
+    stmts.push(q(env, `INSERT INTO crm_activities VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET deal_id=excluded.deal_id,org_id=excluded.org_id,due=excluded.due,done=excluded.done,owner=excluded.owner,data=excluded.data,updated=excluded.updated WHERE json_extract(crm_activities.data,'$.appEdited') IS NULL AND ?=0`,
+      id, deal ? deal.id : null, orgId, when || today(), r.done ? 1 : 0, who ? who.email : `pipedrive:${r.ownerName || 'unknown'}`, JSON.stringify(data), (r.created || when || today()) + 'T12:00:00.000Z', at, strict ? 1 : 0));
+    if (strict && have.has(id)) out.keptAsIs = (out.keptAsIs || 0) + 1;
   }
   if (commit) { for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100)); }
   return out;
@@ -468,9 +509,12 @@ async function pipedriveImport(env, me, b, commit) {
   const total = src.rows.length, part = Number.isInteger(b.part) && b.part >= 0 ? b.part : null;
   const rows = commit && part !== null ? src.rows.slice(part * IMPORT_PART, (part + 1) * IMPORT_PART) : src.rows;
   const last = part === null || (part + 1) * IMPORT_PART >= total;
-  const res = kind === 'deals' ? await importPdDeals(env, me, rows, commit) : await importPdActivities(env, me, rows, commit);
+  const strict = !(await reviewed(env)).pipedrive;
+  const res = kind === 'deals' ? await importPdDeals(env, me, rows, commit, {strict, accept: acceptSet(b)}) : await importPdActivities(env, me, rows, commit, {strict});
+  res.firstReview = strict;
   if (part !== null) Object.assign(res, {part, parts: Math.ceil(total / IMPORT_PART), last});
   if (res.conflicts) { res.conflictCount = res.conflicts.length; res.conflicts = res.conflicts.slice(0, 300); }
+  if (commit && last && kind === 'deals') await markReviewed(env, 'pipedrive');
   if (commit && last) { const prev = await setting(env, 'pipedrive-import', {}); await setSetting(env, 'pipedrive-import', {...prev, [kind]: {at: now(), by: me.name, count: res.count, source: b.source === 'api' ? 'Pipedrive API' : 'CSV', ...(res.conflicts ? {conflicts: res.conflictCount} : {})}}); }
   return {kind, rows: src.rows.length, days: kind === 'deals' ? DEAL_DAYS : ACTIVITY_DAYS, ...res, problems: src.problems};
 }
@@ -493,16 +537,20 @@ async function importPeople(env, me, b, commit) {
   const {people, skipped, problems} = parsePeople(csvRows(b.csv.slice(0, 6000000)));
   const link = await linker(env);
   const existing = new Map((await q(env, 'SELECT * FROM crm_people').all()).results.map(r => [r.key, personRow(r)]));
+  const strict = !(await reviewed(env)).people, accept = acceptSet(b);
   let added = 0, changed = 0, linked = 0; const stmts = [], at = now(), conflicts = [], who = 'People import · ' + me.name;
   for (const p of people) {
     const orgId = link(p); if (orgId) linked++;
     const old = p.key && existing.get(p.key);
-    if (old && old.appEdited) {
-      // Edited here: the file fills blanks only and every difference is listed.
-      const next = fillBlanks(old, {name: p.name, emails: p.emails, phones: p.phones, role: p.role, labels: p.labels, pipedriveId: p.pipedriveId, contactId: p.contactId, company: p.org}, {id: old.id, name: old.name}, conflicts);
-      if (p.name && old.name !== p.name) conflicts.push({id: old.id, name: old.name, field: 'name', app: old.name, file: p.name});
+    if (old && (old.appEdited || strict)) {
+      // Edited here (or the first import since this update): the file fills untouched blanks only, every difference is listed.
+      const before = conflicts.length, ref = {id: old.id, name: old.name};
+      const next = fillBlanks(old, {emails: p.emails, phones: p.phones, role: p.role, labels: p.labels, pipedriveId: p.pipedriveId, contactId: p.contactId, company: p.org}, ref, conflicts, {strict, accept});
+      if (p.name && old.name !== p.name) { if (accept.has(old.id + '|name')) next.name = p.name; else conflicts.push({...ref, field: 'name', app: old.name, file: p.name}); }
+      const kept = conflicts.slice(before).map(c => c.field);
+      if (kept.length) next.appEdited = editMark(old, 'Kept at import review · ' + me.name, kept);
       const {id, key, name, orgId: oid, created, _updated, ...data} = next;
-      changed++; stmts.push(q(env, 'UPDATE crm_people SET org_id=COALESCE(org_id,?),data=?,updated=? WHERE id=?', orgId, JSON.stringify(data), at, old.id), ...historyRows(env, 'person', old.id, who, old, next));
+      changed++; stmts.push(q(env, 'UPDATE crm_people SET name=?,org_id=COALESCE(org_id,?),data=?,updated=? WHERE id=?', name, orgId, JSON.stringify(data), at, old.id), ...historyRows(env, 'person', old.id, who, old, next));
       continue;
     }
     // Fields edited in the app (lead buyer, notes, archived) win over the file once the person exists.
@@ -515,8 +563,9 @@ async function importPeople(env, me, b, commit) {
   if (commit) {
     for (let i = 0; i < stmts.length; i += 100) await env.RETURNS_DB.batch(stmts.slice(i, i + 100));
     await setSetting(env, 'people-import', {at: now(), by: me.name, count: people.length, conflicts: conflicts.length, conflictList: conflicts.slice(0, 300)});
+    await markReviewed(env, 'people');
   }
-  return {count: people.length, added, changed, linked, unlinked: people.length - linked, skipped, conflicts: conflicts.slice(0, 300), conflictCount: conflicts.length, problems: problems.slice(0, 20)};
+  return {firstReview: strict, count: people.length, added, changed, linked, unlinked: people.length - linked, skipped, conflicts: conflicts.slice(0, 300), conflictCount: conflicts.length, problems: problems.slice(0, 20)};
 }
 async function personDetail(env, id) {
   const r = await q(env, 'SELECT * FROM crm_people WHERE id=?', id).first(); if (!r) fail('Person not found.', 404);
@@ -617,11 +666,13 @@ export async function handle(req, env) {
     // Strip buyer emails and phones for anyone outside CONTACT_ROLES (server-side, not just hidden on the page).
     const shown = p => can.contacts || !p ? p : {...p, ...('emails' in p ? {emails: []} : {}), ...('phones' in p ? {phones: []} : {}), ...('email' in p ? {email: ''} : {}), ...('phone' in p ? {phone: ''} : {})};
     const shownOrg = o => can.contacts || !o ? o : {...o, contactEmail: '', groupContact: /@|\d{3}\D?\d{4}/.test(o.groupContact || '') ? '' : o.groupContact};
+    const ORG_CONTACT_FIELDS = ['contactEmail', 'phone', 'groupContact'];
+    const noList = v => v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'conflictList').map(([k, x]) => [k, x && typeof x === 'object' && !Array.isArray(x) ? noList(x) : x])) : v;
     const logExport = (kind, title, n) => q(env, 'INSERT INTO crm_exports VALUES(?,?,?,?,?,?,?)', uid(), now(), me.email, clean(me.name, 120), kind, clean(title, 120), n).run();
     const G = req.method === 'GET', P = req.method === 'POST';
 
-    if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, sheetExport: !!(env.CRM_EXPORT_SHEET_ID && (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY)), pipedriveImport: await setting(env, 'pipedrive-import', null), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
-      lastRun: await setting(env, 'last-run', null), storesImport: await setting(env, 'stores-import', null), ordersImport: await setting(env, 'orders-import', null), ordersSync: await setting(env, 'orders-sync', null), bigQuery: !!(env.GOOGLE_SA_KEY || env.VMI_PLAN_SERVICE_ACCOUNT), peopleImport: await setting(env, 'people-import', null)});
+    if (path === 'me') return json({staff: me, pipelines: PIPELINES.map(p => ({key: p.key, name: p.name, market: p.market, blocks: !!p.blocks, stages: p.stages.map(([key, name, , fl = {}]) => ({key, name, won: !!fl.won, lost: !!fl.lost, rot: fl.rot || 0}))})), stages: STAGES.map(([key, name, , fl]) => ({key, name, pipeline: fl.pipeline})), labels: DEAL_LABELS, finalized: FINALIZED, activityTypes: ACTIVITY_TYPES, activityNames: ACTIVITY_NAMES, outcomes: ACTIVITY_OUTCOMES, pipedriveApi: !!env.PIPEDRIVE_API_TOKEN, sheetExport: !!(env.CRM_EXPORT_SHEET_ID && (env.VMI_PLAN_SERVICE_ACCOUNT || env.GOOGLE_SA_KEY)), pipedriveImport: noList(await setting(env, 'pipedrive-import', null)), lostReasons: LOST_REASONS, today: today(), mode: env.RETURNS_MODE === 'preview' ? 'preview' : 'live',
+      lastRun: await setting(env, 'last-run', null), storesImport: noList(await setting(env, 'stores-import', null)), ordersImport: await setting(env, 'orders-import', null), ordersSync: await setting(env, 'orders-sync', null), bigQuery: !!(env.GOOGLE_SA_KEY || env.VMI_PLAN_SERVICE_ACCOUNT), peopleImport: noList(await setting(env, 'people-import', null))});
     if (path === 'demo-seed' && P) { if (env.RETURNS_MODE !== 'preview') fail('Not found.', 404); await demoSeed(env, me); return json({ok: true}); }
     if (path === 'people' && G) {
       const people = Object.entries(await staffDirectory(env)).map(([email, m]) => ({email, name: m.name || email, roles: rolesOf(m)}));
@@ -642,8 +693,8 @@ export async function handle(req, env) {
       for (const k of ['rep', 'cadence', 'vmiStatus', 'vmiWeek', 'vmiSpecialist', 'vmiConfidence', 'sharedRole', 'contact', 'contactEmail', 'groupContact', 'phone', 'notes', 'segment', 'address', 'city', 'county', 'territory', 'route', 'license', 'ubi', 'tribal', 'monthAdded', 'returnsException', 'storeClass']) if (k in b) o[k] = clean(b[k], k === 'notes' ? 4000 : 200);
       if ('growth' in b) o.growth = !!b.growth; if ('closed' in b) o.closed = !!b.closed;
       if ('aliases' in b) o.aliases = (Array.isArray(b.aliases) ? b.aliases : String(b.aliases).split(',')).map(a => clean(a, 200)).filter(Boolean).slice(0, 10);
-      const hist = historyRows(env, 'org', o.id, me.name, before, o);
-      if (hist.length) o.appEdited = {at: now(), by: me.name};
+      const hist = historyRows(env, 'org', o.id, me.name, before, o), ch = changedKeys(before, o);
+      if (ch.length) o.appEdited = editMark(before, me.name, ch);
       const {id, name, kind, ...data} = o;
       await env.RETURNS_DB.batch([q(env, 'UPDATE crm_orgs SET data=?,updated=? WHERE id=?', JSON.stringify(data), now(), id), ...hist]);
       if ('aliases' in b) await matchOrders(env);
@@ -651,12 +702,15 @@ export async function handle(req, env) {
     }
     if (path === 'history' && G) {
       const kind = url.searchParams.get('kind') === 'person' ? 'person' : 'org';
-      return json({history: (await q(env, 'SELECT at,who,field,before,after FROM crm_history WHERE kind=? AND record_id=? ORDER BY at DESC LIMIT 300', kind, clean(url.searchParams.get('id'), 40)).all()).results});
+      if (kind === 'person' && !can.contacts) fail('Contact history is for Sales, Managers, Admins and VMI specialists.', 403);
+      const rows = (await q(env, 'SELECT at,who,field,before,after FROM crm_history WHERE kind=? AND record_id=? ORDER BY at DESC LIMIT 300', kind, clean(url.searchParams.get('id'), 40)).all()).results;
+      return json({history: can.contacts ? rows : rows.map(h => ORG_CONTACT_FIELDS.includes(h.field) ? {...h, before: '', after: ''} : h)});
     }
     if (path === 'settings/imports' && G) {
       const off = await setting(env, 'imports-off', {}), pd = await setting(env, 'pipedrive-import', {});
       const last = {stores: await setting(env, 'stores-import', null), people: await setting(env, 'people-import', null), pipedrive: pd.deals || null};
-      return json({imports: Object.fromEntries(Object.keys(IMPORT_KINDS).map(k => [k, {name: IMPORT_KINDS[k], off: !!off[k], at: last[k]?.at || null, by: last[k]?.by || null, conflicts: last[k]?.conflicts || 0, conflictList: can.admin ? (last[k]?.conflictList || []) : []}]))});
+      const rv = await reviewed(env);
+      return json({imports: Object.fromEntries(Object.keys(IMPORT_KINDS).map(k => [k, {name: IMPORT_KINDS[k], off: !!off[k], firstReview: !rv[k], at: last[k]?.at || null, by: last[k]?.by || null, conflicts: last[k]?.conflicts || 0, conflictList: can.admin ? (last[k]?.conflictList || []) : []}]))});
     }
     if (path === 'settings/imports' && P) {
       need('admin'); const b = await body(); if (!IMPORT_KINDS[b.kind]) fail('Unknown import.');
@@ -665,7 +719,7 @@ export async function handle(req, env) {
     }
     if ((path === 'orgs/preview' || path === 'orgs/import') && P) { need('admin'); return json(await importStores(env, me, await body(), path === 'orgs/import')); }
     if (path === 'orders/import' && P) { need('admin'); return json(await importOrders(env, me, await body())); }
-    if (path === 'orders/sync' && P) { const b = await body(); if (!b.auto) need('admin'); return json(await syncOrders(env, me, {auto: !!b.auto, days: b.auto ? null : b.days})); }
+    if (path === 'orders/sync' && P) { const b = await body(); if (!b.auto || b.force) need('admin'); return json(await syncOrders(env, me, {auto: !!b.auto && !b.force, force: !!b.force, days: b.auto ? null : b.days})); }
     if (path === 'orders/unmatched' && G) return json(await matchOrders(env));
 
     /* lead engine */
@@ -750,7 +804,7 @@ export async function handle(req, env) {
         if (b.status === 'lost' && !d.lostReason) fail('Choose a lost reason.');
         d.status = b.status; d.closedAt = b.status === 'open' ? null : now(); d.closedBy = me.name; notes.push(b.status === 'open' ? 'Reopened.' : b.status === 'won' ? 'Marked won.' : `Marked lost: ${d.lostReason}.`);
       }
-      d.appEdited = {at: now(), by: me.name};
+      d.appEdited = editMark(d, me.name, ['stage', 'status', 'value', 'owner'].filter(k => k in b));
       await saveDeal(env, d);
       for (const n of notes) await event(env, d.id, me.name, 'change', n);
       if (clean(b.note)) await event(env, d.id, me.name, 'note', clean(b.note, 2000));
@@ -800,8 +854,8 @@ export async function handle(req, env) {
       if ('phones' in b) p.phones = (Array.isArray(b.phones) ? b.phones : String(b.phones).split(/[,;]+/)).map(x => clean(x, 40)).filter(Boolean).slice(0, 6);
       if ('leadBuyer' in b) p.leadBuyer = !!b.leadBuyer;
       if ('archived' in b) p.archived = !!b.archived;
-      const hist = b.id ? historyRows(env, 'person', p.id, me.name, before, p) : [];
-      if (hist.length) p.appEdited = {at, by: me.name};
+      const hist = b.id ? historyRows(env, 'person', p.id, me.name, before, p) : [], ch = b.id ? changedKeys(before, p) : [];
+      if (ch.length) p.appEdited = editMark(before, me.name, ch);
       const {id, key, name, orgId, created, _updated, ...data} = p;
       if (b.id) await env.RETURNS_DB.batch([q(env, 'UPDATE crm_people SET name=?,org_id=?,data=?,updated=? WHERE id=?', name, orgId, JSON.stringify(data), at, id), ...hist]);
       else await q(env, 'INSERT INTO crm_people VALUES(?,?,?,?,?,?,?)', id, key, name, orgId, JSON.stringify(data), at, at).run();

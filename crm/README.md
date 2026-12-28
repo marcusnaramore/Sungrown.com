@@ -203,3 +203,17 @@ per rep. Rule-based; an AI version can come later.
   else gets names and roles. CSV and Google Sheets exports are for Sales, Managers and Admins, go through the server and
   are logged (`crm_exports`, Organizations → Import → Export log).
 - **Help** tab, a **Tools** menu linking the other staff tools, and `/crm/*` page protections in `public/_headers`.
+
+### Retest fixes (R1 to R5, Dec 27)
+- **R1:** the first store, people or Pipedrive import after this update can't tell older app edits from file values, so it
+  overwrites nothing in an existing record: every difference, blanks included, is listed with a tick box ("Use file", or
+  all). Unticked values are kept and that record is protected from then on. For deals, only deals with a person-made
+  change in their history are held back; on that first Pipedrive import, activities already here are left as they are.
+  `import-reviewed` (crm_settings) records each kind's first reviewed import.
+- **R2:** contact history is only for `CONTACT_ROLES`; others see store history with email and phone values blanked, and
+  `me` never carries import conflict lists.
+- **R3:** an orders sync that would remove more than 5% of the window's orders (at least 10) stops and changes nothing;
+  Managers and Admins can choose *Sync anyway*. A stopped or failed sync doesn't count as the day's sync.
+- **R4:** the automatic sync waits until 7:15 AM Pacific. A *Sync now* before then works but doesn't count as the day's.
+- **R5:** `appEdited.fields` records which fields a person changed; a field they cleared or unticked is never refilled
+  by an import, only listed.
