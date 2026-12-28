@@ -32,3 +32,10 @@ export function weeksOf(q) {
 }
 // The last Sunday whose week is completely over, given today and how far the data runs.
 export const lastSunday = iso => addDays(mondayOf(iso), -1);
+
+// How a number stands against its goal, judged on the whole percentage people see: 100+ on track, 90 to 99 close, below that off track.
+export const standing = p => { const n = Math.round(p * 100); return n >= 100 ? 'on' : n >= 90 ? 'close' : 'off'; };
+export const STANDING = {on: 'On track', close: 'Close', off: 'Off track'};
+
+// The other staff tools, for the Tools menu. Each tool still checks what you may do there.
+export const toolsFor = me => [['/crm/', 'CRM'], ['/vmi/team/', 'VMI'], ['/support/team/', 'Customer service'], ['/academy/', 'Academy'], ...(me.admin ? [['/admin/users/', 'Users']] : [])];

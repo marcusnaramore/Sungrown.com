@@ -109,3 +109,17 @@ test('Level 10 access opens the leadership meeting but never cash, labor or prof
   assert.equal((await call('marketing', 'history?k=' + k('LD.cash'))).status, 404); assert.equal((await save('marketing', k('LD.cash'), 1)).status, 403); assert.equal((await save('marketing', k('LD.kg'), 41)).status, 200); assert.equal((await save('marketing', 'goal/2026Q4/LD.kg', 1)).status, 403); assert.equal((await save('marketing', 'nrock/2027Q1/LD.xrock2', {b: 'LD', o: 'Riley · Marketing', n: 'x', m: 'LD.cash', t: 5, s: 'sent'})).status, 403); assert.equal((await save('marketing', who, 2)).status, 403);
   await save('lead', who, 2); assert.equal((await call('marketing', 'state')).state[k('LD.xpayroll')], 987654);
 });
+
+test('status: 100% is on track, 90 to 99% is close, below that is off track, judged on the percentage shown', async () => {
+  const {standing, STANDING} = await import('../public/performance/weeks.js');
+  assert.deepEqual([1.2, 1, 0.98, 0.9, 0.89, 0].map(standing), ['on', 'on', 'close', 'close', 'off', 'off']);
+  assert.deepEqual([0.996, 0.994, 0.896, 0.894].map(standing), ['on', 'close', 'close', 'off'], 'a number shown as 100% or 90% is judged as 100% or 90%');
+  assert.deepEqual(STANDING, {on: 'On track', close: 'Close', off: 'Off track'});
+  const js = await readFile('public/performance/performance.js', 'utf8'); assert.ok(!/>= 1 \? '(on|On track)'/.test(js), 'the page has no second copy of the rule');
+});
+
+test('the Tools menu reaches every staff tool, and Users only for Admins', async () => {
+  const {toolsFor} = await import('../public/performance/weeks.js'), {access} = await import('node:fs/promises');
+  const all = toolsFor({admin: true}).map(t => t[0]); for (const p of ['/crm/', '/vmi/team/', '/support/team/', '/academy/', '/admin/users/']) assert.ok(all.includes(p), p);
+  assert.ok(!toolsFor({admin: false}).some(t => t[0] === '/admin/users/')); for (const p of all) await access(`public${p}index.html`);
+});

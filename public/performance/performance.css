@@ -1,5 +1,5 @@
 /* Performance (/performance/). Follows STYLE.md; the wide weekly table is the one place this tool needs its own rules. */
-:root{color-scheme:light dark;--char:#2B3438;--char2:#364247;--orange:#F0962E;--paper:light-dark(#FBFAF6,#171C1E);--card:light-dark(#fff,#20272A);--hi:light-dark(#F3F1EA,#252D30);--ink:light-dark(#17201B,#F1F0EA);--body:light-dark(#4A554E,#C4CCC8);--meta:light-dark(#5B665F,#A3ADA8);--line:light-dark(#DDE1E2,#3A4448);--ok:light-dark(#1E6B44,#7FCB9F);--red:light-dark(#A8322A,#F0958C);--rust:light-dark(#9A5410,#F0B06A);--bar:light-dark(#2B3438,#C9D1D4)}
+:root{color-scheme:light dark;--char:#2B3438;--char2:#364247;--orange:#F0962E;--paper:light-dark(#FBFAF6,#171C1E);--card:light-dark(#fff,#20272A);--hi:light-dark(#F3F1EA,#252D30);--ink:light-dark(#17201B,#F1F0EA);--body:light-dark(#4A554E,#C4CCC8);--meta:light-dark(#5B665F,#A3ADA8);--line:light-dark(#DDE1E2,#3A4448);--ok:light-dark(#1E6B44,#7FCB9F);--red:light-dark(#A8322A,#F0958C);--amber:light-dark(#8A5B00,#F2C14E);--rust:light-dark(#9A5410,#F0B06A);--bar:light-dark(#2B3438,#C9D1D4)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:'Space Grotesk',Inter,sans-serif;font-weight:700;letter-spacing:-.02em;line-height:1.1;margin:0}
@@ -72,3 +72,6 @@ dialog{border:0;border-radius:14px;background:var(--card);color:var(--ink);width
 .help{max-width:70ch;padding-block:26px 60px}.help h2{font-size:22px;margin:30px 0 8px}.help p,.help li{color:var(--body);margin-top:6px}.help ul{padding-left:20px;margin:0}
 .num{max-width:120px}.locked{font-weight:600;color:var(--rust)}
 @media(max-width:820px){header .wrap{gap:0 12px;padding-block:6px 0}header nav{order:3;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}header nav a{flex:none}.as span{max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+.close{color:var(--amber);font-weight:600}
+.tools-menu{position:relative}.tools-menu summary{cursor:pointer;min-height:44px;display:flex;align-items:center;padding:0 6px;font-size:13px;color:#D6DCDE;text-decoration:underline;list-style:none}.tools-menu summary::-webkit-details-marker{display:none}
+.tools-menu div{position:absolute;right:0;top:100%;z-index:15;min-width:180px;background:var(--char);border:1px solid var(--char2);border-radius:10px;padding:6px;box-shadow:0 8px 30px #0005}.as .tools-menu div a{display:flex;padding:0 12px;font-size:15px;text-decoration:none;border-radius:6px}.as .tools-menu div a:hover{background:var(--char2)}

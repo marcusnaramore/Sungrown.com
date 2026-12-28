@@ -14,7 +14,7 @@ This repository is public. Real names, goals and numbers live only in the databa
 ## How numbers work
 
 - **Weeks** run Monday to Sunday with ISO numbers. A week that crosses quarters is stored as two parts, each known by its first date (`public/performance/weeks.js`). Each quarter counts only its own days.
-- **Pace** = (so far / goal) / (days counted / days in the quarter), through the last finished Sunday that the data covers.
+- **Pace** = (so far / goal) / (days counted / days in the quarter), through the last finished Sunday that the data covers. 100% or more is on track, 90 to 99% is close (amber), lower is off track, judged on the percentage shown (`standing` in `weeks.js`).
 - **Measures** are automatic (`a`), typed (`t`) or one row divided by another (`r`). `last` means use the latest week instead of adding them up.
 - **Automatic numbers** (`auto.mjs`): three read-only queries, grouped by store, matched to the CRM store list (or the 5rd tab until that is loaded). Refreshed when someone opens the page and the last refresh is over 6 hours old. If a refresh fails, or finished weeks come back over 20% lower, the last good numbers stay and Settings says why.
 
