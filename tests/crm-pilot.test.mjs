@@ -348,3 +348,39 @@ test('R5: a field someone cleared or unticked stays that way, and the import lis
   assert.deepEqual(pr.conflicts.map(c => [c.field, c.app, c.file]), [['phones', '', '(206) 555-0100']]);
   assert.deepEqual((await t.crm('person?id=' + pid, undefined, rep)).body.person.phones, []);
 });
+
+/* ---------- Notes and the phone menu (Marcus, Dec 27) ---------- */
+
+test('notes are hidden from view-only people: activity notes, deal comments, store and contact notes, quotes in learnings and insights', async () => {
+  const t = setup(), lead = await t.login('lead'), rep = await t.login('rep'), other = await t.login('marketing'), vmi = await t.login('vmi');
+  await t.crm('orgs/import', {csv: STORES}, lead);
+  await t.crm('org', {id: 'WA - 1', notes: 'Buyer cell 206-555-0177'}, lead);
+  const recent = addDays(today(), -1);
+  await t.crm('pipedrive/import', {kind: 'deals', csv: `Deal - ID,Deal - Title,Deal - Value,Deal - Pipeline,Deal - Stage,Deal - Status,Deal - Owner,Deal - Organization,Deal - Organization ID,Deal - Update time,Deal - Deal created\n811,Alpha,1000,WA - Monthly Orders,1: Working This Week,open,Sam,Alpha Leaf - Fictional,1001,${recent},${recent}`}, lead);
+  const d = (await t.crm('deals?pipeline=wa-monthly', undefined, rep)).body.deals[0];
+  await t.crm('activity', {dealId: d.id, type: 'visit', done: true, note: 'Running low on stock of Elites; call Pat at 206-555-0177 to reorder.'}, rep);
+  await t.crm('deal', {id: d.id, _updated: d._updated, note: 'Pat prefers texts 206-555-0177'}, rep);
+  await t.crm('people/import', {csv: 'Person - ID,Person - Name,Person - Organization,Person - Organization ID\n2101,Pat Example,Alpha Leaf - Fictional,1001'}, lead);
+  const pid = (await t.crm('people/list', undefined, lead)).body.people[0].id;
+  await t.crm('person', {id: pid, notes: 'Cell 206-555-0177'}, rep);
+  await t.crm('activity', {personId: pid, type: 'call', done: true, note: 'Pat says call 206-555-0177'}, rep);
+  const views = async who => JSON.stringify([
+    await t.crm('deal?id=' + d.id, undefined, who), await t.crm('org?id=WA - 1', undefined, who), await t.crm('person?id=' + pid, undefined, who),
+    await t.crm('activities?owner=all&show=done', undefined, who), await t.crm('insights?rep=rep@demo.example', undefined, who), await t.crm('insights?rep=all', undefined, who),
+    await t.crm('history?kind=org&id=WA - 1', undefined, who)]);
+  for (const who of [rep, vmi, lead]) assert.ok((await views(who)).includes('555-0177'), 'notes visible');
+  const seen = await views(other);
+  assert.ok(!seen.includes('555-0177'), 'no notes for view only');
+  assert.ok(!seen.includes('Running low'), 'no note quotes for view only');
+  const deal = (await t.crm('deal?id=' + d.id, undefined, other)).body;
+  assert.equal(deal.activities.length, 1); assert.equal(deal.activities[0].type, 'visit'); // the activity itself still shows
+  assert.ok((await t.crm('org?id=WA - 1', undefined, other)).body.notes.learnings.some(l => l.topic === 'stock')); // topic and count, no quote
+});
+
+test('phone: the CRM menu is one scrolling line, with the market switch first', async () => {
+  const css = await readFile(new URL('../public/crm/crm.css', import.meta.url), 'utf8');
+  const m = css.match(/@media\s*\(max-width:\s*820px\)\s*\{([\s\S]*?)\}\s*\}/g) || [];
+  const rules = m.join('\n');
+  assert.match(rules, /\.top nav\{[^}]*flex-wrap:nowrap/); assert.match(rules, /\.top nav\{[^}]*overflow-x:auto/);
+  assert.match(rules, /\.top nav\{[^}]*width:100%/); assert.match(rules, /\.top nav \.mkt\{[^}]*order:-1/);
+});

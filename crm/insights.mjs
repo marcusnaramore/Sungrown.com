@@ -172,20 +172,20 @@ export function repInsights({acts, orders, won = [], weekStart, weekType = 'fiel
   const wins = [];
   if (weekOrders.length) wins.push({text: `${weekOrders.length} orders from your stores, ${usd(orderTotal)}`, detail: Object.entries(byStore).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([n, v]) => `${n} ${usd(v)}`).join(' · ')});
   if (won.length) wins.push({text: `${won.length} deal${won.length > 1 ? 's' : ''} approved, ${usd(won.reduce((t, d) => t + (d.value || 0), 0))}`, detail: won.slice(0, 3).map(d => d.orgName || d.title).join(' · ')});
-  for (const k of ['sellthrough', 'feedback']) for (const q of topicQuotes(weekDone, k).slice(0, 2)) wins.push({text: topicByKey[k].label, detail: `${q.org ? q.org + ': ' : ''}"${q.text}"`, orgId: q.orgId});
+  for (const k of ['sellthrough', 'feedback']) for (const q of topicQuotes(weekDone, k).slice(0, 2)) wins.push({text: topicByKey[k].label, detail: `${q.org ? q.org + ': ' : ''}"${q.text}"`, orgId: q.orgId, quote: true});
   for (const k of Object.keys(counts)) if (counts[k] >= targets[k]) wins.push({text: `Hit the ${k === 'visit' ? 'store visit' : k} target (${counts[k]} of ${targets[k]})`});
 
   const followUps = [];
   const overdue = acts.filter(a => !a.done && a.due && a.due < asOf).sort((a, b) => a.due.localeCompare(b.due));
   if (overdue.length) followUps.push({text: `${overdue.length} overdue activit${overdue.length > 1 ? 'ies' : 'y'}`, detail: overdue.slice(0, 4).map(a => `${a.subject} (${a.due})`).join(' · ')});
-  for (const q of topicQuotes(weekDone, 'followup').slice(0, 4)) followUps.push({text: q.org || 'Follow-up promised', detail: `"${q.text}"`, orgId: q.orgId});
+  for (const q of topicQuotes(weekDone, 'followup').slice(0, 4)) followUps.push({text: q.org || 'Follow-up promised', detail: `"${q.text}"`, orgId: q.orgId, quote: true});
   const sampleDrops = acts.filter(a => a.done && a.type === 'sample' && a.orgId && when(a) <= addDays(asOf, -5) && when(a) >= addDays(asOf, -28));
   const touchedAfter = (orgId, d) => acts.some(a => a.orgId === orgId && a.type !== 'sample' && when(a) > d);
   const coldSamples = sampleDrops.filter(a => !touchedAfter(a.orgId, when(a)));
   if (coldSamples.length) followUps.push({text: `${coldSamples.length} sample drop${coldSamples.length > 1 ? 's' : ''} with no follow-up yet`, detail: [...new Set(coldSamples.map(a => a.orgName || a.subject))].slice(0, 4).join(' · ')});
 
   const problems = [];
-  for (const k of ['stock', 'quality', 'price', 'budget', 'competition']) for (const q of topicQuotes(weekDone, k).slice(0, k === 'stock' ? 2 : 1)) problems.push({text: topicByKey[k].label, detail: `${q.org ? q.org + ': ' : ''}"${q.text}"`, orgId: q.orgId});
+  for (const k of ['stock', 'quality', 'price', 'budget', 'competition']) for (const q of topicQuotes(weekDone, k).slice(0, k === 'stock' ? 2 : 1)) problems.push({text: topicByKey[k].label, detail: `${q.org ? q.org + ': ' : ''}"${q.text}"`, orgId: q.orgId, quote: true});
   const dec = stores.filter(s => s.trend === 'declining' && s.rp90 > 0).sort((a, b) => (b.rp90 - b.r90) - (a.rp90 - a.r90)).slice(0, 3);
   if (dec.length) problems.push({text: 'Biggest declines in your book', detail: dec.map(s => `${s.name} ${usd(s.rp90)} to ${usd(s.r90)}`).join(' · ')});
   const lastTouch = new Map(); for (const a of acts) if (a.orgId && a.done) { const d = when(a); if (!lastTouch.has(a.orgId) || d > lastTouch.get(a.orgId)) lastTouch.set(a.orgId, d); }

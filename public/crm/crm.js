@@ -707,7 +707,7 @@ function helpView() {
     <ul class="feed"><li><b>Orders</b>: WA orders come from BigQuery (Cultivera's Order Summary) once a day, when someone first opens the CRM. Each sync replaces the last 120 days, so changed and deleted orders are corrected. Cancelled orders never count. NJ orders are uploaded.</li>
     <li><b>Stores and contacts</b>: edited here. Once you change a store, contact or deal here, an import can only fill blanks; anything it disagrees with is listed for a Manager to check. Each store and contact has an <b>Edit history</b>.</li></ul>
     <h2>Who can do what</h2>
-    <ul class="feed"><li><b>Sales</b>: work deals, log activities, edit contacts, export.</li><li><b>Managers and Admins</b>: also edit stores, run imports and the lead engine, and see the export log.</li><li><b>VMI specialists</b>: see everything including buyer emails and phones; no editing or exports.</li><li><b>Everyone else</b> (view only, other teams): see the CRM without buyer emails or phones.</li></ul>
+    <ul class="feed"><li><b>Sales</b>: work deals, log activities, edit contacts, export.</li><li><b>Managers and Admins</b>: also edit stores, run imports and the lead engine, and see the export log.</li><li><b>VMI specialists</b>: see everything including buyer emails and phones; no editing or exports.</li><li><b>Everyone else</b> (view only, other teams): see the CRM without buyer emails, phones or notes.</li></ul>
     <p class="meta">You are: ${esc(me.name)} · ${can.admin ? 'Manager / Admin' : can.work ? 'Sales' : can.contacts ? 'VMI specialist' : 'view only'}.</p>
   </div></div>`;
 }

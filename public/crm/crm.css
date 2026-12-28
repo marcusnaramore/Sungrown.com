@@ -149,3 +149,12 @@ details.tools>div a{padding:8px 10px;color:#1d2125;text-decoration:none;border-r
 details.tools>div a:hover{background:#f4f1ea}
 .notice-inline{background:#fff4e6;border:1px solid #f3d2a6;border-radius:8px;padding:10px 12px;margin:10px 0}
 table.conflicts td:first-child,table.conflicts th:first-child{width:7em}
+/* Phone: the menu is one line that scrolls sideways, with the NJ / WA / All switch first (like Performance's) */
+@media (max-width: 820px) {
+  .top .top-in{gap:0 12px;min-height:0;padding-top:8px;padding-bottom:0}
+  .top nav{order:3;width:100%;margin-left:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch;padding-bottom:6px}
+  .top nav::-webkit-scrollbar{display:none}
+  .top nav a{flex:none;padding:10px 11px}
+  .top nav .mkt{order:-1;flex:none;margin:0 6px 0 0;align-self:center}
+  .top .who{margin-left:auto}
+}

@@ -664,9 +664,14 @@ export async function handle(req, env) {
     const me = {email: s.email, name: s.name || s.email, roles, csrf: s.csrf, can};
     const need = k => { if (!can[k]) fail(k === 'admin' ? 'Only Managers and Admins can do this.' : k === 'export' ? 'Exports are for Sales, Managers and Admins.' : 'View only: ask an Admin to add you to the Sales Team on the Users page.', 403); };
     // Strip buyer emails and phones for anyone outside CONTACT_ROLES (server-side, not just hidden on the page).
-    const shown = p => can.contacts || !p ? p : {...p, ...('emails' in p ? {emails: []} : {}), ...('phones' in p ? {phones: []} : {}), ...('email' in p ? {email: ''} : {}), ...('phone' in p ? {phone: ''} : {})};
-    const shownOrg = o => can.contacts || !o ? o : {...o, contactEmail: '', groupContact: /@|\d{3}\D?\d{4}/.test(o.groupContact || '') ? '' : o.groupContact};
-    const ORG_CONTACT_FIELDS = ['contactEmail', 'phone', 'groupContact'];
+    // Notes go too (Marcus, Dec 27): reps type phone numbers and emails into them. Activities still show, without notes.
+    const shown = p => can.contacts || !p ? p : {...p, ...('emails' in p ? {emails: []} : {}), ...('phones' in p ? {phones: []} : {}), ...('email' in p ? {email: ''} : {}), ...('phone' in p ? {phone: ''} : {}), ...('notes' in p ? {notes: ''} : {})};
+    const shownOrg = o => can.contacts || !o ? o : {...o, contactEmail: '', notes: '', groupContact: /@|\d{3}\D?\d{4}/.test(o.groupContact || '') ? '' : o.groupContact};
+    const actOut = a => can.contacts || !a ? a : {...a, note: ''};
+    const histOut = list => can.contacts ? list : list.filter(h => h.kind !== 'note').map(h => h.kind === 'activity' ? {...h, text: String(h.text).split(' — ')[0]} : h);
+    const learnOut = n => can.contacts || !n ? n : {...n, learnings: (n.learnings || []).map(l => ({...l, quote: '', who: '', date: ''}))};
+    const insOut = r => { if (can.contacts) return r; const strip = list => (list || []).map(x => x.quote ? {...x, detail: ''} : x); return {...r, wins: strip(r.wins), followUps: strip(r.followUps), problems: strip(r.problems), topics: (r.topics || []).map(l => ({...l, quote: '', who: '', date: ''}))}; };
+    const ORG_CONTACT_FIELDS = ['contactEmail', 'phone', 'groupContact', 'notes'];
     const noList = v => v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'conflictList').map(([k, x]) => [k, x && typeof x === 'object' && !Array.isArray(x) ? noList(x) : x])) : v;
     const logExport = (kind, title, n) => q(env, 'INSERT INTO crm_exports VALUES(?,?,?,?,?,?,?)', uid(), now(), me.email, clean(me.name, 120), kind, clean(title, 120), n).run();
     const G = req.method === 'GET', P = req.method === 'POST';
@@ -685,7 +690,7 @@ export async function handle(req, env) {
       const last = new Map((await q(env, `SELECT org_id,MAX(date) d,COUNT(*) n FROM crm_orders WHERE org_id IS NOT NULL AND ${LIVE} GROUP BY org_id`).all()).results.map(r => [r.org_id, r]));
       return json({orgs: orgs.map(o => ({id: o.id, name: o.name, kind: o.kind, market: o.market, rep: o.rep, segment: o.segment, parentName: o.rollsUp ? o.parentName : '', cadence: o.cadence, vmiStatus: o.vmiStatus, vmiWeek: o.vmiWeek, growth: o.growth, city: o.city, county: o.county, territory: o.territory, route: o.route, storeClass: classOf(o), tier: tierOf(o), vmi: isVmiOrg(o), closed: !!o.closed, lastOrder: last.get(o.id)?.d || null, orders: last.get(o.id)?.n || 0}))});
     }
-    if (path === 'org' && G) { const o = await orgDetail(env, clean(url.searchParams.get('id'), 40)); return json({...o, org: shownOrg(o.org), people: o.people.map(shown)}); }
+    if (path === 'org' && G) { const o = await orgDetail(env, clean(url.searchParams.get('id'), 40)); return json({...o, org: shownOrg(o.org), people: o.people.map(shown), activities: o.activities.map(actOut), notes: learnOut(o.notes)}); }
     if (path === 'org' && P) {
       need('admin'); const b = await body();
       const r = await q(env, 'SELECT * FROM crm_orgs WHERE id=?', clean(b.id, 40)).first(); if (!r) fail('Organization not found.', 404);
@@ -761,7 +766,7 @@ export async function handle(req, env) {
       const people = d.orgId ? (await q(env, "SELECT * FROM crm_people WHERE org_id=? OR org_id IN (SELECT id FROM crm_orgs WHERE name=(SELECT json_extract(data,'$.parentName') FROM crm_orgs WHERE id=?)) ORDER BY name", d.orgId, d.orgId).all()).results.map(personRow).filter(p => !p.archived).map(p => ({id: p.id, name: p.name, role: p.role, email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer})) : [];
       const og = d.orgId ? await q(env, "SELECT name,kind,json_extract(data,'$.parentName') parent FROM crm_orgs WHERE id=?", d.orgId).first() : null;
       const group = !og ? '' : og.kind === 'parent' ? og.name : (og.parent || '');
-      return json({deal: {...dealView(d), group}, activities: acts, history: hist, orders, people: people.map(shown)});
+      return json({deal: {...dealView(d), group}, activities: acts.map(actOut), history: histOut(hist), orders, people: people.map(shown)});
     }
     if (path === 'deal' && P) {
       need('work'); const b = await body();
@@ -839,7 +844,7 @@ export async function handle(req, env) {
       const rows = (await q(env, 'SELECT * FROM crm_people ORDER BY name').all()).results.map(personRow);
       return json({people: rows.map(p => ({id: p.id, name: p.name, orgId: p.orgId, orgName: orgs.get(p.orgId) || '', market: mkts.get(p.orgId) || '', company: p.company || '', role: p.role || '', email: (p.emails || [])[0] || '', phone: (p.phones || [])[0] || '', leadBuyer: !!p.leadBuyer, archived: !!p.archived, pipedriveId: p.pipedriveId || ''})).map(shown)});
     }
-    if (path === 'person' && G) { const pd = await personDetail(env, clean(url.searchParams.get('id'), 40)); return json({...pd, person: shown(pd.person)}); }
+    if (path === 'person' && G) { const pd = await personDetail(env, clean(url.searchParams.get('id'), 40)); return json({...pd, person: shown(pd.person), activities: pd.activities.map(actOut)}); }
     if (path === 'person' && P) {
       need('work'); const b = await body(), at = now();
       let p;
@@ -898,9 +903,9 @@ export async function handle(req, env) {
       const types = await setting(env, 'planner-weeks', {});
       const one = r => repInsights({acts: actsOf(r.email), orders: ordersOf(book(r.name)), won: won.filter(d => d.owner === r.email), weekStart: week, weekType: types[r.email + '|' + week] || 'field', team, asOf, stores: book(r.name)});
       const who = url.searchParams.get('rep') || me.email;
-      if (who === 'all') return json({week, team, reps: reps.map(r => ({...r, ...one(r)})).filter(r => r.counts.call + r.counts.visit + r.counts.meeting + r.counts.sample > 0 || book(r.name).length)});
+      if (who === 'all') return json({week, team, reps: reps.map(r => ({...r, ...insOut(one(r))})).filter(r => r.counts.call + r.counts.visit + r.counts.meeting + r.counts.sample > 0 || book(r.name).length)});
       const r = reps.find(x => x.email === who) || {email: who, name: await repNameFor(env, who)};
-      return json({week, team, rep: r.email, repName: r.name, ...one(r)});
+      return json({week, team, rep: r.email, repName: r.name, ...insOut(one(r))});
     }
 
     /* activities */
@@ -909,7 +914,7 @@ export async function handle(req, env) {
       const rows = (await q(env, mode === 'done' ? 'SELECT * FROM crm_activities WHERE (owner=? OR ?=\'all\') AND done=1 ORDER BY due DESC LIMIT 300' : 'SELECT * FROM crm_activities WHERE (owner=? OR ?=\'all\') AND done=0 ORDER BY due LIMIT 500', owner, owner).all()).results.map(activityRow);
       const dealIds = [...new Set(rows.map(a => a.dealId).filter(Boolean))];
       const titles = {}; for (let i = 0; i < dealIds.length; i += 90) { const part = dealIds.slice(i, i + 90); for (const r of (await q(env, `SELECT id,data FROM crm_deals WHERE id IN (${part.map(() => '?').join(',')})`, ...part).all()).results) titles[r.id] = JSON.parse(r.data).title; }
-      return json({activities: rows.map(a => ({...a, dealTitle: titles[a.dealId] || ''}))});
+      return json({activities: rows.map(a => actOut({...a, dealTitle: titles[a.dealId] || ''}))});
     }
     if (path === 'activity' && P) {
       need('work'); const b = await body();

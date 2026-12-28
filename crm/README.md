@@ -217,3 +217,7 @@ per rep. Rule-based; an AI version can come later.
 - **R4:** the automatic sync waits until 7:15 AM Pacific. A *Sync now* before then works but doesn't count as the day's.
 - **R5:** `appEdited.fields` records which fields a person changed; a field they cleared or unticked is never refilled
   by an import, only listed.
+- **Notes (Marcus, Dec 27):** activity notes, deal comments, store and contact notes, and the quotes in key learnings and
+  rep insights go only to `CONTACT_ROLES`, because reps type phone numbers and emails into them. Others still see the
+  activities, topics and counts.
+- **Phone menu:** under 820px wide the CRM menu is one line that scrolls sideways, with the NJ / WA / All switch first.
