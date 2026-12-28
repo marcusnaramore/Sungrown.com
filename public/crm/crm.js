@@ -6,6 +6,9 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const usd = n => '$' + Math.round(Number(n || 0)).toLocaleString('en-US');
 const label = iso => iso ? new Date(iso.slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-US', {month: 'short', day: 'numeric', timeZone: 'UTC'}) : '';
 const when = iso => iso ? new Date(iso).toLocaleString('en-US', {timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
+// Records edited in the app keep their values on import; these are the fields where the file said something else.
+const conflictTable = (list, total = list.length, what = 'record') => !total ? '' : `<p class="meta"><b>${total} conflict${total > 1 ? 's' : ''}</b>: ${what}s edited here keep the app value; the file only fills blanks. Change any of these by hand if the file is right.${total > list.length ? ` First ${list.length} shown.` : ''}</p><div class="scroll"><table class="stack"><thead><tr><th>Record</th><th>Field</th><th>Kept (app)</th><th>In the file</th></tr></thead><tbody>${list.map(c => `<tr><td data-l="Record">${esc(c.name)}${c.id && !/^[0-9a-f-]{30,}$/.test(c.id) ? ` <span class="meta">${esc(c.id)}</span>` : ''}</td><td data-l="Field">${esc(c.field)}</td><td data-l="Kept (app)">${esc(c.app)}</td><td data-l="In the file">${esc(c.file)}</td></tr>`).join('')}</tbody></table></div>`;
+const historyBlock = rows => `<details class="section"><summary><h2>Edit history</h2></summary>${rows.length ? `<ul class="feed">${rows.map(h => `<li><b>${esc(h.field)}</b>: ${esc(h.before || '(blank)')} → ${esc(h.after || '(blank)')}<span class="meta">${when(h.at)} · ${esc(h.who)}</span></li>`).join('')}</ul>` : '<p class="meta">No changes recorded yet. Edits made here and changes from imports are listed from Dec 27, 2026.</p>'}</details>`;
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const monday = iso => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 const tags = d => [d.type === 'Recovery' && '<span class="tag recover">Recover</span>', ...(d.labels || []).map(l => `<span class="tag ${l.toLowerCase()}">${esc(l)}</span>`), d.role && `<span class="tag">${esc(d.role)}</span>`, d.status === 'won' && '<span class="tag won">Won</span>', d.status === 'lost' && '<span class="tag lost">Lost</span>'].filter(Boolean).join('');
@@ -373,7 +376,7 @@ async function orgsView() {
     ${filterPanel(all, {search: 'Name, Sungrown ID, city or group', extra: `<div><label class="f" for="fclosed">Closed</label><select id="fclosed"><option value="">Hide closed</option><option value="1" ${dash.closed ? 'selected' : ''}>Show closed</option></select></div>`})}
     <div class="listbar"><p class="meta" id="ocount"></p>${exportBar('ox')}</div>
     <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>ID</th><th>Rep</th><th>Territory</th><th>Attributes</th><th class="n">Cadence</th><th>Last order</th><th class="n">Orders 90</th><th class="n">Revenue 90</th><th class="n">vs prior 90</th><th>Status</th></tr></thead><tbody id="olist"></tbody></table></div>
-    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID; notes and closed marks made here are kept.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
+    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><div id="iswitch"></div><div class="cols"><div><p class="meta">Store list (5rd tab). Matched by Sungrown ID. A store edited here keeps its values: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload 5rd CSV<input type="file" id="sf" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="ss">Read 5rd from Google</button></div><div id="sout"></div></div>
     <div><p class="meta">Orders (Cultivera Order Summary). Upserted by order number.</p><div class="actions"><label class="btn quiet">Upload orders CSV<input type="file" id="of" accept=".csv,text/csv" hidden></label><button class="btn quiet" id="os">Read orders from Google</button></div><div id="oout"></div></div></div>
     <h2 style="margin-top:18px">Pipedrive deals &amp; activities</h2><p class="meta">Brings in open deals plus deals closed or updated in the last 180 days, and open activities plus those due or done in the last 180 days (older history belongs in the BigQuery vault). Import organizations and people first so everything links up. Running it again updates what's already here; a lead-engine deal for the same store and week takes the Pipedrive deal's place instead of doubling.${meta.pipedriveImport ? ' Last: ' + ['deals', 'activities'].filter(k => meta.pipedriveImport[k]).map(k => `${k} ${when(meta.pipedriveImport[k].at)} (${meta.pipedriveImport[k].count}, ${esc(meta.pipedriveImport[k].source)})`).join(' · ') + '.' : ''}</p>
     <div class="actions"><label class="btn quiet">Upload deals CSV<input type="file" id="pdd" accept=".csv,text/csv" hidden></label><label class="btn quiet">Upload activities CSV<input type="file" id="pda" accept=".csv,text/csv" hidden></label>${meta.pipedriveApi ? '<button class="btn quiet" id="pdapid">Pull deals from Pipedrive</button><button class="btn quiet" id="pdapia">Pull activities from Pipedrive</button>' : '<span class="meta">Pulling straight from Pipedrive needs an API token (PIPEDRIVE_API_TOKEN).</span>'}</div><div id="pdout"></div></details>` : ''}`;
@@ -392,8 +395,8 @@ async function orgsView() {
   if (!me.can.admin) return;
   const stores = async body => {
     const p = await api('orgs/preview', body);
-    $('#sout').innerHTML = `<p class="meta">${p.count} rows (${p.stores} stores, ${p.parents} groups): ${p.added} new, ${p.changed} changed.</p>${p.problems.length ? `<ul class="problems">${p.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="sgo">Import ${p.count} rows</button>`;
-    $('#sgo').onclick = guard(async () => { await api('orgs/import', body); flash('Store list imported.'); meta = await api('me'); orgsView(); });
+    $('#sout').innerHTML = `<p class="meta">${p.count} rows (${p.stores} stores, ${p.parents} groups): ${p.added} new, ${p.changed} changed.</p>${conflictTable(p.conflicts, p.conflictCount, 'store')}${p.problems.length ? `<ul class="problems">${p.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="sgo">Import ${p.count} rows</button>`;
+    $('#sgo').onclick = guard(async () => { const r = await api('orgs/import', body); flash(`Store list imported${r.conflictCount ? `: ${r.conflictCount} conflicts kept the app value` : ''}.`); meta = await api('me'); orgsView(); });
   };
   const orders = async body => { const r = await api('orders/import', body); $('#oout').innerHTML = `<p class="meta">${r.count} orders imported, latest ${label(r.latest)}. ${r.unmatched.length ? r.unmatched.length + ' customer names not matched to a store (see Lead engine → Preview).' : 'All names matched.'}</p>`; meta = await api('me'); };
   $('#sf').onchange = guard(async e => stores({csv: await readFile(e.target.files[0])}));
@@ -408,6 +411,7 @@ async function orgsView() {
       ${(r.unlinkedNames || []).length ? `<p class="meta">Not on the store list (kept, but not linked): ${r.unlinkedNames.map(esc).join(', ')}.</p>` : ''}
       ${owners.length ? `<p class="meta">Owners not matched to a staff account (kept by name, shown in their deals): ${owners.map(([n, c]) => `${esc(n)} (${c})`).join(', ')}.</p>` : ''}
       ${stages.length ? `<ul class="problems">${stages.map(([k, c]) => `<li>${c} skipped: unknown board/stage ${esc(k)}</li>`).join('')}</ul>` : ''}
+      ${r.kind === 'deals' ? conflictTable(r.conflicts || [], r.conflictCount || 0, 'deal') : ''}
       ${r.problems.length ? `<ul class="problems">${r.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pdgo">Import ${r.count} ${r.kind}</button>`;
     // Sent in parts of 1,000 rows, one request each, so a big export stays inside Cloudflare's per-request limits.
     // Each part is safe to send again (deals and activities are keyed by their Pipedrive id).
@@ -427,6 +431,13 @@ async function orgsView() {
   $('#pda').onchange = guard(async e => pdrive({kind: 'activities', csv: await readFile(e.target.files[0])}));
   if ($('#pdapid')) $('#pdapid').onclick = guard(() => pdrive({kind: 'deals', source: 'api'}));
   if ($('#pdapia')) $('#pdapia').onclick = guard(() => pdrive({kind: 'activities', source: 'api'}));
+  importSwitches($('#iswitch'));
+}
+// At cutover each import is turned off, so nothing from the old sheets or Pipedrive can overwrite the CRM.
+async function importSwitches(el) {
+  const {imports} = await api('settings/imports');
+  el.innerHTML = `<p class="meta">Imports: ${Object.entries(imports).map(([k, v]) => `${esc(v.name)} <b>${v.off ? 'off' : 'on'}</b> <button class="btn quiet sm" data-imp="${k}" data-off="${v.off ? '' : '1'}">Turn ${v.off ? 'on' : 'off'}</button>`).join(' · ')}. Turn all three off at cutover, once the CRM is the source.</p>`;
+  el.querySelectorAll('[data-imp]').forEach(b => b.onclick = guard(async () => { await api('settings/imports', {kind: b.dataset.imp, off: !!b.dataset.off}); flash('Saved.'); importSwitches(el); }));
 }
 const ORG_FIELDS = [['rep', 'Rep'], ['cadence', 'Cadence (weeks)'], ['vmiStatus', 'VMI status (yes, auto, pause)'], ['vmiWeek', 'VMI week (Blue, Orange, Weekly or Both, 1–4)'], ['vmiSpecialist', 'VMI specialist'], ['vmiConfidence', 'VMI confidence'], ['sharedRole', 'Shared role (Point / Support)'], ['contact', 'Buyer contact'], ['contactEmail', 'Buyer email'], ['groupContact', 'Multi-store buyer'], ['phone', 'Store phone'], ['segment', 'Segment']];
 const STORE_FIELDS = [['address', 'Address'], ['city', 'City'], ['county', 'County'], ['territory', 'Territory'], ['route', 'Route'], ['license', 'License'], ['ubi', 'UBI'], ['tribal', 'Tribal'], ['monthAdded', 'Month added (YYYY MM)'], ['returnsException', 'Returns exception (days)'], ['storeClass', 'Class (used when there is no LCB revenue)']];
@@ -471,7 +482,7 @@ async function peopleView() {
     ${filterPanel(all, {search: 'Name, store, email or phone', extra: `<div><label class="f" for="ps">Show</label><select id="ps">${[['all', 'Everyone'], ['buyers', 'Lead buyers'], ['nolink', 'Not linked to a store'], ['archived', 'Archived']].map(([v, l]) => `<option value="${v}" ${st.show === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`})}
     <div class="listbar"><p class="meta" id="pcount"></p>${exportBar('px')}</div>
     <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Organization</th><th>Role</th><th>Rep</th><th>Territory</th><th>Email</th><th>Phone</th></tr></thead><tbody id="plist"></tbody></table></div>
-    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><p class="meta">Upload the Master Contacts sheet or a Pipedrive People export as a CSV. People are matched by Contact ID, Pipedrive ID or email, and linked to an organization by Pipedrive org ID or company name. Rows marked archived or merge are skipped; changes made here (lead buyer, notes, archived) are kept.</p><div class="actions"><label class="btn quiet">Upload people CSV<input type="file" id="pf" accept=".csv,text/csv" hidden></label></div><div id="pout"></div></details>` : ''}`;
+    ${me.can.admin ? `<details class="section imports"><summary><h2>Import</h2></summary><p class="meta">Upload the Master Contacts sheet or a Pipedrive People export as a CSV. People are matched by Contact ID, Pipedrive ID or email, and linked to an organization by Pipedrive org ID or company name. Rows marked archived or merge are skipped. A person edited here keeps their details: the file only fills blanks, and differences are listed before you import.</p><div class="actions"><label class="btn quiet">Upload people CSV<input type="file" id="pf" accept=".csv,text/csv" hidden></label></div><div id="pout"></div></details>` : ''}`;
   const draw = () => {
     const t = dash.q.toLowerCase(), sh = $('#ps').value; sessionStorage.setItem('crm-pshow', sh);
     shown = all.filter(x => (sh === 'archived' ? x.archived : !x.archived) && (sh !== 'buyers' || x.leadBuyer) && (sh !== 'nolink' || !x.orgId) && ((!dash.attrs.length && !dash.cad.length) || x.orgId) && matchStore(x) && (!t || [x.name, x.orgName, x.company, x.email, x.phone].join(' ').toLowerCase().includes(t)));
@@ -486,11 +497,12 @@ async function peopleView() {
   if ($('#padd')) $('#padd').onclick = guard(() => personPanel(null));
   if ($('#pf')) $('#pf').onchange = guard(async e => {
     const csv = await readFile(e.target.files[0]); const pv = await api('people/preview', {csv});
-    $('#pout').innerHTML = `<p class="meta">${pv.count} people: ${pv.added} new, ${pv.changed} already here; ${pv.linked} linked to an organization, ${pv.unlinked} not linked; ${pv.skipped || 0} archived rows skipped.</p>${pv.problems.length ? `<ul class="problems">${pv.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pgo">Import ${pv.count} people</button>`;
+    $('#pout').innerHTML = `<p class="meta">${pv.count} people: ${pv.added} new, ${pv.changed} already here; ${pv.linked} linked to an organization, ${pv.unlinked} not linked; ${pv.skipped || 0} archived rows skipped.</p>${conflictTable(pv.conflicts || [], pv.conflictCount || 0, 'person')}${pv.problems.length ? `<ul class="problems">${pv.problems.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}<button class="btn pri" id="pgo">Import ${pv.count} people</button>`;
     $('#pgo').onclick = guard(async () => { await api('people/import', {csv}); flash('People imported.'); meta = await api('me'); peopleView(); });
   });
 }
 async function personPanel(id, forOrg) {
+  const hist = id ? (await api('history?kind=person&id=' + id)).history : [];
   const data = id ? await api('person?id=' + id) : {person: {name: '', emails: [], phones: [], orgId: forOrg?.id || ''}, org: forOrg || null, activities: [], deals: []};
   const p = data.person, can = me.can.work, orgs = can ? await orgList() : [];
   const orgName = data.org ? data.org.name : '';
@@ -506,7 +518,7 @@ async function personPanel(id, forOrg) {
     <div class="actions"><button class="btn pri" id="psave">${id ? 'Save' : 'Add person'}</button></div>`
     : `<dl class="kv"><dt>Role</dt><dd>${esc(p.role || '')}</dd><dt>Email</dt><dd>${esc((p.emails || []).join(', '))}</dd><dt>Phone</dt><dd>${esc((p.phones || []).join(', '))}</dd></dl>${p.notes ? `<p>${esc(p.notes)}</p>` : ''}`}
     ${id ? `<h3>Open deals at this store</h3><ul class="feed">${data.deals.map(d => `<li><a href="#" data-deal="${d.id}">${esc(d.title)}</a> · ${usd(d.value)} <span class="meta">${esc(d.stageName)}</span></li>`).join('') || '<li class="meta">None.</li>'}</ul>
-    <h3>Activities with this person</h3><ul class="feed">${data.activities.map(a => `<li><b>${esc(actName(a.type))}</b>${a.outcome ? ' · ' + esc(a.outcome) : ''} · ${esc(a.subject)}${a.note ? '<br>' + esc(a.note) : ''}<span class="meta">${label(a.due)} · ${esc(a.ownerName || '')}</span></li>`).join('') || '<li class="meta">None yet.</li>'}</ul>` : ''}`);
+    <h3>Activities with this person</h3><ul class="feed">${data.activities.map(a => `<li><b>${esc(actName(a.type))}</b>${a.outcome ? ' · ' + esc(a.outcome) : ''} · ${esc(a.subject)}${a.note ? '<br>' + esc(a.note) : ''}<span class="meta">${label(a.due)} · ${esc(a.ownerName || '')}</span></li>`).join('') || '<li class="meta">None yet.</li>'}</ul>${historyBlock(hist)}` : ''}`);
   din.querySelectorAll('[data-org]').forEach(a => a.onclick = guard(e => { e.preventDefault(); orgPanel(a.dataset.org); }));
   din.querySelectorAll('[data-deal]').forEach(a => a.onclick = guard(e => { e.preventDefault(); dealPanel(a.dataset.deal); }));
   if (!can) return;
@@ -606,7 +618,7 @@ const TOPIC_TAG = {good: 'won', bad: 'lost', follow: 'recover', info: 'vmi'};
 async function storeView() {
   const id = decodeURIComponent(location.hash.split('/')[1] || '');
   if (!id) { location.hash = 'orgs'; return; }
-  const {org: o, members, orders, deals, activities, people: opeople = [], counts = {}, notes = {learnings: []}} = await api('org?id=' + encodeURIComponent(id));
+  const [{org: o, members, orders, deals, activities, people: opeople = [], counts = {}, notes = {learnings: []}}, {history = []}] = await Promise.all([api('org?id=' + encodeURIComponent(id)), api('history?kind=org&id=' + encodeURIComponent(id))]);
   const row = (k, l) => `<tr><td>${l}</td><td class="n">${(counts[k] || [0, 0])[0]}</td><td class="n">${(counts[k] || [0, 0])[1]}</td></tr>`;
   app.innerHTML = `<p class="meta"><a href="#orgs">Organizations</a> / ${esc(o.id)}</p>
     <div class="head"><div><h1>${esc(o.name)}</h1><p class="meta">${esc(o.kind === 'parent' ? 'Parent group' : o.rollsUp ? 'Store in ' + o.parentName : 'Store')}${o.market ? ' · ' + esc(o.market) : ''}${o.rep ? ' · ' + esc(o.rep) : ''}${o.route ? ' · ' + esc(o.route) : ''}${o.classNow ? ' · Class ' + esc(o.classNow) : ''}${o.segment ? ' · ' + esc(o.segment) : ''}</p></div>
@@ -621,7 +633,8 @@ async function storeView() {
       <div class="section"><h2>Deals</h2><ul class="feed">${deals.slice(0, 12).map(d => `<li><a href="#" data-deal="${d.id}">${esc(d.title)}</a> · ${usd(d.value)} <span class="meta">${esc(d.stageName)}${d.status !== 'open' ? ' · ' + esc(d.status) : ''}</span></li>`).join('') || '<li class="meta">No deals yet.</li>'}</ul></div>
     </div>
     <div class="section"><h2>Recent activities</h2><ul class="feed">${activities.slice(0, 25).map(a => `<li><b>${esc(actName(a.type))}</b>${a.outcome ? ' · ' + esc(a.outcome) : ''} · ${esc(a.subject)}${a.note ? '<br>' + esc(a.note) : ''}<span class="meta">${label(a.due)} · ${esc(a.ownerName || '')}</span></li>`).join('') || '<li class="meta">None yet.</li>'}</ul></div>
-    <div class="section"><h2>Orders</h2><div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Client</th><th>Order</th><th class="n">Total</th></tr></thead><tbody>${orders.map(r => `<tr><td data-l="Date" data-s="${esc(r.date)}">${label(r.date)}</td><td data-l="Client">${esc(r.client)}</td><td data-l="Order">#${esc(r.orderNo)}${r.status ? ' · ' + esc(r.status) : ''}</td><td data-l="Total" class="n">${usd(r.total)}</td></tr>`).join('') || '<tr><td colspan="4" class="meta">No orders matched to this store.</td></tr>'}</tbody></table></div></div>`;
+    <div class="section"><h2>Orders</h2><div class="scroll"><table class="stack"><thead><tr><th>Date</th><th>Client</th><th>Order</th><th class="n">Total</th></tr></thead><tbody>${orders.map(r => `<tr><td data-l="Date" data-s="${esc(r.date)}">${label(r.date)}</td><td data-l="Client">${esc(r.client)}</td><td data-l="Order">#${esc(r.orderNo)}${r.status ? ' · ' + esc(r.status) : ''}</td><td data-l="Total" class="n">${usd(r.total)}</td></tr>`).join('') || '<tr><td colspan="4" class="meta">No orders matched to this store.</td></tr>'}</tbody></table></div></div>
+    ${historyBlock(history)}`;
   $('#sedit').onclick = guard(() => orgPanel(o.id));
   app.querySelectorAll('[data-deal]').forEach(a => a.onclick = guard(e => { e.preventDefault(); dealPanel(a.dataset.deal); }));
   app.querySelectorAll('[data-person]').forEach(a => a.onclick = guard(e => { e.preventDefault(); personPanel(a.dataset.person); }));
