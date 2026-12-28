@@ -121,3 +121,23 @@ ol.learn{padding-left:20px;margin:6px 0}ol.learn li{margin:0 0 10px}
 .insights .feed b{text-transform:none}
 .insights .cols{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 28px}
 @media(max-width:900px){.insights .cols{grid-template-columns:1fr}}
+/* Phone-first deal panel and board (panel review item 3) */
+.quick{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0 10px}
+.quick .qbtn{min-height:48px;font-size:16px;font-weight:600;justify-content:center}
+.quick .qbtn.on{background:var(--orange);border-color:var(--orange);color:#fff}
+.qform{border:1px solid #e4e0d8;border-radius:10px;padding:12px;margin-bottom:12px;background:#fff}
+.qform .chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.qform .chip{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid #ddd;border-radius:999px;font-size:14px;cursor:pointer}
+.qform .chip:has(input:checked){border-color:var(--orange);background:#fff4e6}
+.qform textarea{min-height:72px}
+a.tap{display:inline-block;padding:6px 0;min-height:32px;color:inherit;text-decoration:underline;text-underline-offset:3px}
+a.tap.sms{margin-left:6px;padding:4px 10px;border:1px solid #ddd;border-radius:999px;text-decoration:none;font-size:13px}
+.feed.people li .meta{display:block}
+details.fold{margin:12px 0}
+details.fold>summary{cursor:pointer;list-style:revert}
+details.fold>summary h3{display:inline;margin:0}
+details.filterbox{margin:14px 0 6px}
+details.filterbox>summary{display:inline-flex;cursor:pointer;list-style:none;min-height:44px;align-items:center}
+details.filterbox>summary::-webkit-details-marker{display:none}
+details.filterbox .filters{margin-top:10px}
+@media(min-width:760px){details.filterbox>summary{display:none}details.filterbox .filters{margin-top:0}}

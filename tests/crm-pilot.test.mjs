@@ -160,3 +160,25 @@ test('orders sync says exactly what access is missing when BigQuery refuses the 
     const s = (await t.crm('me', undefined, lead)).body.ordersSync; assert.equal(s.ok, false); assert.match(s.error, /Data Viewer/);
   } finally { g.restore(); }
 });
+
+/* ---------- 3. Logging a call on a phone ---------- */
+
+test('phone: Call, Visit and Sample come first on a deal, contacts are tappable, board filters sit behind one button', async () => {
+  const {telHref, contactLinks, quickLog, filterDrawer} = await import('../public/crm/views.js');
+  assert.equal(telHref('(206) 555-0100'), 'tel:+12065550100'); assert.equal(telHref('1-206-555-0100 ext 12'), 'tel:+12065550100'); assert.equal(telHref('front desk'), '');
+  const c = contactLinks({phone: '(206) 555-0100', email: 'pat@example.com'});
+  assert.match(c, /href="tel:\+12065550100"/); assert.match(c, /href="sms:\+12065550100"/); assert.match(c, /href="mailto:pat@example.com"/);
+  const q = quickLog([{id: 'p1', name: 'Pat', leadBuyer: true}]);
+  assert.deepEqual([...q.matchAll(/data-q="(\w+)"/g)].map(m => m[1]), ['call', 'visit', 'sample']);
+  assert.match(q, /value="p1" selected/);
+  assert.match(filterDrawer('<select></select>', 2), /<details class="filterbox"><summary[^>]*>Filters · 2 on<\/summary>/);
+  // In the deal panel the quick buttons and tappable contacts come before the first field, and the fields fold away on a phone.
+  const src = await readFile(new URL('../public/crm/crm.js', import.meta.url), 'utf8');
+  const panel = src.slice(src.indexOf('async function dealPanel'), src.indexOf('/* ---------- Lead engine'));
+  const drawn = panel.slice(panel.indexOf('openDrawer('));
+  assert.match(drawn, /foldable\('Deal details', facts \+ fields/); // the value field and the rest live in "fields"
+  assert.ok(drawn.includes('quickLog(') && drawn.indexOf('quickLog(') < drawn.indexOf("foldable('Deal details'"), 'quick log before the deal fields');
+  assert.ok(drawn.includes('contactLinks(') && drawn.indexOf('contactLinks(') < drawn.indexOf("foldable('Deal details'"), 'tappable contacts before the deal fields');
+  const board = src.slice(src.indexOf('async function dealsView'), src.indexOf('async function dealPanel'));
+  assert.match(board, /filterDrawer\(/);
+});
