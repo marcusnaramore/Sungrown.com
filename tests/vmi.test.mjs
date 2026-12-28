@@ -3,7 +3,7 @@ import {handle as returns} from '../returns/core.mjs'; import {handle as vmi, we
 import {parsePO, parsePOStrings, splitProduct, matchRecommendation} from '../vmi/po.mjs'; import {buildMessage} from '../vmi/mail.mjs';
 // Fictional stores, buyers and POs only. Real VMI data lives in the private database.
 
-const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql', '0010_vmi_contacts.sql', '0011_vmi_groups.sql'];
+const migrationNames = ['0001_returns.sql', '0002_delivery_receipts.sql', '0003_launch_policy_proposal.sql', '0004_confirm_monthly_cap_and_manual_exceptions.sql', '0005_catalog_trust_credits.sql', '0008_vmi.sql', '0010_vmi_contacts.sql', '0011_vmi_groups.sql', '0014_vmi_links.sql'];
 const migrations = await Promise.all(migrationNames.map(n => readFile(new URL('../migrations/' + n, import.meta.url), 'utf8')));
 function setup(extra = {}) {
   const db = new DatabaseSync(':memory:'); for (const m of migrations) db.exec(m);
@@ -111,7 +111,9 @@ test('approve all closes automatically; reminders reach only open orders; skip n
   assert.equal(pre.status, 200); assert.deepEqual(pre.body.stores.map(s => s.store), ['Gamma Fictional']); assert.match(pre.body.sample.subject, /^Late:/);
   r = await t.vmi('reminders', {kind: 'wed', week}, staff); assert.deepEqual(r.body.sent, ['Gamma Fictional']);
   assert.equal((await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff)).body.count, 0, 'no double Wednesday reminder');
-  assert.equal((await A('Gamma Fictional', 'buyer', undefined)).status, 404, 'old link replaced by the reminder link');
+  assert.equal((await A('Gamma Fictional', 'buyer', undefined)).status, 200, 'the link in the proposal still works after a reminder');
+  { const o = (await t.vmi('week?w=' + week, undefined, staff)).body.orders.find(x => x.store === 'Gamma Fictional'); const re = await t.vmi(`order/${o.id}/send`, {resend: true}, staff); assert.equal(re.status, 200);
+    assert.equal((await A('Gamma Fictional', 'buyer', undefined)).status, 404, 'Resend replaces every earlier link'); assert.equal((await t.vmi('buyer', undefined, null, {'x-vmi-link': re.body.link.split('#')[1]})).status, 200); }
   assert.equal((await t.vmi('reminders', {kind: 'thu', week, preview: true}, staff)).body.count, 1);
 });
 
@@ -288,7 +290,7 @@ test('one buyer, several locations: send together, one link, approve all', async
   assert.equal((await G('buyer/decide', {decisions: {0: {dec: 'adj', adj: 25}}}, north.id)).status, 200);
   // reminders go out once for the group
   const rem = await t.vmi('reminders', {kind: 'wed', week}, auth); assert.deepEqual(rem.body.sent.sort(), ['Pretend Pines - North', 'Pretend Pines - South']);
-  assert.equal((await G('buyer/group')).status, 404, 'the reminder replaced the link');
+  assert.equal((await G('buyer/group')).status, 200, 'the group link in the proposal still works after a reminder');
   // approving everything at once needs a signature
   const ord = (await t.vmi('order/' + north.id, undefined, auth)).body.order; assert.equal(ord.groupId !== null, true);
   const all = (await t.vmi('groups?w=' + week, undefined, auth)).body.groups[0];

@@ -73,7 +73,7 @@ Orders the buyer approves **as proposed**, with no line notes, have nothing to i
 
 - **Board:** this week's stores, status, next step and the **Buyer page** button. Arrows switch weeks.
 - **Due for approval:** every open VMI order by sales rep. Replaces the VMI part of the weekly "orders due for approval" email.
-- **Reminders:** Wednesday late notice and Thursday last call to every buyer who hasn't answered.
+- **Reminders:** Wednesday late notice and Thursday last call to every buyer who hasn't answered. Each reminder carries its own link, and the link in the proposal keeps working too. Only **Resend** or **Clear PO** cancels earlier links.
 - **Cultivera:** what to input into Cultivera, what to cancel there, and what to mark approved.
 - **Accounts:** store rules, buyer contacts, pauses and auto-approve, plus loading buyer emails from the Master Sheet.
 

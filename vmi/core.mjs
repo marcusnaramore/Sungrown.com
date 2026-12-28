@@ -37,7 +37,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS vmi_orders_link ON vmi_orders(link_hash);
 CREATE TABLE IF NOT EXISTS vmi_events(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,at TEXT NOT NULL,who TEXT NOT NULL,side TEXT NOT NULL,kind TEXT NOT NULL,text TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS vmi_events_order ON vmi_events(order_id,at);
 CREATE TABLE IF NOT EXISTS vmi_accounts(store TEXT PRIMARY KEY,data TEXT NOT NULL,updated TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS vmi_files(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,name TEXT NOT NULL,data TEXT NOT NULL,at TEXT NOT NULL)`;
+CREATE TABLE IF NOT EXISTS vmi_files(id TEXT PRIMARY KEY,order_id TEXT NOT NULL,name TEXT NOT NULL,data TEXT NOT NULL,at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vmi_links(hash TEXT PRIMARY KEY,kind TEXT NOT NULL,ref TEXT NOT NULL,created TEXT NOT NULL)`;
+// vmi_links: extra buyer links handed out by reminders. A reminder adds a link and the one in the
+// proposal keeps working; sending again (Resend) or Clear PO replaces them all.
 let ready = false;
 async function ensure(env) { if (ready) return; for (const sql of SCHEMA.split(';').map(s => s.trim()).filter(Boolean)) await q(env, sql).run(); ready = true; }
 
@@ -245,7 +248,10 @@ function groupReminderEmail(g, orders, link, kind) {
   const line = wed ? `Your Sungrown VMI proposals for ${orders.length} location${orders.length === 1 ? '' : 's'} (${names}) were due for approval Tuesday and are now late. Approve today to keep them in this week's production. Last-minute changes close Thursday at 2:00 PM PT.` : `Today at 2:00 PM PT is last call for ${names}. After that, these orders move to the next cycle.`;
   return {subject, text: `Hi ${first},\n\n${line}\n\nReview and approve: ${link}\n\nThanks,\nSungrown VMI Team`, html: shell(`<p>Hi ${esc(first)},</p><p>${esc(line)}</p>${button(link, wed ? 'Review and approve' : 'Approve before 2 PM')}`)};
 }
+const addLink = async (env, kind, ref, tok) => q(env, 'INSERT OR REPLACE INTO vmi_links(hash,kind,ref,created) VALUES(?,?,?,?)', await sha(tok), kind, ref, now()).run();
+const dropLinks = (env, kind, ref) => q(env, 'DELETE FROM vmi_links WHERE kind=? AND ref=?', kind, ref).run();
 async function saveGroupLink(env, id, week, name, ids, tok) {
+  await dropLinks(env, 'group', id);
   const t = now(), data = JSON.stringify({expires: new Date(Date.now() + LINK_DAYS * DAY).toISOString()});
   await q(env, 'INSERT INTO vmi_groups(id,week,name,link_hash,ids,data,created,updated) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,link_hash=excluded.link_hash,ids=excluded.ids,data=excluded.data,updated=excluded.updated', id, week, name, await sha(tok), JSON.stringify(ids), data, t, t).run();
 }
@@ -407,7 +413,8 @@ export async function handle(req, env) {
       if (grpTok) {
         // One buyer, several locations: one private link opens all of them (see sendGroup).
         if (!/^[a-f0-9]{48}$/.test(grpTok)) fail('This order link is not valid.', 404);
-        const g = await q(env, 'SELECT * FROM vmi_groups WHERE link_hash=?', await sha(grpTok)).first();
+        const gh = await sha(grpTok); let g = await q(env, 'SELECT * FROM vmi_groups WHERE link_hash=?', gh).first();
+        if (!g) { const x = await q(env, "SELECT ref FROM vmi_links WHERE hash=? AND kind='group'", gh).first(); if (x) g = await q(env, 'SELECT * FROM vmi_groups WHERE id=?', x.ref).first(); }
         if (!g) fail('This order link is not valid or has been replaced. Ask your Sungrown contact for a new one.', 404);
         group = {id: g.id, name: g.name, week: g.week, ids: JSON.parse(g.ids), ...JSON.parse(g.data || '{}')};
         if (group.expires && Date.parse(group.expires) < Date.now()) fail('This order link has expired. Ask your Sungrown contact for a new one.', 410);
@@ -424,7 +431,8 @@ export async function handle(req, env) {
       } else {
         const tok = clean(req.headers.get('x-vmi-link') || '', 100);
         if (!/^[a-f0-9]{48}$/.test(tok)) fail('This order link is not valid.', 404);
-        const r = await q(env, 'SELECT id FROM vmi_orders WHERE link_hash=?', await sha(tok)).first();
+        const th = await sha(tok); let r = await q(env, 'SELECT id FROM vmi_orders WHERE link_hash=?', th).first();
+        if (!r) { const x = await q(env, "SELECT ref FROM vmi_links WHERE hash=? AND kind='order'", th).first(); if (x) r = {id: x.ref}; }
         if (!r) fail('This order link is not valid or has been replaced. Ask your Sungrown contact for a new one.', 404);
         o = await load(env, r.id);
         if (o.linkExpires && Date.parse(o.linkExpires) < Date.now()) fail('This order link has expired. Ask your Sungrown contact for a new one.', 410);
@@ -639,7 +647,7 @@ export async function handle(req, env) {
       const manual = b.manual === true || !emailEnabled(env);
       let result = {sent: false};
       if (!manual) { if (!addresses(o.buyers).length) fail('This store has no buyer email on file. Add one under Accounts, or use Send it myself.'); result = await sendMail(env, message); }
-      await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
+      await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run(); await dropLinks(env, 'order', o.id);
       o = await withContact(env, await load(env, o.id));
       o.groupId = null; // sent on its own from now on
       o.sent = {at: now(), by: me.name, email: result.sent ? 'emailed' : 'sent manually', manual: !result.sent, resend: !!b.resend}; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
@@ -658,7 +666,7 @@ export async function handle(req, env) {
       if (o.po.fileId) await q(env, 'DELETE FROM vmi_files WHERE id=?', o.po.fileId).run();
       o.po = null; o.decisions = {}; o.sent = null; o.groupId = null; o.viewed = null; if (stageOf(o) !== 'cancelled') o.status = 'assigned';
       o = await save(env, o, b.updated);
-      if (wasSent) await q(env, 'UPDATE vmi_orders SET link_hash=NULL WHERE id=?', o.id).run();
+      if (wasSent) { await q(env, 'UPDATE vmi_orders SET link_hash=NULL WHERE id=?', o.id).run(); await dropLinks(env, 'order', o.id); }
       await event(env, o.id, me.name, 'staff', 'history', `Cleared the PO (${was})${wasSent ? '; the buyer link sent earlier no longer works' : ''}`);
       return reply();
     }
@@ -714,7 +722,7 @@ async function reminders(env, url, s, b) {
       const tok = linkToken(), mail = groupReminderEmail({name: g.name, buyerName: open.find(x => x.buyerName)?.buyerName || ''}, open, `${base}/vmi/order/#g${tok}`, kind);
       let result = {sent: false};
       if (emailEnabled(env)) result = await sendMail(env, {to: open[0].buyers, cc: [], subject: mail.subject, text: mail.text, html: mail.html, messageId: (await sha(gid + '|' + kind + '|' + week)).slice(0, 32)});
-      await saveGroupLink(env, gid, g.week, g.name, JSON.parse(g.ids), tok);
+      await addLink(env, 'group', gid, tok); await q(env, 'UPDATE vmi_groups SET data=?,updated=? WHERE id=?', JSON.stringify({...JSON.parse(g.data || '{}'), expires: new Date(Date.now() + LINK_DAYS * DAY).toISOString()}), now(), gid).run();
       for (const x of open) {
         const y = await load(env, x.id); y.reminders = [...(y.reminders || []), {kind, at: now(), by: who, email: result.sent ? 'sent' : 'saved (email off)', group: g.name}];
         await save(env, y); await event(env, y.id, who, 'staff', 'history', `${kind === 'wed' ? 'Wednesday late notice' : 'Thursday last call'} ${result.sent ? 'emailed' : 'recorded (email off)'} with the other ${g.name} locations`);
@@ -730,7 +738,7 @@ async function reminders(env, url, s, b) {
       const tok = linkToken(); const mail = reminderEmail(o, `${base}/vmi/order/#${tok}`, kind);
       let result = {sent: false};
       if (emailEnabled(env)) result = await sendMail(env, {to: o.buyers, cc: [], subject: mail.subject, text: mail.text, html: mail.html, messageId: (await sha(o.id + '|' + kind + '|' + week)).slice(0, 32)});
-      await q(env, 'UPDATE vmi_orders SET link_hash=? WHERE id=?', await sha(tok), o.id).run();
+      await addLink(env, 'order', o.id, tok);
       o = await load(env, o.id); o.reminders = [...(o.reminders || []), {kind, at: now(), by: who, email: result.sent ? 'sent' : 'saved (email off)'}]; o.linkExpires = new Date(Date.now() + LINK_DAYS * DAY).toISOString();
       await save(env, o); await event(env, o.id, who, 'staff', 'history', `${kind === 'wed' ? 'Wednesday late notice' : 'Thursday last call'} ${result.sent ? 'emailed' : 'recorded (email off)'}`);
       done.push(o.store);
