@@ -1,0 +1,52 @@
+import {test} from 'node:test'; import assert from 'node:assert/strict'; import {DatabaseSync} from 'node:sqlite'; import {readFile} from 'node:fs/promises';
+import {handle as returns} from '../returns/core.mjs'; import {handle as crm} from '../crm/core.mjs'; import {adapter} from '../returns/dev.mjs';
+import {handle, combine, refresh, cleanFocus, cleanDoc, accounts} from '../qbr/core.mjs';
+import {planQuarter, quartersFor, review, suggestGoal, standards, recap, shelfPoints, DEFAULT_FOCUS} from '../public/qbr/model.js';
+// Fictional stores only.
+async function setup() {
+  const db = new DatabaseSync(':memory:'); for (const f of ['0001_returns', '0002_delivery_receipts', '0003_launch_policy_proposal', '0004_confirm_monthly_cap_and_manual_exceptions', '0005_catalog_trust_credits', '0012_crm', '0015_crm_history', '0016_qbr']) db.exec(await readFile(`migrations/${f}.sql`, 'utf8'));
+  const env = {RETURNS_MODE: 'preview', RETURNS_DB: adapter(db), QBR_TODAY: '2026-12-29'}, who = {};
+  const login = async r0 => who[r0] ||= await (async () => { const r = await returns(new Request('http://t/api/returns/demo-login', {method: 'POST', headers: {origin: 'http://t', 'content-type': 'application/json'}, body: JSON.stringify({email: r0 + '@demo.example'})}), env); return {cookie: r.headers.get('set-cookie').split(';')[0], csrf: (await r.json()).staff.csrf}; })();
+  const call = async (role, path, body, h = {}, fn = handle, base = 'qbr') => { const a = role ? await login(role) : {}; const r = await fn(new Request(`http://t/api/${base}/${path}`, body === undefined ? {headers: {cookie: a.cookie || ''}} : {method: 'POST', headers: {cookie: a.cookie || '', origin: 'http://t', 'x-csrf-token': a.csrf || '', ...h}, body: JSON.stringify(body)}), env); return {status: r.status, ...(await r.json())}; };
+  await call('lead', 'demo-seed', {}, {}, crm, 'crm'); return {env, db, call};
+}
+const step = {k: 'grow', t: 'Add shelf space', who: 'Sam', due: '2027-01-20'};
+
+test('quarters: late December plans Q1; comparisons are last, prior and year-ago', () => {
+  assert.equal(planQuarter('2026-12-29'), '2027Q1'); assert.equal(planQuarter('2026-12-01'), '2026Q4'); assert.equal(planQuarter('2027-02-10'), '2027Q1');
+  assert.deepEqual(quartersFor('2027Q1'), {last: '2026Q4', prior: '2026Q3', year: '2025Q4'});
+});
+test('numbers: a group adds up its stores; SKUs and strains are per store; aliases match; strangers are left out', () => {
+  const list = [{id: 'G', own: ['north', 'south'], names: ['north', 'n old', 'south']}, {id: 'S', own: ['solo'], names: ['solo', 'south']}];
+  const r = combine(list, [['North', '2026Q4', '100', '3', '2026-12-20'], ['South', '2026Q4', '50', '2', '2026-12-28'], ['N Old', '2026Q3', '10', '1', '2026-09-01'], ['Who', '2026Q4', '999', '9', '2026-12-28']], [['North', '2026Q4', 'Brand|Elite Cartridge|10|100|12;Drops|Gummy A|5|30|3;Drops|Gummy B|5|30|2'], ['South', '2026Q4', 'Brand|Elite Cartridge|20|200|8']]);
+  const x = r.by.G['2026Q4']; assert.equal(r.asOf, '2026-12-28'); assert.deepEqual([x.rev, x.orders, x.stores], [150, 5, 2]); assert.deepEqual(x.lines['Elite Cartridge'], [30, 300, 10]); assert.deepEqual(x.lines.Drops.slice(0, 2), [10, 60]); assert.equal(x.skus, 13); assert.equal(r.by.G['2026Q3'].rev, 10); assert.equal(r.by.S, undefined);
+});
+test('review, goal, standards and recap', () => {
+  const n = (u, rev) => ({rev, orders: 5, stores: 1, skus: 60, lines: {'Elite Cartridge': [u, 0, 14], 'Cadet Cartridge': [u, 0, 6], Drops: [7, 0, 2]}}), r = review({'2026Q4': n(100, 900), '2026Q3': n(80, 1000)}, '2027Q1', DEFAULT_FOCUS);
+  assert.deepEqual([r.grow.now, r.grow.vsPrior, r.grow.vsYear, r.fix.now], [200, 0.25, null, 7]); assert.equal(suggestGoal(r), 230);
+  assert.deepEqual(standards(r, {status: 'done', vmi: 'on'}).map(s => s.ok), [true, true, true, true, false]);
+  assert.match(shelfPoints(r, {...DEFAULT_FOCUS, grow: {...DEFAULT_FOCUS.grow, shelf: 12}}).join(), /Elite: they already ordered 14.*Cadet: they ordered 6/);
+  const t = recap({name: 'Shop'}, {goal: 230, steps: [step], notes: 'SECRET', feedback: 'PRIVATE'}, '2027Q1', r, {...DEFAULT_FOCUS, note: 'INTERNAL'}); assert.match(t, /Add shelf space \(Sam, by Jan 20\)/); assert.doesNotMatch(t, /SECRET|INTERNAL|PRIVATE/);
+});
+test('access: signed-in sales and VMI only; VMI is view only; only managers set the focus', async () => {
+  const {call} = await setup(); assert.equal((await call(null, 'state')).status, 401); assert.equal((await call('marketing', 'state')).status, 403); assert.equal((await call('vmi', 'state')).status, 200);
+  assert.equal((await call('vmi', 'save', {})).status, 403); assert.equal((await call('rep', 'focus', {q: '2027Q1', focus: DEFAULT_FOCUS})).status, 403); assert.equal((await call('lead', 'focus', {q: '2027Q1', focus: DEFAULT_FOCUS})).status, 200);
+  assert.equal((await call('rep', 'save', {}, {origin: 'http://evil'})).status, 403); assert.equal((await call('rep', 'save', {}, {'x-csrf-token': 'no'})).status, 403);
+});
+test('save: three steps at most, done needs a step, edits don’t overwrite each other, finished QBRs keep their numbers', async () => {
+  const {call, env} = await setup(), id = 'WA - 901', q = '2027Q1', go = (doc, base = null) => call('rep', 'save', {q, id, doc, base}); await call('rep', 'state');
+  assert.equal((await go({status: 'done'})).status, 400); assert.equal((await go({status: 'todo', steps: [step, step, step, step]})).status, 400); assert.equal((await go({status: 'todo', goal: 'x'})).status, 400);
+  const a = await go({status: 'booked', steps: [step]}); assert.equal(a.status, 200); assert.equal((await go({status: 'todo'})).status, 409);
+  const b = await go({status: 'done', steps: [step], goal: 500}, a.ver); assert.ok(b.doc.kept.numbers['2026Q4']);
+  env.RETURNS_DB.prepare("UPDATE qbr_docs SET v='{\"asOf\":\"\",\"by\":{}}' WHERE k='numbers/2027Q1'").runSync?.();
+  const s = await call('rep', 'state'); assert.ok(s.docs[id].kept.numbers['2026Q4']); assert.ok(s.accounts.some(x => x.id === id), 'an added account shows even if it isn’t Preferred');
+  const n = await call('rep', 'state?q=2027Q2'); assert.equal(n.prev[id].goal, 500); assert.equal(n.prev[id].steps[0].t, step.t);
+  assert.equal((await call('rep', 'save', {q, id: 'NOPE', doc: {status: 'todo'}, base: null})).status, 404);
+});
+test('refresh reads the right dates, rolls up groups and keeps the last numbers when nothing comes back', async () => {
+  const {env} = await setup(), list = await accounts(env), g = list.find(a => a.id === 'PC - 901'); assert.equal(g.stores, 2); assert.ok(!list.some(a => a.id === 'WA - 903'));
+  let seen; const fake = rows => async (e, sql, args) => { seen = args; return /order_summary/.test(sql) ? rows : []; };
+  await assert.rejects(refresh(env, '2027Q1', 'x', true, fake([])), /last numbers were kept/);
+  assert.ok((await refresh(env, '2027Q1', 'x', true, fake([['Cascade North - Fictional', '2026Q4', '10', '1', '2026-12-28']]))).ok); assert.deepEqual(seen, {a: '2026-07-01', b: '2026-12-31', c: '2025-10-01', d: '2025-12-31'});
+});
+test('focus shares add up to 100', () => { assert.throws(() => cleanFocus({...DEFAULT_FOCUS, fix: {...DEFAULT_FOCUS.fix, share: 30}}), /100%/); assert.equal(cleanDoc({status: 'todo'}).goal, null); });

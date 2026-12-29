@@ -81,7 +81,7 @@ let market = sessionStorage.getItem('crm-market') || 'All';
 const inMarket = m => market === 'All' || m === market;
 const VIEWS = [['deals', 'Deals'], ['dashboard', 'Dashboard'], ['planner', 'Planner'], ['engine', 'Lead engine'], ['orgs', 'Organizations'], ['people', 'People'], ['activities', 'Activities'], ['analytics', 'Analytics'], ['data', 'Data'], ['help', 'Help']];
 // The other staff tools, linked from every CRM page.
-const TOOLS = [['/vmi/team/', 'VMI'], ['/performance/', 'Performance'], ['/support/team/', 'Returns & support'], ['/academy/', 'Academy']];
+const TOOLS = [['/vmi/team/', 'VMI'], ['/qbr/', 'QBRs'], ['/performance/', 'Performance'], ['/support/team/', 'Returns & support'], ['/academy/', 'Academy']];
 function route() {
   if (!me) return;
   const v = (location.hash.slice(1) || 'deals').split('/')[0];

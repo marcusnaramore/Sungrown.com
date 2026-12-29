@@ -1,0 +1,153 @@
+// Sungrown QBRs (/qbr/): the quarter's list, one short page per account, and a clean view to show the partner.
+import {STATUS, VMI, RESULT, MAX_STEPS, PRODUCT_MINUTES, PARTS, review, suggestGoal, shelfPoints, standards, recap, quarterName, bounds, num, usd, pct, day} from './model.js';
+const $ = s => document.querySelector(s), app = $('#app'), nav = $('#nav'), whoEl = $('#who'), notice = $('#notice');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const TOOLS = [['/crm/', 'CRM'], ['/performance/', 'Performance'], ['/vmi/team/', 'VMI'], ['/support/team/', 'Customer service'], ['/academy/', 'Academy']];
+let D = null, rep = 'all', quarter = '', cur = null, doc = null, timer = 0, saving = null, dirty = false, extra = false;
+try { rep = sessionStorage.getItem('qbr-rep') || 'all'; } catch {}
+
+async function api(path, body) {
+  const init = {credentials: 'same-origin', headers: {}}; if (body !== undefined) Object.assign(init, {method: 'POST', headers: {'content-type': 'application/json', 'x-csrf-token': D?.me.csrf || ''}, body: JSON.stringify(body)});
+  let r; try { r = await (window.QBR_FETCH || fetch)('/api/qbr/' + path, init); } catch { throw new Error('No connection. Your last change isn’t saved yet.'); }
+  let d = {}; try { d = await r.json(); } catch {} if (!r.ok) throw Object.assign(new Error(d.error || 'Request failed.'), {status: r.status}); return d;
+}
+function flash(m, err) { notice.textContent = m; notice.classList.toggle('err', !!err); notice.classList.remove('hidden'); clearTimeout(flash.t); flash.t = setTimeout(() => notice.classList.add('hidden'), err ? 7000 : 3000); }
+const delta = x => x == null ? '<span>no earlier orders</span>' : `<span class="${x < 0 ? 'down' : 'up'}">${pct(x)}</span>`;
+const options = (o, v) => Object.entries(o).map(([k, n]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(n)}</option>`).join('');
+// A finished QBR keeps the focus and numbers it was run with.
+const focusOf = d => d?.kept?.focus || D.focus, numbersOf = (a, d) => d?.kept?.numbers || a.numbers;
+
+/* ---------- start ---------- */
+async function load(q) { D = await api('state' + (q ? '?q=' + q : '')); quarter = D.quarter; }
+async function start() {
+  const cfg = await api('config').catch(() => ({mode: 'live', google: true}));
+  try { await load(quarter); } catch (e) { D = null; return signin(cfg, e.status === 401 ? '' : e.message); }
+  whoEl.innerHTML = `<details class="tools"><summary>Tools</summary><div>${TOOLS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</div></details><button id="out">Sign out</button>`;
+  $('#out').onclick = async () => { await fetch('/api/returns/logout', {method: 'POST', credentials: 'same-origin', headers: {'x-csrf-token': D.me.csrf}}); location.reload(); };
+  nav.innerHTML = `<a href="#list">All QBRs</a>${D.me.can.admin ? '<a href="#focus">Quarter focus</a>' : ''}<a href="#help">Help</a>`;
+  route();
+  if (D.me.can.edit) api('refresh', {q: quarter}).then(async r => { if (r.ok) { await load(quarter); if (!dirty) route(); } }).catch(e => { if (!D.asOf) flash(e.message, true); });
+}
+function signin(cfg, msg) {
+  whoEl.innerHTML = nav.innerHTML = '';
+  app.innerHTML = `<h1>Sign in to QBRs</h1>${msg ? `<p class="warnbox">${esc(msg)}</p>` : ''}${cfg.mode === 'preview' ? `<p class="actions">${['rep', 'lead', 'vmi'].map(r => `<button class="btn" data-demo="${r}@demo.example">Demo: ${r}</button>`).join('')}</p>` : '<p class="actions"><a class="btn pri" href="/api/returns/auth/google?next=%2Fqbr%2F">Sign in with Google</a></p>'}`;
+  app.querySelectorAll('[data-demo]').forEach(b => b.onclick = async () => { const o = {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}}; const r = await fetch('/api/returns/demo-login', {...o, body: JSON.stringify({email: b.dataset.demo})}), d = await r.json(); await fetch('/api/crm/demo-seed', {...o, headers: {...o.headers, 'x-csrf-token': d.staff.csrf}, body: '{}'}); start(); });
+}
+async function route() {
+  if (!D) return; await flushSave();
+  const [v, id] = decodeURIComponent(location.hash.slice(1)).split('-'), a = id && D.accounts.find(x => x.id.replace(/\W/g, '') === id);
+  nav.querySelectorAll('a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#' + (v || 'list')));
+  if (v === 'q' && a) open(a); else if (v === 'show' && a) show(a); else if (v === 'focus' && D.me.can.admin) focusView(); else if (v === 'help') help(); else list();
+  scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+const link = (v, a) => `#${v}-${a.id.replace(/\W/g, '')}`;
+
+/* ---------- the list ---------- */
+function list() {
+  cur = null; const reps = [...new Set(D.accounts.map(a => a.rep).filter(Boolean))].sort(); if (rep !== 'all' && !reps.includes(rep)) rep = 'all';
+  const st = a => D.docs[a.id]?.status || 'todo', order = {booked: 0, invited: 1, todo: 2, done: 3}, last = a => review(numbersOf(a, D.docs[a.id]), quarter, focusOf(D.docs[a.id]));
+  const rows = D.accounts.filter(a => rep === 'all' || a.rep === rep).map(a => ({a, s: st(a), r: last(a)})).sort((x, y) => order[x.s] - order[y.s] || y.r.rev.now - x.r.rev.now), n = s => rows.filter(x => x.s === s).length;
+  app.innerHTML = `<div class="head"><h1>${quarterName(quarter)} QBRs</h1><div class="weekpick"><label class="hidden" for="qq">Quarter</label><select id="qq" aria-label="Quarter">${D.quarters.map(q => `<option value="${q}" ${q === quarter ? 'selected' : ''}>${quarterName(q)}</option>`).join('')}</select><select id="rp" aria-label="Rep"><option value="all">All reps</option>${reps.map(r => `<option ${r === rep ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div></div>
+  <div class="prog" role="img" aria-label="${n('done')} done, ${n('booked')} booked, ${n('invited')} invited, ${n('todo')} not started">${['done', 'booked', 'invited'].map(s => `<i class="s-${s}" style="width:${rows.length ? n(s) / rows.length * 100 : 0}%"></i>`).join('')}</div>
+  <p class="meta"><b>${n('done')} of ${rows.length} done</b> · ${n('booked')} booked · ${n('invited')} invited · ${n('todo')} not started${D.asOf ? ` · Orders through ${day(D.asOf)}` : ''}</p>
+  ${!D.focusSet && D.me.can.admin ? '<p class="warnbox">This quarter’s focus isn’t set yet, so reps see a generic one. <a href="#focus">Set it</a>.</p>' : ''}
+  <div>${rows.map(({a, s, r}) => `<button class="acct" data-go="${link('q', a)}"><span class="nm"><b>${esc(a.name)}</b><small>${esc([a.rep, a.stores > 1 && a.stores + ' stores', D.docs[a.id]?.date && s !== 'done' && day(D.docs[a.id].date)].filter(Boolean).join(' · '))}</small></span><span class="n">${usd(r.rev.now)} ${r.rev.vsPrior == null ? '' : delta(r.rev.vsPrior)}<small>${quarterName(r.k.last)} purchases</small></span><span class="n">${num(r.grow.now)} ${r.grow.vsPrior == null ? '' : delta(r.grow.vsPrior)}<small>carts</small></span><span class="st ${s}">${STATUS[s]}</span></button>`).join('') || '<p>No accounts yet. Preferred Partners on the CRM store list show up here.</p>'}</div>
+  ${D.me.can.edit ? '<div class="sec"><label class="f" for="find">Add another account</label><input type="text" id="find" placeholder="Store or group name" autocomplete="off"><div id="found"></div></div>' : ''}`;
+  $('#qq').onchange = async e => { quarter = e.target.value; try { await load(quarter); route(); } catch (x) { flash(x.message, true); } };
+  $('#rp').onchange = e => { rep = e.target.value; try { sessionStorage.setItem('qbr-rep', rep); } catch {} list(); };
+  const go = () => app.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { location.hash = b.dataset.go; }); go();
+  if ($('#find')) $('#find').oninput = e => { clearTimeout(timer); timer = setTimeout(async () => { try { const {found} = await api('find?s=' + encodeURIComponent(e.target.value)); $('#found').innerHTML = found.map((x, i) => `<button class="acct" data-add="${i}"><span><b>${esc(x.name)}</b><small>${esc(x.rep)}</small></span></button>`).join('');
+    app.querySelectorAll('[data-add]').forEach(b => b.onclick = async () => { const x = found[b.dataset.add]; try { if (!D.docs[x.id]) await api('save', {q: quarter, id: x.id, doc: {status: 'todo'}, base: null}); await load(quarter); location.hash = link('q', x); } catch (err) { flash(err.message, true); } }); } catch (err) { flash(err.message, true); } }, 250); };
+}
+
+/* ---------- one QBR ---------- */
+function fresh(a) {
+  const saved = D.docs[a.id], prev = D.prev[a.id], r = review(numbersOf(a, saved), quarter, focusOf(saved));
+  return {status: 'todo', date: '', buyer: a.buyer || '', vmi: a.vmi ? 'on' : '', shelf: {}, steps: [], feedback: '', notes: '', ...structuredClone(saved || {}), last: structuredClone(saved?.last?.length ? saved.last : (prev?.steps || []).map(s => ({t: s.t, r: ''}))), goal: saved?.goal ?? suggestGoal(r)};
+}
+const mins = f => Object.fromEntries(PARTS.map(p => [p, Math.max(1, Math.round(PRODUCT_MINUTES * f[p].share / 100))]));
+function open(a) {
+  if (cur?.id !== a.id) { cur = a; doc = fresh(a); extra = false; }
+  const f = focusOf(doc), r = review(numbersOf(a, doc), quarter, f), q = quarterName(quarter), L = quarterName(r.k.last), P = quarterName(r.k.prior), Y = quarterName(r.k.year), ro = D.me.can.edit ? '' : 'disabled', m = mins(f), prevGoal = D.prev[a.id]?.goal, asOf = doc.kept?.asOf || D.asOf;
+  const max = Math.max(r.grow.year, r.grow.prior, r.grow.now, doc.goal || 0, 1), bar = (n, v, c = '') => `<span>${n}</span><div class="${c}"><i style="width:${v / max * 74}%"></i><b>${num(v)}</b></div>`;
+  const asks = p => `<div class="asks">${f[p].asks.map((t, i) => { const on = doc.steps.some(s => s.t === t); return `<button data-ask="${p}|${i}" class="${on ? 'on' : ''}" aria-pressed="${on}" ${ro}>${on ? '✓ ' : '+ '}${esc(t)}</button>`; }).join('')}</div>`;
+  const stat = (n, x, fmt) => `<div><b>${fmt(x.now)}</b><span>${n}</span><span>${delta(x.vsPrior)} vs ${P}</span><span>${delta(x.vsYear)} vs ${Y}</span></div>`;
+  app.innerHTML = `<div class="qh"><button class="link" data-back>‹ All QBRs</button><h1>${esc(a.name)}</h1><p class="meta">${esc([q + ' QBR', a.rep, a.stores > 1 && a.stores + ' stores'].filter(Boolean).join(' · '))}</p>
+  <div class="keys"><div><label class="f" for="d-status">Status</label><select id="d-status" ${ro}>${options(STATUS, doc.status)}</select></div><div><label class="f" for="d-date">Meeting date</label><input type="date" id="d-date" value="${esc(doc.date)}" ${ro}></div><div><label class="f" for="d-buyer">Buyer</label><input type="text" id="d-buyer" value="${esc(doc.buyer)}" ${ro}></div></div></div>
+
+  <section class="sec"><h2>How we did <span>5 min</span></h2>${!r.last ? '<p>No orders found for last quarter.</p>' : `<div class="three">${stat('Total purchases', r.rev, usd)}${stat('Full Spec carts', r.grow, num)}${stat('Edibles, units', r.fix, num)}</div><p class="meta">${L}${asOf && asOf < bounds(r.k.last).to ? ` so far, through ${day(asOf)}. The quarter isn’t over, so these will move` : ''}.${prevGoal ? ` Goal was ${num(prevGoal)} carts: ${pct((r.grow.now - prevGoal) / prevGoal) || 'met exactly'}.` : ''}</p>`}
+  <h3 style="margin-top:20px;font-size:18px">What we planned last quarter</h3><div id="last">${doc.last.map((s, i) => `<div class="lastr"><input type="text" id="l-t${i}" aria-label="Planned step" value="${esc(s.t)}" ${ro}><select id="l-r${i}" aria-label="Result" ${ro}>${options(RESULT, s.r)}</select><button class="x" data-dl="${i}" aria-label="Remove" ${ro}>×</button></div>`).join('') || '<p class="meta">Nothing carried over. Next quarter this fills in from the steps you set below.</p>'}</div>${ro || doc.last.length >= MAX_STEPS ? '' : '<button class="link" data-al>+ Add what you agreed last time</button>'}</section>
+
+  <section class="sec"><h2>${esc(f.grow.title)}: Full Spec carts <span>${m.grow} min</span></h2>${f.grow.say ? `<p>${esc(f.grow.say)}</p>` : ''}
+  <div class="bars">${bar(Y, r.grow.year)}${bar(P, r.grow.prior)}${bar(L, r.grow.now, 'now')}${bar(q + ' goal', doc.goal || 0, 'goal')}</div>
+  ${shelfPoints(r, f).length ? `<ul class="pts">${shelfPoints(r, f).map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+  <div class="shelf"><div><label class="f" for="d-goal">${q} cart goal</label><input type="number" id="d-goal" min="0" inputmode="numeric" value="${doc.goal ?? ''}" ${ro}></div>${f.grow.shelf ? f.grow.lines.map((l, i) => `<div><label class="f" for="d-shelf${i}">${esc(l.replace(/ Cartridge$/, ''))} on shelf now${a.stores > 1 ? ', per store' : ''} (target ${f.grow.shelf})</label><input type="number" id="d-shelf${i}" data-shelf="${esc(l)}" min="0" inputmode="numeric" value="${doc.shelf[l] ?? ''}" ${ro}></div>`).join('') : ''}</div>${asks('grow')}</section>
+
+  <section class="sec"><h2>${esc(f.fix.title)}: edibles <span>${m.fix} min</span></h2>${f.fix.say ? `<p>${esc(f.fix.say)}</p>` : ''}<ul class="pts">${f.fix.lines.map(l => { const [x, y] = [r.last, r.prior].map(n => n?.lines?.[l]?.[0] || 0); return `<li>${esc(l)}: ${num(x)} units in ${L}, ${num(y)} in ${P}</li>`; }).join('')}</ul>${asks('fix')}</section>
+  <section class="sec"><h2>${esc(f.next.title)} <span>${m.next} min</span></h2>${f.next.say ? `<p>${esc(f.next.say)}</p>` : ''}${asks('next')}</section>
+  ${f.note ? `<p class="int"><b>Internal:</b> ${esc(f.note)}</p>` : ''}
+
+  <section class="sec"><h2>Next steps <span>5 min, up to ${MAX_STEPS}</span></h2>${doc.steps.map((s, i) => `<div class="stepr"><div><label class="f" for="s-t${i}">Step</label><input type="text" id="s-t${i}" value="${esc(s.t)}" ${ro}></div><div><label class="f" for="s-w${i}">Who</label><input type="text" id="s-w${i}" value="${esc(s.who)}" ${ro}></div><div><label class="f" for="s-d${i}">By</label><input type="date" id="s-d${i}" value="${esc(s.due)}" ${ro}></div><button class="x" data-ds="${i}" aria-label="Remove step" ${ro}>×</button></div>`).join('') || '<p class="meta">Tap a suggestion above, or write your own.</p>'}
+  ${doc.steps.length && !doc.steps.some(s => s.k === 'grow') ? '<p class="meta">None of these grow Full Spec carts yet.</p>' : ''}${ro || doc.steps.length >= MAX_STEPS ? '' : '<button class="link" data-as>+ Write your own</button>'}</section>
+
+  <details class="more" ${extra ? 'open' : ''}><summary>If there’s time <span>VMI and partner standards</span></summary>
+  <h3>VMI</h3>${f.vmi.say ? `<p>${esc(f.vmi.say)}</p>` : ''}<select id="d-vmi" aria-label="VMI" ${ro}><option value="">Not discussed</option>${options(VMI, doc.vmi)}</select>
+  <h3>Preferred Partner standards</h3><ul class="std">${standards(r, doc, a.vmi).map(s => `<li><span class="${s.ok ? 'y' : 'z'}" aria-label="${s.ok ? 'Met' : 'Not met'}">${s.ok ? '✓' : '–'}</span><span>${s.name}</span><em>${esc(s.text)}</em></li>`).join('')}</ul>
+  <h3><label for="d-feedback">What the buyer said</label></h3><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea><h3><label for="d-notes">Internal notes</label></h3><textarea id="d-notes" ${ro}>${esc(doc.notes)}</textarea></details>
+  <div class="foot"><button class="btn pri" data-show>Show partner</button><button class="btn" data-copy>Copy recap</button><span class="meta" id="saved"></span></div>`;
+  bind(a);
+}
+function bind(a) {
+  const on = (s, fn) => app.querySelectorAll(s).forEach(b => b.onclick = () => fn(b)), redraw = () => { touch(); const y = scrollY; open(a); scrollTo(0, y); };
+  on('[data-back]', () => { location.hash = 'list'; }); on('[data-show]', () => { location.hash = link('show', a); });
+  on('[data-copy]', async () => { try { await navigator.clipboard.writeText(recap(a, doc, quarter, review(numbersOf(a, doc), quarter, focusOf(doc)), focusOf(doc))); flash('Recap copied. Paste it into your follow-up email.'); } catch { flash('Copying isn’t allowed here.', true); } });
+  on('[data-ask]', b => { const [k, i] = b.dataset.ask.split('|'), t = focusOf(doc)[k].asks[i], at = doc.steps.findIndex(s => s.t === t); if (at >= 0) doc.steps.splice(at, 1); else { if (doc.steps.length >= MAX_STEPS) return flash(`Keep it to ${MAX_STEPS}. Remove a step first.`, true); doc.steps.push({k, t, who: a.rep || D.me.name, due: ''}); } redraw(); });
+  on('[data-ds]', b => { doc.steps.splice(+b.dataset.ds, 1); redraw(); }); on('[data-dl]', b => { doc.last.splice(+b.dataset.dl, 1); redraw(); });
+  on('[data-as]', () => { doc.steps.push({k: '', t: '', who: a.rep || D.me.name, due: ''}); redraw(); $('#s-t' + (doc.steps.length - 1)).focus(); }); on('[data-al]', () => { doc.last.push({t: '', r: ''}); redraw(); $('#l-t' + (doc.last.length - 1)).focus(); });
+  $('details.more > summary').onclick = () => { extra = !$('details.more').open; };
+  app.querySelectorAll('input,select,textarea').forEach(e => { e.oninput = () => { read(e); touch(); }; e.onchange = () => { read(e); if (/^d-(status|vmi|goal)$/.test(e.id)) redraw(); else touch(); }; });
+}
+function read(e) {
+  const v = e.type === 'number' ? (e.value === '' ? null : Number(e.value)) : e.value, m = e.id.match(/^([sl])-([twdr])(\d+)$/);
+  if (m) { const s = (m[1] === 's' ? doc.steps : doc.last)[m[3]]; if (s) s[{t: 't', w: 'who', d: 'due', r: 'r'}[m[2]]] = v; }
+  else if (e.dataset.shelf) doc.shelf[e.dataset.shelf] = v; else if (e.id.startsWith('d-')) doc[e.id.slice(2)] = v;
+}
+const said = t => { const s = $('#saved'); if (s) s.textContent = t; };
+function touch() { if (!D.me.can.edit) return; dirty = true; said('Saving…'); clearTimeout(timer); timer = setTimeout(save, 700); }
+async function flushSave() { if (dirty) { clearTimeout(timer); await save(); } else if (saving) await saving; }
+async function save() {
+  if (saving) await saving; if (!dirty || !cur) return; dirty = false; const a = cur, {kept, ...body} = doc;
+  saving = (async () => { try { const r = await api('save', {q: quarter, id: a.id, doc: body, base: D.vers[a.id] || null}); D.vers[a.id] = r.ver; D.docs[a.id] = r.doc; if (cur === a) { if (r.doc.kept) doc.kept = r.doc.kept; else delete doc.kept; } said('Saved'); } catch (e) { said('Not saved'); dirty = !e.status; flash(e.message, true); } })();
+  await saving; saving = null;
+}
+
+/* ---------- what the partner sees ---------- */
+function show(a) {
+  if (cur?.id !== a.id) { cur = a; doc = fresh(a); }
+  const f = focusOf(doc), r = review(numbersOf(a, doc), quarter, f), q = quarterName(quarter), L = quarterName(r.k.last), P = quarterName(r.k.prior), last = doc.last.filter(s => s.t), steps = doc.steps.filter(s => s.t), asOf = doc.kept?.asOf || D.asOf;
+  const stat = (n, x, fmt) => `<div><b>${fmt(x.now)}</b><span>${n}</span>${x.vsPrior == null ? '' : `<span>${delta(x.vsPrior)} vs ${P}</span>`}</div>`, max = Math.max(r.grow.now, doc.goal || 0, 1), shelf = f.grow.lines.filter(l => doc.shelf[l] != null);
+  app.innerHTML = `<div class="pv"><button class="link" data-back>‹ Back to prep</button><h1>${esc(a.name)}</h1><p class="lede">Quarterly business review (QBR) · ${q}</p>
+  ${r.last ? `<section class="sec"><h2>${L}${asOf && asOf < bounds(r.k.last).to ? ` <span>through ${day(asOf)}</span>` : ''}</h2><div class="three">${stat('Total purchases', r.rev, usd)}${stat('Full Spec carts', r.grow, num)}${stat('Edibles, units', r.fix, num)}</div>${last.length ? `<h3 style="margin:22px 0 4px;font-size:18px">What we planned</h3><ul class="std">${last.map(s => `<li><span class="${s.r === 'yes' ? 'y' : 'z'}">${s.r === 'yes' ? '✓' : '–'}</span><span>${esc(s.t)}</span><em>${s.r ? RESULT[s.r] : ''}</em></li>`).join('')}</ul>` : ''}</section>` : ''}
+  ${doc.goal ? `<section class="sec"><h2>${q}: more Full Spec</h2>${f.grow.say ? `<p>${esc(f.grow.say)}</p>` : ''}<div class="bars"><span>${L}</span><div class="now"><i style="width:${r.grow.now / max * 74}%"></i><b>${num(r.grow.now)}</b></div><span>${q} goal</span><div class="goal"><i style="width:${doc.goal / max * 74}%"></i><b>${num(doc.goal)}</b></div></div>${f.grow.shelf && shelf.length ? `<p>${shelf.map(l => `${esc(l.replace(/ Cartridge$/, ''))}: ${doc.shelf[l]} on the shelf today, ${f.grow.shelf} in the plan`).join('<br>')}</p>` : ''}</section>` : ''}
+  ${steps.length ? `<section class="sec"><h2>Next steps</h2><ol>${steps.map(s => `<li>${esc(s.t)}<small>${esc([s.who, s.due && 'by ' + day(s.due)].filter(Boolean).join(', '))}</small></li>`).join('')}</ol></section>` : ''}</div>`;
+  $('[data-back]').onclick = () => { location.hash = link('q', a); };
+}
+
+/* ---------- quarter focus (Managers and Admins) ---------- */
+function focusView() {
+  cur = null; const f = D.focus, names = {grow: 'Most of the meeting', fix: 'Second', next: 'Third'};
+  app.innerHTML = `<h1>${quarterName(quarter)} focus</h1><p class="lede">What every QBR this quarter talks about. Set it once; reps see it on every account.</p><p class="actions"><label class="btn">Load from a file<input type="file" id="ff" accept=".json,application/json" class="hidden"></label></p>
+  <form id="fm">${PARTS.map(p => `<section class="sec"><h2>${names[p]}</h2><div class="form2"><div class="two"><div><label class="f" for="${p}-title">Title</label><input type="text" id="${p}-title" value="${esc(f[p].title)}"></div><div><label class="f" for="${p}-share">Share, %</label><input type="number" id="${p}-share" value="${f[p].share}"></div></div>
+  <div><label class="f" for="${p}-say">What to say${p === 'grow' ? ' (partners see this too)' : ''}</label><textarea id="${p}-say">${esc(f[p].say)}</textarea></div>${p === 'next' ? '' : `<div><label class="f" for="${p}-lines">Product lines, one per line, named as in Cultivera</label><textarea id="${p}-lines">${esc(f[p].lines.join('\n'))}</textarea></div>`}${p === 'grow' ? `<div><label class="f" for="grow-shelf">Shelf target per line (0 to hide)</label><input type="number" id="grow-shelf" value="${f.grow.shelf || 0}"></div>` : ''}<div><label class="f" for="${p}-asks">Suggested next steps, one per line, up to 4</label><textarea id="${p}-asks">${esc(f[p].asks.join('\n'))}</textarea></div></div></section>`).join('')}
+  <section class="sec"><h2>VMI and notes</h2><div class="form2"><div><label class="f" for="vmi-say">What to say about VMI</label><textarea id="vmi-say">${esc(f.vmi.say)}</textarea></div><div><label class="f" for="f-note">Internal reminder (never shown to partners)</label><textarea id="f-note">${esc(f.note)}</textarea></div></div></section><p class="actions"><button class="btn pri">Save focus</button></p></form>`;
+  const val = id => $('#' + id)?.value ?? '', lines = id => val(id).split('\n').map(s => s.trim()).filter(Boolean);
+  const send = async focus => { try { await api('focus', {q: quarter, focus}); await load(quarter); flash('Focus saved.'); focusView(); } catch (e) { flash(e.message, true); } };
+  $('#fm').onsubmit = e => { e.preventDefault(); send({...Object.fromEntries(PARTS.map(p => [p, {title: val(p + '-title'), share: Number(val(p + '-share')), say: val(p + '-say'), lines: lines(p + '-lines'), asks: lines(p + '-asks'), ...(p === 'grow' ? {shelf: Number(val('grow-shelf'))} : {})}])), vmi: {say: val('vmi-say')}, note: val('f-note')}); };
+  $('#ff').onchange = async e => { try { await send(JSON.parse(await e.target.files[0].text())); } catch { flash('That file can’t be read.', true); } };
+}
+function help() {
+  cur = null; app.innerHTML = `<h1>How to run a QBR</h1><section class="sec"><h2>Before <span>5 min</span></h2><p>Open the account. Sales numbers are already filled in. Check the cart goal, type in how many Elite and Cadet strains are on the shelf now, and tap up to three next steps.</p></section><section class="sec"><h2>During <span>25 to 30 min</span></h2><p>Press Show partner for a clean page without internal notes. Cover how we did and Full Spec carts first. If the buyer is short on time, stop there and agree the next steps.</p></section><section class="sec"><h2>After <span>2 min</span></h2><p>Press Copy recap, paste it into your follow-up email, and set the status to Done. The numbers lock, and your next steps come back next quarter as “What we planned.”</p></section>`;
+}
+start();

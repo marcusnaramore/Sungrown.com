@@ -1,1 +1,1 @@
-{"version":1,"include":["/api/returns/*","/api/academy/*","/api/brand-assets/*","/api/vmi/*","/api/users/*","/api/support/*","/api/crm/*","/api/performance/*","/brandassets/*","/brand-assets/*"],"exclude":[]}
+{"version":1,"include":["/api/returns/*","/api/academy/*","/api/brand-assets/*","/api/vmi/*","/api/users/*","/api/support/*","/api/crm/*","/api/performance/*","/api/qbr/*","/brandassets/*","/brand-assets/*"],"exclude":[]}
