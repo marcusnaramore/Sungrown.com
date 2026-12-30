@@ -114,10 +114,16 @@ export function proposalEmail(o, link, specialist) {
 }
 export function reminderEmail(o, link, kind) {
   const first = (o.buyerName || '').split(' ')[0] || 'there'; const total = o.po ? ' (' + money(o.po.total) + ')' : '';
-  const wed = kind === 'wed';
-  const subject = wed ? `Late: your Sungrown VMI order for ${o.store} needs approval today` : `Last call: approve your Sungrown VMI order by 2 PM today`;
-  const line = wed ? `Your Sungrown VMI proposal for ${o.store}${total} was due for approval Tuesday and is now late. Approve today to keep it in this week's production; items that sell out before you approve may be cut. Last-minute changes close Thursday at 2:00 PM PT.` : `Today at 2:00 PM PT is last call for ${o.store}${total}. After that, the order moves to the next cycle.`;
-  return {subject, text: `Hi ${first},\n\n${line}\n\nReview and approve: ${link}\n\nThanks,\nSungrown VMI Team`, html: shell(`<p>Hi ${esc(first)},</p><p>${esc(line)}</p>${button(link, wed ? 'Review and approve' : 'Approve before 2 PM')}`)};
+  return reminderBody(first, kind, link, `Your approval is still pending for ${o.store}${total}. Could you please approve or adjust it today?`, `Today at 2:00 PM PT is last call for ${o.store}${total}. After that, the order moves to the next cycle.`, 'order',
+    kind === 'wed' ? `Friendly reminder: your Sungrown VMI order for ${o.store}` : `Last call: approve your Sungrown VMI order by 2 PM today`);
+}
+// Wednesday is a friendly nudge (ask, button, the Tuesday best-case note, thanks); Thursday is last call.
+function reminderBody(first, kind, link, wedAsk, thuLine, what, subject) {
+  const wed = kind === 'wed', ask = wed ? wedAsk : thuLine, label = wed ? 'Review and approve' : 'Approve before 2 PM';
+  const note = `A quick note for future weeks: Tuesday afternoon is our best-case approval time. It gives our team the most room to build and deliver your ${what} on schedule. Changes are still open until Thursday at 2:00 PM PT.`, close = wed ? 'Thanks for helping our team stay ahead!' : 'Thanks,';
+  const text = `Hi ${first},\n\n${ask}\n\n${label}: ${link}\n\n${wed ? note + '\n\n' : ''}${close}\nSungrown VMI Team`;
+  const html = shell(`<p>Hi ${esc(first)},</p><p>${esc(ask)}</p>${button(link, label)}${wed ? `<p>${esc(note)}</p>` : ''}<p>${esc(close)}<br>Sungrown VMI Team</p>`);
+  return {subject, text, html};
 }
 
 /* ---------- views ---------- */
@@ -243,10 +249,9 @@ export function groupEmail(g, orders, link, specialist) {
   return {subject, text, html};
 }
 function groupReminderEmail(g, orders, link, kind) {
-  const first = (g.buyerName || '').split(' ')[0] || 'there', wed = kind === 'wed', names = orders.map(o => o.store).join(', ');
-  const subject = wed ? `Late: your Sungrown VMI orders for ${g.name} need approval today` : `Last call: approve your Sungrown VMI orders by 2 PM today`;
-  const line = wed ? `Your Sungrown VMI proposals for ${orders.length} location${orders.length === 1 ? '' : 's'} (${names}) were due for approval Tuesday and are now late. Approve today to keep them in this week's production. Last-minute changes close Thursday at 2:00 PM PT.` : `Today at 2:00 PM PT is last call for ${names}. After that, these orders move to the next cycle.`;
-  return {subject, text: `Hi ${first},\n\n${line}\n\nReview and approve: ${link}\n\nThanks,\nSungrown VMI Team`, html: shell(`<p>Hi ${esc(first)},</p><p>${esc(line)}</p>${button(link, wed ? 'Review and approve' : 'Approve before 2 PM')}`)};
+  const first = (g.buyerName || '').split(' ')[0] || 'there', names = orders.map(o => o.store).join(', '), n = orders.length;
+  return reminderBody(first, kind, link, `Your approval is still pending for ${n} location${n === 1 ? '' : 's'} (${names}). Could you please approve or adjust ${n === 1 ? 'it' : 'them'} today?`, `Today at 2:00 PM PT is last call for ${names}. After that, these orders move to the next cycle.`, n === 1 ? 'order' : 'orders',
+    kind === 'wed' ? `Friendly reminder: your Sungrown VMI orders for ${g.name}` : `Last call: approve your Sungrown VMI orders by 2 PM today`);
 }
 const addLink = async (env, kind, ref, tok) => q(env, 'INSERT OR REPLACE INTO vmi_links(hash,kind,ref,created) VALUES(?,?,?,?)', await sha(tok), kind, ref, now()).run();
 const dropLinks = (env, kind, ref) => q(env, 'DELETE FROM vmi_links WHERE kind=? AND ref=?', kind, ref).run();

@@ -108,7 +108,7 @@ test('approve all closes automatically; reminders reach only open orders; skip n
   const wk = (await t.vmi('week?w=' + week, undefined, staff)).body.orders;
   assert.ok(wk.find(o => o.store === 'Alpha Fictional').keyed, 'as-is approval needs no keying');
   const pre = await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff);
-  assert.equal(pre.status, 200); assert.deepEqual(pre.body.stores.map(s => s.store), ['Gamma Fictional']); assert.match(pre.body.sample.subject, /^Late:/);
+  assert.equal(pre.status, 200); assert.deepEqual(pre.body.stores.map(s => s.store), ['Gamma Fictional']); assert.match(pre.body.sample.subject, /^Friendly reminder:/);
   r = await t.vmi('reminders', {kind: 'wed', week}, staff); assert.deepEqual(r.body.sent, ['Gamma Fictional']);
   assert.equal((await t.vmi('reminders', {kind: 'wed', week, preview: true}, staff)).body.count, 0, 'no double Wednesday reminder');
   assert.equal((await A('Gamma Fictional', 'buyer', undefined)).status, 200, 'the link in the proposal still works after a reminder');
