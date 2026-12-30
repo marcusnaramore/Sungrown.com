@@ -6,14 +6,16 @@ export {bounds, shiftQuarter, quarterOf, quarterName, addDays, isQuarter};
 export const STATUS = {todo: 'Not started', invited: 'Invited', booked: 'Booked', done: 'Done'};
 export const VMI = {on: 'On VMI', trial: 'Will trial VMI', later: 'Not now', exception: 'Exception agreed'};
 export const RESULT = {'': 'Not marked', yes: 'Done', part: 'Partly', no: 'Not done'};
-export const MAX_STEPS = 3, GROWTH = 0.15, ORDERS_MIN = 5, SKUS_MIN = 50, PRODUCT_MINUTES = 15;
+export const MAX_STEPS = 3, GROWTH = 0.15, ORDERS_MIN = 5, SKUS_MIN = 50, PRODUCT_MINUTES = 15, STORY_MINUTES = 5, FEEDBACK_MINUTES = 5;
+// With an opening deck the product talk gets 10 minutes instead of 15, so the meeting still fits in 30.
+export const productMinutes = focus => focus.story?.slides?.length ? 10 : PRODUCT_MINUTES;
 
 // A generic starting point. Managers replace it each quarter under "Quarter focus".
 export const DEFAULT_FOCUS = {
   grow: {title: 'Grow a strength', lines: ['Elite Cartridge', 'Cadet Cartridge'], share: 60, shelf: 0, say: '', asks: ['Add shelf space', 'Book a vendor day', 'Budtender training']},
   fix: {title: 'Fix sell-through', lines: ['Equilibrium Edibles', 'Drops'], share: 20, say: '', asks: ['Staff samples', 'Review pricing', 'Move slow flavors']},
   next: {title: 'Introduce something new', lines: [], share: 20, say: '', asks: ['Add to the first-look list']},
-  vmi: {say: ''}, note: '',
+  vmi: {say: ''}, note: '', story: null,
 };
 export const PARTS = ['grow', 'fix', 'next'];
 
@@ -36,6 +38,11 @@ export const suggestGoal = r => r.grow.now ? nice(r.grow.now * (1 + GROWTH)) : n
 export function shelfPoints(r, focus) {
   if (!focus.grow.shelf) return [];
   return focus.grow.lines.map(l => { const s = r.last?.lines?.[l]?.[2] || 0, name = l.replace(/ Cartridge$/, ''), per = r.last?.stores > 1 ? ' per store' : ''; return !s ? `No ${name} ordered last quarter.` : s >= focus.grow.shelf ? `${name}: ${s} strains ordered${per} last quarter. Keeping ${focus.grow.shelf} on the shelf makes that variety permanent.` : `${name}: ${s} strains ordered${per} last quarter. Moving to ${focus.grow.shelf} adds more choice.`; });
+}
+// The strain counts for the deck's "you already order this many" slide. Null when there were no orders.
+export function strainCounts(r, focus) {
+  const l = focus.grow.lines.map(x => ({name: x.replace(/ Cartridge$/, ''), n: r.last?.lines?.[x]?.[2] || 0})).filter(x => x.n);
+  return l.length ? {lines: l, per: r.last.stores > 1} : null;
 }
 // The five Preferred Partner standards on the partner page.
 export function standards(r, doc, onVmi) {

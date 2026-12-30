@@ -73,11 +73,19 @@ export function cleanDoc(d) {
   if (d.status === 'done' && !steps.length) fail('Add at least one next step before marking this QBR done.');
   return {status: d.status, date: d.date || '', buyer: clean(d.buyer, 120), vmi: d.vmi || '', goal: n(d.goal, 'the goal'), shelf, steps, last, feedback: clean(d.feedback, 1000), notes: clean(d.notes, 2000)};
 }
+// The opening deck: slides the buyer sees, a rep-only note per slide, and the questions to ask afterwards.
+const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers'];
+export function cleanStory(s) {
+  if (!s) return null; if (!Array.isArray(s.slides) || !s.slides.length || s.slides.length > 12) fail('The opening deck needs 1 to 12 slides.');
+  const img = v => { if (!v) return ''; if (!/^\/qbr\/img\/[\w.-]+$/.test(v)) fail('Deck pictures need to be in /qbr/img/.'); return v; };
+  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({t: clean(i.t, 80), d: clean(i.d, 240)})).filter(i => i.t), img: img(x.img), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
+    questions: (Array.isArray(s.questions) ? s.questions : []).slice(0, 4).map(x => ({t: clean(x.t, 240), note: clean(x.note, 400)})).filter(x => x.t)};
+}
 export function cleanFocus(f) {
   if (!f || typeof f !== 'object') fail('This isn’t a quarter focus.'); const out = {};
   for (const p of PARTS) { const x = f[p]; if (!x || !clean(x.title, 80)) fail('Each of the three focus areas needs a title.'); const list = (v, m, len) => (Array.isArray(v) ? v : []).map(s => clean(s, len)).filter(Boolean).slice(0, m); out[p] = {title: clean(x.title, 80), lines: list(x.lines, 8, 80), share: Math.max(0, Math.min(100, Number(x.share) || 0)), say: clean(x.say, 400), asks: list(x.asks, 4, 120), ...(p === 'grow' ? {shelf: Math.max(0, Math.min(99, Math.round(Number(x.shelf) || 0)))} : {})}; }
   if (PARTS.reduce((a, p) => a + out[p].share, 0) !== 100) fail('The three shares need to add up to 100%.');
-  return {...out, vmi: {say: clean(f.vmi?.say, 400)}, note: clean(f.note, 600)};
+  return {...out, vmi: {say: clean(f.vmi?.say, 400)}, note: clean(f.note, 600), story: cleanStory(f.story)};
 }
 
 /* ---------- demo (preview only, fictional) ---------- */
@@ -117,7 +125,7 @@ export async function handle(req, env) {
       if (!(await accounts(env)).some(a => a.id === id)) fail('That account isn’t on the store list.', 404);
       const old = await get(env, k), v = cleanDoc(b.doc); if ((old?.at || null) !== (b.base || null)) fail('Someone else just changed this QBR. Reload to see their version.', 409);
       // A finished QBR keeps the numbers and focus it was run with, so it reads the same next quarter.
-      if (v.status === 'done') v.kept = old?.v.kept || {numbers: (await get(env, 'numbers/' + quarter))?.v.by[id] || {}, asOf: (await get(env, 'numbers/' + quarter))?.v.asOf || '', focus: (await get(env, 'focus/' + quarter))?.v || DEFAULT_FOCUS};
+      if (v.status === 'done') v.kept = old?.v.kept || {numbers: (await get(env, 'numbers/' + quarter))?.v.by[id] || {}, asOf: (await get(env, 'numbers/' + quarter))?.v.asOf || '', focus: {...((await get(env, 'focus/' + quarter))?.v || DEFAULT_FOCUS), story: null}};
       const at = new Date().toISOString(), r = old ? await q(env, 'UPDATE qbr_docs SET v=?,who=?,at=? WHERE k=? AND at=?', JSON.stringify(v), who, at, k, old.at).run() : await q(env, 'INSERT INTO qbr_docs VALUES(?,?,?,?) ON CONFLICT(k) DO NOTHING', k, JSON.stringify(v), who, at).run();
       if (!r.meta.changes) fail('Someone else just changed this QBR. Reload to see their version.', 409);
       return json({ver: at, doc: v});

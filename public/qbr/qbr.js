@@ -1,5 +1,5 @@
 // Sungrown QBRs (/qbr/): the quarter's list, one short page per account, and a clean view to show the partner.
-import {STATUS, VMI, RESULT, MAX_STEPS, PRODUCT_MINUTES, PARTS, review, suggestGoal, shelfPoints, standards, recap, quarterName, bounds, num, usd, pct, day} from './model.js';
+import {STATUS, VMI, RESULT, MAX_STEPS, STORY_MINUTES, FEEDBACK_MINUTES, productMinutes, strainCounts, PARTS, review, suggestGoal, shelfPoints, standards, recap, quarterName, bounds, num, usd, pct, day} from './model.js';
 const $ = s => document.querySelector(s), app = $('#app'), nav = $('#nav'), whoEl = $('#who'), notice = $('#notice');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const TOOLS = [['/crm/', 'CRM'], ['/performance/', 'Performance'], ['/vmi/team/', 'VMI'], ['/support/team/', 'Customer service'], ['/academy/', 'Academy']];
@@ -34,10 +34,10 @@ function signin(cfg, msg) {
   app.querySelectorAll('[data-demo]').forEach(b => b.onclick = async () => { const o = {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}}; const r = await fetch('/api/returns/demo-login', {...o, body: JSON.stringify({email: b.dataset.demo})}), d = await r.json(); await fetch('/api/crm/demo-seed', {...o, headers: {...o.headers, 'x-csrf-token': d.staff.csrf}, body: '{}'}); start(); });
 }
 async function route() {
-  if (!D) return; await flushSave();
+  if (!D) return; await flushSave(); document.body.classList.remove('decking');
   const [v, id] = decodeURIComponent(location.hash.slice(1)).split('-'), a = id && D.accounts.find(x => x.id.replace(/\W/g, '') === id);
   nav.querySelectorAll('a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#' + (v || 'list')));
-  if (v === 'q' && a) open(a); else if (v === 'show' && a) show(a); else if (v === 'focus' && D.me.can.admin) focusView(); else if (v === 'help') help(); else list();
+  if (v === 'q' && a) open(a); else if (v === 'show' && a) show(a); else if (v === 'deck' && a && D.focus.story) deck(a); else if (v === 'focus' && D.me.can.admin) focusView(); else if (v === 'help') help(); else list();
   scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
@@ -67,7 +67,7 @@ function fresh(a) {
   const saved = D.docs[a.id], prev = D.prev[a.id], r = review(numbersOf(a, saved), quarter, focusOf(saved));
   return {status: 'todo', date: '', buyer: a.buyer || '', vmi: a.vmi ? 'on' : '', shelf: {}, steps: [], feedback: '', notes: '', ...structuredClone(saved || {}), last: structuredClone(saved?.last?.length ? saved.last : (prev?.steps || []).map(s => ({t: s.t, r: ''}))), goal: saved?.goal ?? suggestGoal(r)};
 }
-const mins = f => Object.fromEntries(PARTS.map(p => [p, Math.max(1, Math.round(PRODUCT_MINUTES * f[p].share / 100))]));
+const mins = f => Object.fromEntries(PARTS.map(p => [p, Math.max(1, Math.round(productMinutes(D.focus) * f[p].share / 100))]));
 function open(a) {
   if (cur?.id !== a.id) { cur = a; doc = fresh(a); extra = false; }
   const f = focusOf(doc), r = review(numbersOf(a, doc), quarter, f), q = quarterName(quarter), L = quarterName(r.k.last), P = quarterName(r.k.prior), Y = quarterName(r.k.year), ro = D.me.can.edit ? '' : 'disabled', m = mins(f), prevGoal = D.prev[a.id]?.goal, asOf = doc.kept?.asOf || D.asOf;
@@ -77,6 +77,7 @@ function open(a) {
   app.innerHTML = `<div class="qh"><button class="link" data-back>‹ All QBRs</button><h1>${esc(a.name)}</h1><p class="meta">${esc([q + ' QBR', a.rep, a.stores > 1 && a.stores + ' stores'].filter(Boolean).join(' · '))}</p>
   <div class="keys"><div><label class="f" for="d-status">Status</label><select id="d-status" ${ro}>${options(STATUS, doc.status)}</select></div><div><label class="f" for="d-date">Meeting date</label><input type="date" id="d-date" value="${esc(doc.date)}" ${ro}></div><div><label class="f" for="d-buyer">Buyer</label><input type="text" id="d-buyer" value="${esc(doc.buyer)}" ${ro}></div></div></div>
 
+  ${D.focus.story ? opener() : ''}
   <section class="sec"><h2>How we did <span>5 min</span></h2>${!r.last ? '<p>No orders found for last quarter.</p>' : `<div class="three">${stat('Total purchases', r.rev, usd)}${stat('Full Spec carts', r.grow, num)}${stat('Edibles, units', r.fix, num)}</div><p class="meta">${L}${asOf && asOf < bounds(r.k.last).to ? ` so far, through ${day(asOf)}. The quarter isn’t over, so these will move` : ''}.${prevGoal ? ` Goal was ${num(prevGoal)} carts: ${pct((r.grow.now - prevGoal) / prevGoal) || 'met exactly'}.` : ''}</p>`}
   <h3 style="margin-top:20px;font-size:18px">What we planned last quarter</h3><div id="last">${doc.last.map((s, i) => `<div class="lastr"><input type="text" id="l-t${i}" aria-label="Planned step" value="${esc(s.t)}" ${ro}><select id="l-r${i}" aria-label="Result" ${ro}>${options(RESULT, s.r)}</select><button class="x" data-dl="${i}" aria-label="Remove" ${ro}>×</button></div>`).join('') || '<p class="meta">Nothing carried over. Next quarter this fills in from the steps you set below.</p>'}</div>${ro || doc.last.length >= MAX_STEPS ? '' : '<button class="link" data-al>+ Add what you agreed last time</button>'}</section>
 
@@ -95,13 +96,13 @@ function open(a) {
   <details class="more" ${extra ? 'open' : ''}><summary>If there’s time <span>VMI and partner standards</span></summary>
   <h3>VMI</h3>${f.vmi.say ? `<p>${esc(f.vmi.say)}</p>` : ''}<select id="d-vmi" aria-label="VMI" ${ro}><option value="">Not discussed</option>${options(VMI, doc.vmi)}</select>
   <h3>Preferred Partner standards</h3><ul class="std">${standards(r, doc, a.vmi).map(s => `<li><span class="${s.ok ? 'y' : 'z'}" aria-label="${s.ok ? 'Met' : 'Not met'}">${s.ok ? '✓' : '–'}</span><span>${s.name}</span><em>${esc(s.text)}</em></li>`).join('')}</ul>
-  <h3><label for="d-feedback">What the buyer said</label></h3><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea><h3><label for="d-notes">Internal notes</label></h3><textarea id="d-notes" ${ro}>${esc(doc.notes)}</textarea></details>
-  <div class="foot"><button class="btn pri" data-show>Show partner</button><button class="btn" data-copy>Copy recap</button><span class="meta" id="saved"></span></div>`;
+  ${D.focus.story ? '' : `<h3><label for="d-feedback">What the buyer said</label></h3><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea>`}<h3><label for="d-notes">Internal notes</label></h3><textarea id="d-notes" ${ro}>${esc(doc.notes)}</textarea></details>
+  <div class="foot">${D.focus.story ? '<button class="btn pri" data-deck>Present</button><button class="btn" data-show>Numbers only</button>' : '<button class="btn pri" data-show>Show partner</button>'}<button class="btn" data-copy>Copy recap</button><span class="meta" id="saved"></span></div>`;
   bind(a);
 }
 function bind(a) {
   const on = (s, fn) => app.querySelectorAll(s).forEach(b => b.onclick = () => fn(b)), redraw = () => { touch(); const y = scrollY; open(a); scrollTo(0, y); };
-  on('[data-back]', () => { location.hash = 'list'; }); on('[data-show]', () => { location.hash = link('show', a); });
+  on('[data-back]', () => { location.hash = 'list'; }); on('[data-show]', () => { location.hash = link('show', a); }); on('[data-deck]', () => { location.hash = link('deck', a); });
   on('[data-copy]', async () => { try { await navigator.clipboard.writeText(recap(a, doc, quarter, review(numbersOf(a, doc), quarter, focusOf(doc)), focusOf(doc))); flash('Recap copied. Paste it into your follow-up email.'); } catch { flash('Copying isn’t allowed here.', true); } });
   on('[data-ask]', b => { const [k, i] = b.dataset.ask.split('|'), t = focusOf(doc)[k].asks[i], at = doc.steps.findIndex(s => s.t === t); if (at >= 0) doc.steps.splice(at, 1); else { if (doc.steps.length >= MAX_STEPS) return flash(`Keep it to ${MAX_STEPS}. Remove a step first.`, true); doc.steps.push({k, t, who: a.rep || D.me.name, due: ''}); } redraw(); });
   on('[data-ds]', b => { doc.steps.splice(+b.dataset.ds, 1); redraw(); }); on('[data-dl]', b => { doc.last.splice(+b.dataset.dl, 1); redraw(); });
@@ -123,6 +124,44 @@ async function save() {
   await saving; saving = null;
 }
 
+/* ---------- the opening deck ---------- */
+// On the prep page: rep-only talking points per slide, the questions, and the buyer's answers.
+function opener() {
+  const s = D.focus.story, ro = D.me.can.edit ? '' : 'disabled';
+  return `<section class="sec"><h2>Open with ${esc(s.name || 'the story')} <span>${STORY_MINUTES} min, then ${FEEDBACK_MINUTES} of feedback</span></h2><p>Press Present to share the deck. Your talking points stay here, so read them before the call.</p>
+  <details class="pts2"><summary>Talking points</summary><ol>${s.slides.map(x => `<li><b>${esc(x.title)}</b>${x.note ? `<p>${esc(x.note).replace(/\n/g, '<br>')}</p>` : ''}</li>`).join('')}</ol></details>
+  ${s.questions.length ? `<h3>Ask, then let them talk</h3><ul class="pts">${s.questions.map(x => `<li><b>${esc(x.t)}</b>${x.note ? `<br>${esc(x.note)}` : ''}</li>`).join('')}</ul>` : ''}<label class="f" for="d-feedback">What the buyer said</label><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea></section>`;
+}
+const hex = 'M50 3 91 26.5V73.5L50 97 9 73.5V26.5Z';
+// One line's shelf: spots that stay all year are filled, spots that change each quarter are outlined.
+const shelfRow = (name, n) => `<div class="hx"><b>${esc(name)}</b><div role="img" aria-label="${esc(name)}: 8 strains that stay all year and ${n - 8} that change every quarter">${Array.from({length: n}, (_, i) => `<svg viewBox="0 0 100 100" class="${i < 8 ? 'in' : 'out'}" style="--i:${i}"><path d="${hex}"/></svg>`).join('')}</div></div>`;
+function slide(s, a, r) {
+  const f = focusOf(doc), head = `<h2>${esc(s.title)}</h2>${s.body ? `<p>${esc(s.body)}</p>` : ''}`, items = s.items?.length ? `<dl>${s.items.map(i => `<div><dt>${esc(i.t)}</dt>${i.d ? `<dd>${esc(i.d)}</dd>` : ''}</div>`).join('')}</dl>` : '', fine = s.fine ? `<small>${esc(s.fine)}</small>` : '', img = s.img ? `<figure><img src="${esc(s.img)}" alt="${esc(s.alt)}"></figure>` : '';
+  if (s.kind === 'cover') return `<div class="cv">${img}<h1>${esc(s.title)}</h1>${s.body ? `<p>${esc(s.body)}</p>` : ''}<span>${esc(a.name)} · ${quarterName(quarter)}</span></div>`;
+  if (s.kind === 'gap') return `<div class="gp"><div class="hx" aria-hidden="true"><div>${[0, 1, 2, 3, 4, 5].map(i => `<svg viewBox="0 0 100 100" class="${i === 3 ? 'gone' : 'in'}" style="--i:${i * 1.4}"><path d="${hex}"/></svg>`).join('')}</div></div>${head}</div>`;
+  if (s.kind === 'shelf') return `<div class="sh"><div>${head}</div><div class="rows">${f.grow.lines.map(l => shelfRow(l.replace(/ Cartridge$/, ''), f.grow.shelf || 12)).join('')}</div>${items}</div>`;
+  if (s.kind === 'numbers') { const c = strainCounts(r, f); if (!c) return `<div class="tx"><div>${head}${items}${fine}</div></div>`; return `<div class="nm2"><div>${head}</div><div class="big">${c.lines.map(l => `<div><b>${l.n}</b><span>${esc(l.name)} strains${c.per ? ' per store' : ''}<br>ordered in ${quarterName(r.k.last)}</span></div>`).join('')}</div>${items}${fine}</div>`; }
+  return `<div class="tx ${s.kind} ${img ? 'im' : ''}"><div>${head}${items}${fine}</div>${img}</div>`;
+}
+function deck(a) {
+  if (cur?.id !== a.id) { cur = a; doc = fresh(a); extra = false; }
+  const s = D.focus.story, r = review(numbersOf(a, doc), quarter, focusOf(doc)), ro = D.me.can.edit ? '' : 'disabled';
+  document.body.classList.add('decking');
+  app.innerHTML = `<div class="deck"><div class="track" id="track" tabindex="0" aria-label="Presentation">${s.slides.map(x => `<section class="k-${x.kind}">${slide(x, a, r)}</section>`).join('')}
+  ${s.questions.length ? `<section class="k-ask"><div class="ak"><h2>We’d love your take</h2><ol>${s.questions.map(x => `<li>${esc(x.t)}</li>`).join('')}</ol><label for="d-feedback">Notes from today</label><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea></div></section>` : ''}</div>
+  <nav aria-label="Slides"><button data-x aria-label="Close the presentation">Close</button><div class="dots" aria-hidden="true"></div><button data-p aria-label="Previous slide">Back</button><button data-n class="go">Next</button></nav></div>`;
+  const track = $('#track'), all = [...track.children], dots = $('.dots'), nx = $('[data-n]'), pv = $('[data-p]'); let at = 0;
+  dots.innerHTML = all.map(() => '<i></i>').join('');
+  const mark = () => { [...dots.children].forEach((d, i) => d.classList.toggle('on', i <= at)); pv.disabled = !at; nx.textContent = at === all.length - 1 ? 'Your numbers' : 'Next'; };
+  const go = i => { if (i >= all.length) { location.hash = link('show', a); return; } at = Math.max(0, i); track.scrollTo({left: at * track.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); mark(); };
+  let idle = 0; track.onscroll = () => { clearTimeout(idle); idle = setTimeout(() => { at = Math.round(track.scrollLeft / track.clientWidth); mark(); }, 90); };
+  nx.onclick = () => go(at + 1); pv.onclick = () => go(at - 1); $('[data-x]').onclick = () => { location.hash = link('q', a); };
+  const fb = $('#d-feedback'); if (fb) fb.oninput = () => { read(fb); touch(); };
+  deck.keys = e => { if (!document.body.classList.contains('decking') || e.target.tagName === 'TEXTAREA') return; const k = {ArrowRight: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, PageUp: -1}[e.key]; if (e.key === 'Escape') location.hash = link('q', a); else if (k && !(e.key === ' ' && e.target.tagName === 'BUTTON')) { e.preventDefault(); go(at + k); } };
+  mark(); track.focus({preventScroll: true});
+}
+addEventListener('keydown', e => deck.keys?.(e));
+
 /* ---------- what the partner sees ---------- */
 function show(a) {
   if (cur?.id !== a.id) { cur = a; doc = fresh(a); }
@@ -130,7 +169,7 @@ function show(a) {
   const stat = (n, x, fmt) => `<div><b>${fmt(x.now)}</b><span>${n}</span>${x.vsPrior == null ? '' : `<span>${delta(x.vsPrior)} vs ${P}</span>`}</div>`, max = Math.max(r.grow.now, doc.goal || 0, 1), shelf = f.grow.lines.filter(l => doc.shelf[l] != null);
   app.innerHTML = `<div class="pv"><button class="link" data-back>‹ Back to prep</button><h1>${esc(a.name)}</h1><p class="lede">Quarterly business review (QBR) · ${q}</p>
   ${r.last ? `<section class="sec"><h2>${L}${asOf && asOf < bounds(r.k.last).to ? ` <span>through ${day(asOf)}</span>` : ''}</h2><div class="three">${stat('Total purchases', r.rev, usd)}${stat('Full Spec carts', r.grow, num)}${stat('Edibles, units', r.fix, num)}</div>${last.length ? `<h3 style="margin:22px 0 4px;font-size:18px">What we planned</h3><ul class="std">${last.map(s => `<li><span class="${s.r === 'yes' ? 'y' : 'z'}">${s.r === 'yes' ? '✓' : '–'}</span><span>${esc(s.t)}</span><em>${s.r ? RESULT[s.r] : ''}</em></li>`).join('')}</ul>` : ''}</section>` : ''}
-  ${doc.goal ? `<section class="sec"><h2>${q}: more Full Spec</h2>${f.grow.say ? `<p>${esc(f.grow.say)}</p>` : ''}<div class="bars"><span>${L}</span><div class="now"><i style="width:${r.grow.now / max * 74}%"></i><b>${num(r.grow.now)}</b></div><span>${q} goal</span><div class="goal"><i style="width:${doc.goal / max * 74}%"></i><b>${num(doc.goal)}</b></div></div>${f.grow.shelf && shelf.length ? `<p>${shelf.map(l => `${esc(l.replace(/ Cartridge$/, ''))}: ${doc.shelf[l]} on the shelf today, ${f.grow.shelf} in the plan`).join('<br>')}</p>` : ''}</section>` : ''}
+  ${doc.goal ? `<section class="sec"><h2>${q}: more Full Spec</h2>${f.grow.say ? `<p>${esc(f.grow.say)}</p>` : ''}<div class="bars"><span>${L}</span><div class="now"><i style="width:${r.grow.now / max * 74}%"></i><b>${num(r.grow.now)}</b></div><span>${q} goal</span><div class="goal"><i style="width:${doc.goal / max * 74}%"></i><b>${num(doc.goal)}</b></div></div>${f.grow.shelf && shelf.length ? `<p>${shelf.map(l => `${esc(l.replace(/ Cartridge$/, ''))}: ${doc.shelf[l]} on the shelf today, ${f.grow.shelf} in the plan`).join('<br>')}</p>` : ''}${shelfPoints(r, f).length ? `<ul class="pts">${shelfPoints(r, f).map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>` : ''}
   ${steps.length ? `<section class="sec"><h2>Next steps</h2><ol>${steps.map(s => `<li>${esc(s.t)}<small>${esc([s.who, s.due && 'by ' + day(s.due)].filter(Boolean).join(', '))}</small></li>`).join('')}</ol></section>` : ''}</div>`;
   $('[data-back]').onclick = () => { location.hash = link('q', a); };
 }
@@ -141,13 +180,13 @@ function focusView() {
   app.innerHTML = `<h1>${quarterName(quarter)} focus</h1><p class="lede">What every QBR this quarter talks about. Set it once; reps see it on every account.</p><p class="actions"><label class="btn">Load from a file<input type="file" id="ff" accept=".json,application/json" class="hidden"></label></p>
   <form id="fm">${PARTS.map(p => `<section class="sec"><h2>${names[p]}</h2><div class="form2"><div class="two"><div><label class="f" for="${p}-title">Title</label><input type="text" id="${p}-title" value="${esc(f[p].title)}"></div><div><label class="f" for="${p}-share">Share, %</label><input type="number" id="${p}-share" value="${f[p].share}"></div></div>
   <div><label class="f" for="${p}-say">What to say${p === 'grow' ? ' (partners see this too)' : ''}</label><textarea id="${p}-say">${esc(f[p].say)}</textarea></div>${p === 'next' ? '' : `<div><label class="f" for="${p}-lines">Product lines, one per line, named as in Cultivera</label><textarea id="${p}-lines">${esc(f[p].lines.join('\n'))}</textarea></div>`}${p === 'grow' ? `<div><label class="f" for="grow-shelf">Shelf target per line (0 to hide)</label><input type="number" id="grow-shelf" value="${f.grow.shelf || 0}"></div>` : ''}<div><label class="f" for="${p}-asks">Suggested next steps, one per line, up to 4</label><textarea id="${p}-asks">${esc(f[p].asks.join('\n'))}</textarea></div></div></section>`).join('')}
-  <section class="sec"><h2>VMI and notes</h2><div class="form2"><div><label class="f" for="vmi-say">What to say about VMI</label><textarea id="vmi-say">${esc(f.vmi.say)}</textarea></div><div><label class="f" for="f-note">Internal reminder (never shown to partners)</label><textarea id="f-note">${esc(f.note)}</textarea></div></div></section><p class="actions"><button class="btn pri">Save focus</button></p></form>`;
+  <section class="sec"><h2>VMI and notes</h2><div class="form2"><div><label class="f" for="vmi-say">What to say about VMI</label><textarea id="vmi-say">${esc(f.vmi.say)}</textarea></div><div><label class="f" for="f-note">Internal reminder (never shown to partners)</label><textarea id="f-note">${esc(f.note)}</textarea></div></div></section><p class="meta">Opening deck: ${f.story ? `${f.story.slides.length} slides and ${f.story.questions.length} questions. Change it by loading a new file.` : 'none yet. It comes with the focus file.'}</p><p class="actions"><button class="btn pri">Save focus</button></p></form>`;
   const val = id => $('#' + id)?.value ?? '', lines = id => val(id).split('\n').map(s => s.trim()).filter(Boolean);
   const send = async focus => { try { await api('focus', {q: quarter, focus}); await load(quarter); flash('Focus saved.'); focusView(); } catch (e) { flash(e.message, true); } };
-  $('#fm').onsubmit = e => { e.preventDefault(); send({...Object.fromEntries(PARTS.map(p => [p, {title: val(p + '-title'), share: Number(val(p + '-share')), say: val(p + '-say'), lines: lines(p + '-lines'), asks: lines(p + '-asks'), ...(p === 'grow' ? {shelf: Number(val('grow-shelf'))} : {})}])), vmi: {say: val('vmi-say')}, note: val('f-note')}); };
+  $('#fm').onsubmit = e => { e.preventDefault(); send({...Object.fromEntries(PARTS.map(p => [p, {title: val(p + '-title'), share: Number(val(p + '-share')), say: val(p + '-say'), lines: lines(p + '-lines'), asks: lines(p + '-asks'), ...(p === 'grow' ? {shelf: Number(val('grow-shelf'))} : {})}])), vmi: {say: val('vmi-say')}, note: val('f-note'), story: f.story || null}); };
   $('#ff').onchange = async e => { try { await send(JSON.parse(await e.target.files[0].text())); } catch { flash('That file can’t be read.', true); } };
 }
 function help() {
-  cur = null; app.innerHTML = `<h1>How to run a QBR</h1><section class="sec"><h2>Before <span>5 min</span></h2><p>Open the account. Sales numbers are already filled in. Check the cart goal, type in how many Elite and Cadet strains are on the shelf now, and tap up to three next steps.</p></section><section class="sec"><h2>During <span>25 to 30 min</span></h2><p>Press Show partner for a clean page without internal notes. Cover how we did and Full Spec carts first. If the buyer is short on time, stop there and agree the next steps.</p></section><section class="sec"><h2>After <span>2 min</span></h2><p>Press Copy recap, paste it into your follow-up email, and set the status to Done. The numbers lock, and your next steps come back next quarter as “What we planned.”</p></section>`;
+  cur = null; app.innerHTML = `<h1>How to run a QBR</h1><section class="sec"><h2>Before <span>5 min</span></h2><p>Open the account. Sales numbers are already filled in. Check the cart goal, type in how many Elite and Cadet strains are on the shelf now, and tap up to three next steps.</p></section><section class="sec"><h2>During <span>25 to 30 min</span></h2><p>Press Present. The opening deck takes 5 minutes, then ask the questions and give the buyer 5 minutes to talk. The last button goes to their numbers. None of these screens show internal notes. If the buyer is short on time, stop there and agree the next steps.</p></section><section class="sec"><h2>After <span>2 min</span></h2><p>Press Copy recap, paste it into your follow-up email, and set the status to Done. The numbers lock, and your next steps come back next quarter as “What we planned.”</p></section>`;
 }
 start();
