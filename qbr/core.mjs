@@ -70,19 +70,21 @@ export function cleanDoc(d) {
   const steps = (d.steps || []).map(s => ({k: PARTS.includes(s.k) || s.k === 'vmi' ? s.k : '', t: clean(s.t, 200), who: clean(s.who, 80), due: isDate(s.due) ? s.due : ''})).filter(s => s.t);
   const last = (d.last || []).slice(0, MAX_STEPS).map(s => ({t: clean(s.t, 200), r: s.r in RESULT ? s.r : ''})).filter(s => s.t);
   const shelf = Object.fromEntries(Object.entries(d.shelf || {}).slice(0, 8).map(([k, v]) => [clean(k, 80), n(v, 'the shelf count')]).filter(([, v]) => v !== null));
+  // What the buyer tapped or said during the deck: "<slide id>" holds choices, "<slide id>-<n>" holds words.
+  const answers = Object.fromEntries(Object.entries(d.answers || {}).filter(([k]) => PIC.test(k)).slice(0, 30).map(([k, v]) => [k, Array.isArray(v) ? v.slice(0, 8).map(x => clean(x, 80)).filter(Boolean) : clean(v, 1000)]).filter(([, v]) => v.length));
   if (d.status === 'done' && !steps.length) fail('Add at least one next step before marking this QBR done.');
-  return {status: d.status, date: d.date || '', buyer: clean(d.buyer, 120), vmi: d.vmi || '', goal: n(d.goal, 'the goal'), shelf, steps, last, feedback: clean(d.feedback, 1000), notes: clean(d.notes, 2000)};
+  return {status: d.status, date: d.date || '', buyer: clean(d.buyer, 120), vmi: d.vmi || '', goal: n(d.goal, 'the goal'), shelf, steps, last, answers, feedback: clean(d.feedback, 1000), notes: clean(d.notes, 2000)};
 }
 const PIC = /^[a-z0-9-]{1,40}$/, PIC_DATA = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+=*)$/;
 // The opening deck: slides the buyer sees, a rep-only note per slide, and the questions to ask afterwards.
-const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web', 'roadmap', 'duo', 'tease'];
+const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web', 'roadmap', 'duo', 'tease', 'poll', 'open'];
 const TYPES = ['Sativa', 'Hybrid-Sativa', 'Hybrid', 'Hybrid-Indica', 'Indica'];
 export function cleanStory(s) {
-  if (!s) return null; if (!Array.isArray(s.slides) || !s.slides.length || s.slides.length > 12) fail('The opening deck needs 1 to 12 slides.');
+  if (!s) return null; if (!Array.isArray(s.slides) || !s.slides.length || s.slides.length > 18) fail('The opening deck needs 1 to 18 slides.');
   // A picture is a name. The picture itself is stored apart from the focus and only signed-in staff can load it.
   const img = v => { if (!v) return ''; if (!PIC.test(v)) fail('Picture names can use lowercase letters, numbers and dashes.'); return v; };
   const strains = l => (Array.isArray(l) ? l : []).slice(0, 12).map(x => [clean(x?.[0], 60), TYPES.includes(x?.[1]) ? x[1] : '']).filter(x => x[0]);
-  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', tag: clean(x.tag, 60), title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({...(['enough', 'short'].includes(i.when) ? {when: i.when} : {}), tag: clean(i.tag, 60), t: clean(i.t, 80), d: clean(i.d, 240), img: img(i.img), alt: clean(i.alt, 160)})).filter(i => i.t), img: img(x.img), groups: (Array.isArray(x.groups) ? x.groups : []).slice(0, 2).map(g => ({name: clean(g.name, 40), when: clean(g.when, 60), img: img(g.img), alt: clean(g.alt, 160), core: strains(g.core), rot: strains(g.rot)})), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
+  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', id: PIC.test(x.id || '') ? x.id : '', one: !!x.one, ask: clean(x.ask, 160), tag: clean(x.tag, 60), title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({...(['enough', 'short'].includes(i.when) ? {when: i.when} : {}), tag: clean(i.tag, 60), t: clean(i.t, 80), d: clean(i.d, 240), step: clean(i.step, 200), img: img(i.img), alt: clean(i.alt, 160)})).filter(i => i.t), img: img(x.img), groups: (Array.isArray(x.groups) ? x.groups : []).slice(0, 2).map(g => ({name: clean(g.name, 40), when: clean(g.when, 60), img: img(g.img), alt: clean(g.alt, 160), core: strains(g.core), rot: strains(g.rot)})), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
     questions: (Array.isArray(s.questions) ? s.questions : []).slice(0, 4).map(x => ({t: clean(x.t, 240), note: clean(x.note, 400)})).filter(x => x.t)};
 }
 export function cleanFocus(f) {

@@ -45,6 +45,10 @@ export function strainCounts(r, focus) {
   // enough: they already order about three quarters of the shelf target, so "you already manage this" is true.
   return l.length ? {lines: l, per: r.last.stores > 1, enough: l.reduce((a, x) => a + x.n, 0) >= (focus.grow.shelf || 0) * focus.grow.lines.length * 0.75} : null;
 }
+// The deck's questions with the buyer's answers, for the prep page.
+export const dialogue = (story, answers = {}) => (story?.slides || []).filter(s => s.id).flatMap(s => [
+  ...(s.kind === 'poll' ? [{q: s.title, a: (answers[s.id] || []).join(', '), note: s.note}] : (s.items || []).map((i, n) => ({q: i.t, a: answers[`${s.id}-${n}`] || '', note: i.d}))),
+  ...(s.kind === 'poll' && s.ask ? [{q: s.ask, a: answers[`${s.id}-ask`] || ''}] : [])]);
 // The five Preferred Partner standards on the partner page.
 export function standards(r, doc, onVmi) {
   const n = r.last, per = n ? n.orders / Math.max(1, n.stores) : 0, many = n?.stores > 1 ? ' per store' : '', vmi = doc.vmi || (onVmi ? 'on' : '');

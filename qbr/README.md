@@ -8,11 +8,11 @@ This repository is public. Accounts, sales, notes and the quarter's focus live o
 - **API:** `qbr/core.mjs` at `/api/qbr/*`. **Table:** `qbr_docs` (`migrations/0016_qbr.sql`, also created on first request). **Tests:** `tests/qbr.test.mjs`.
 
 ## The opening deck
-If the quarter focus has a `story`, the rep's **Present** button opens a full-screen deck (5 minutes), then a feedback page (5 minutes), then the store's numbers. The product talk drops from 15 to 10 minutes so the meeting stays at 30. Slides, questions and rep-only notes are in the focus file, so change them by loading a new one. Notes and competitor names show only on the prep page. Pictures ride along in the focus file (`images`, name to data URI, up to 12, 500 KB each), are stored in the database and are served only to signed-in staff.
+If the quarter focus has a `story`, the rep's **Present** button opens a full-screen deck (about 10 minutes, with questions built in), then the store's numbers. Answers save to the QBR under each slide's `id` and show on the prep page. The product talk drops from 15 to 10 minutes so the meeting stays at 30. Slides, questions and rep-only notes are in the focus file, so change them by loading a new one. Notes and competitor names show only on the prep page. Pictures ride along in the focus file (`images`, name to data URI, up to 12, 500 KB each), are stored in the database and are served only to signed-in staff.
 
 The look follows marketing's Q1 Promotional Roadmap: textured charcoal, orange dates, white capitals. A slide's `tag` is its orange date.
 
-Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `web` (wide screenshot), `roadmap` (dotted timeline, one stop per item), `duo` (two items side by side), `tease` (a picture fills the slide), `lineup` (named strains by line), `numbers` (this store's strain counts; an item with `when` set to `enough` or `short` shows only to stores that do or don't already order about 75% of the shelf target).
+Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `web` (wide screenshot), `roadmap` (dotted timeline, one stop per item), `duo` (two items side by side), `tease` (a picture fills the slide), `poll` (tap answers; `one` for a single choice, an item's `step` becomes a next step, `ask` adds a text box), `open` (questions with text boxes), `lineup` (named strains by line), `numbers` (this store's strain counts; an item with `when` set to `enough` or `short` shows only to stores that do or don't already order about 75% of the shelf target).
 
 ## The page
 1. How we did: purchases, Full Spec carts and edibles, plus last quarter's steps.

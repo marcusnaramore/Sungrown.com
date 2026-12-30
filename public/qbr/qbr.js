@@ -1,5 +1,5 @@
 // Sungrown QBRs (/qbr/): the quarter's list, one short page per account, and a clean view to show the partner.
-import {STATUS, VMI, RESULT, MAX_STEPS, STORY_MINUTES, FEEDBACK_MINUTES, productMinutes, strainCounts, PARTS, review, suggestGoal, shelfPoints, standards, recap, quarterName, bounds, num, usd, pct, day} from './model.js';
+import {STATUS, VMI, RESULT, MAX_STEPS, STORY_MINUTES, FEEDBACK_MINUTES, productMinutes, strainCounts, dialogue, PARTS, review, suggestGoal, shelfPoints, standards, recap, quarterName, bounds, num, usd, pct, day} from './model.js';
 const $ = s => document.querySelector(s), app = $('#app'), nav = $('#nav'), whoEl = $('#who'), notice = $('#notice');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const TOOLS = [['/crm/', 'CRM'], ['/performance/', 'Performance'], ['/vmi/team/', 'VMI'], ['/support/team/', 'Customer service'], ['/academy/', 'Academy']];
@@ -65,7 +65,7 @@ function list() {
 /* ---------- one QBR ---------- */
 function fresh(a) {
   const saved = D.docs[a.id], prev = D.prev[a.id], r = review(numbersOf(a, saved), quarter, focusOf(saved));
-  return {status: 'todo', date: '', buyer: a.buyer || '', vmi: a.vmi ? 'on' : '', shelf: {}, steps: [], feedback: '', notes: '', ...structuredClone(saved || {}), last: structuredClone(saved?.last?.length ? saved.last : (prev?.steps || []).map(s => ({t: s.t, r: ''}))), goal: saved?.goal ?? suggestGoal(r)};
+  return {status: 'todo', date: '', buyer: a.buyer || '', vmi: a.vmi ? 'on' : '', shelf: {}, steps: [], answers: {}, feedback: '', notes: '', ...structuredClone(saved || {}), last: structuredClone(saved?.last?.length ? saved.last : (prev?.steps || []).map(s => ({t: s.t, r: ''}))), goal: saved?.goal ?? suggestGoal(r)};
 }
 const mins = f => Object.fromEntries(PARTS.map(p => [p, Math.max(1, Math.round(productMinutes(D.focus) * f[p].share / 100))]));
 function open(a) {
@@ -113,6 +113,7 @@ function bind(a) {
 function read(e) {
   const v = e.type === 'number' ? (e.value === '' ? null : Number(e.value)) : e.value, m = e.id.match(/^([sl])-([twdr])(\d+)$/);
   if (m) { const s = (m[1] === 's' ? doc.steps : doc.last)[m[3]]; if (s) s[{t: 't', w: 'who', d: 'due', r: 'r'}[m[2]]] = v; }
+  else if (e.id.startsWith('a-')) doc.answers[e.id.slice(2)] = v;
   else if (e.dataset.shelf) doc.shelf[e.dataset.shelf] = v; else if (e.id.startsWith('d-')) doc[e.id.slice(2)] = v;
 }
 const said = t => { const s = $('#saved'); if (s) s.textContent = t; };
@@ -127,9 +128,10 @@ async function save() {
 /* ---------- the opening deck ---------- */
 // On the prep page: rep-only talking points per slide, the questions, and the buyer's answers.
 function opener() {
-  const s = D.focus.story, ro = D.me.can.edit ? '' : 'disabled';
-  return `<section class="sec"><h2>Open with ${esc(s.name || 'the story')} <span>${STORY_MINUTES} min, then ${FEEDBACK_MINUTES} of feedback</span></h2><p>Press Present to share the deck. Your talking points stay here, so read them before the call.</p>
+  const s = D.focus.story, ro = D.me.can.edit ? '' : 'disabled', talk = dialogue(s, doc.answers);
+  return `<section class="sec"><h2>Open with ${esc(s.name || 'the story')} <span>${STORY_MINUTES + FEEDBACK_MINUTES} min, half of it the buyer talking</span></h2><p>Press Present to share the deck. Your talking points stay here, so read them before the call.</p>
   <details class="pts2"><summary>Talking points</summary><ol>${s.slides.map(x => `<li><b>${esc(x.title)}</b>${x.note ? `<p>${esc(x.note).replace(/\n/g, '<br>')}</p>` : ''}</li>`).join('')}</ol></details>
+  ${talk.length ? `<h3>What you’ll ask, and what they said</h3><ul class="pts">${talk.map(x => `<li><b>${esc(x.q)}</b>${x.a ? `<br><span class="said">${esc(x.a)}</span>` : x.note && x.note.length < 260 ? `<br>${esc(x.note)}` : ''}</li>`).join('')}</ul>` : ''}
   ${s.questions.length ? `<h3>Ask, then let them talk</h3><ul class="pts">${s.questions.map(x => `<li><b>${esc(x.t)}</b>${x.note ? `<br>${esc(x.note)}` : ''}</li>`).join('')}</ul>` : ''}<label class="f" for="d-feedback">What the buyer said</label><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea></section>`;
 }
 const hex = 'M50 3 91 26.5V73.5L50 97 9 73.5V26.5Z';
@@ -144,6 +146,9 @@ function slide(s0, a, r) {
   if (s.kind === 'cover') return `<div class="cv">${img}${tag(s.tag)}<h1>${esc(s.title)}</h1>${s.body ? `<p>${esc(s.body)}</p>` : ''}<span>${esc(a.name)} · ${quarterName(quarter)}</span></div>`;
   if (s.kind === 'lineup') return `<div class="lu">${head}<div class="halves">${(s.groups || []).map(g => `<div><h3>${esc(g.name)}<span>${esc(g.when)}</span></h3>${g.img ? `<div class="vs"><img src="${esc(pic(g.img))}" alt="${esc(g.alt)}"><ul>${g.core.map(x => `<li>${esc(x[0])}</li>`).join('')}</ul></div>` : `<h4>Icons, here all year</h4><ul>${g.core.map(strain).join('')}</ul><h4>First quarterly strains</h4><ul>${g.rot.map(strain).join('')}</ul>`}</div>`).join('')}</div></div>`;
   if (s.kind === 'roadmap' || s.kind === 'duo') return `<div class="${s.kind === 'duo' ? 'du' : 'rm'}">${head}<ol>${s.items.map(i => `<li>${i.img ? `<figure><img src="${esc(pic(i.img))}" alt="${esc(i.alt)}"></figure>` : ''}<div>${tag(i.tag)}<h3>${esc(i.t)}</h3><p>${esc(i.d)}</p></div></li>`).join('')}</ol></div>`;
+  const ro = D.me.can.edit ? '' : 'disabled', box = (k, label) => `<div class="say"><label for="a-${k}">${esc(label)}</label><textarea id="a-${k}" ${ro}>${esc(doc.answers[k] || '')}</textarea></div>`;
+  if (s.kind === 'poll') return `<div class="po">${head}<div class="opts ${s.items.some(i => i.img) ? 'pics' : ''}" role="group" aria-label="${esc(s.title)}">${s.items.map((i, n) => { const on = (doc.answers[s.id] || []).includes(i.t); return `<button data-opt="${esc(s.id)}|${n}" aria-pressed="${on}" ${ro}>${i.img ? `<img src="${esc(pic(i.img))}" alt="">` : ''}<b>${esc(i.t)}</b>${i.d ? `<span>${esc(i.d)}</span>` : ''}</button>`; }).join('')}</div>${s.ask ? box(s.id + '-ask', s.ask) : ''}</div>`;
+  if (s.kind === 'open') return `<div class="po">${head}<div class="opens">${s.items.map((i, n) => box(`${s.id}-${n}`, i.t)).join('')}</div></div>`;
   if (s.kind === 'tease') return `<div class="tz">${img}<div>${head}</div></div>`;
   if (s.kind === 'web') return `<div class="wb"><div>${head}${items}</div>${img}</div>`;
   if (s.kind === 'gap') return `<div class="gp"><div class="hx" aria-hidden="true"><div>${[0, 1, 2, 3, 4, 5].map(i => `<svg viewBox="0 0 100 100" class="${i === 3 ? 'gone' : 'in'}" style="--i:${i * 1.4}"><path d="${hex}"/></svg>`).join('')}</div></div>${head}</div>`;
@@ -164,7 +169,14 @@ function deck(a) {
   const go = i => { if (i >= all.length) { location.hash = link('show', a); return; } at = Math.max(0, i); track.scrollTo({left: at * track.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); mark(); };
   let idle = 0; track.onscroll = () => { clearTimeout(idle); idle = setTimeout(() => { at = Math.round(track.scrollLeft / track.clientWidth); mark(); }, 90); };
   nx.onclick = () => go(at + 1); pv.onclick = () => go(at - 1); $('[data-x]').onclick = () => { location.hash = link('q', a); };
-  const fb = $('#d-feedback'); if (fb) fb.oninput = () => { read(fb); touch(); };
+  app.querySelectorAll('.deck textarea').forEach(e => { e.oninput = () => { read(e); touch(); }; });
+  app.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
+    const [id, n] = b.dataset.opt.split('|'), q = s.slides.find(x => x.id === id), it = q.items[n], had = doc.answers[id] || [], on = !had.includes(it.t);
+    doc.answers[id] = q.one ? (on ? [it.t] : []) : on ? [...had, it.t] : had.filter(x => x !== it.t);
+    // A choice can carry a next step: picking it adds the step, changing your mind takes it back out.
+    for (const i of q.items) if (i.step) { const at = doc.steps.findIndex(x => x.t === i.step), want = doc.answers[id].includes(i.t); if (want && at < 0) { if (doc.steps.length < MAX_STEPS) doc.steps.unshift({k: 'grow', t: i.step, who: a.rep || D.me.name, due: ''}); else flash(`There are already ${MAX_STEPS} next steps, so this one wasn’t added.`, true); } else if (!want && at >= 0) doc.steps.splice(at, 1); }
+    app.querySelectorAll(`[data-opt^="${id}|"]`).forEach((x, i) => x.setAttribute('aria-pressed', doc.answers[id].includes(q.items[i].t))); touch();
+  });
   deck.keys = e => { if (!document.body.classList.contains('decking') || e.target.tagName === 'TEXTAREA') return; const k = {ArrowRight: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, PageUp: -1}[e.key]; if (e.key === 'Escape') location.hash = link('q', a); else if (k && !(e.key === ' ' && e.target.tagName === 'BUTTON')) { e.preventDefault(); go(at + k); } };
   mark(); track.focus({preventScroll: true});
 }
@@ -195,6 +207,6 @@ function focusView() {
   $('#ff').onchange = async e => { try { await send(JSON.parse(await e.target.files[0].text())); } catch { flash('That file can’t be read.', true); } };
 }
 function help() {
-  cur = null; app.innerHTML = `<h1>How to run a QBR</h1><section class="sec"><h2>Before <span>5 min</span></h2><p>Open the account. Sales numbers are already filled in. Check the cart goal, type in how many Elite and Cadet strains are on the shelf now, and tap up to five next steps.</p></section><section class="sec"><h2>During <span>25 to 30 min</span></h2><p>Press Present. The opening deck takes 5 minutes, then ask the questions and give the buyer 5 minutes to talk. The last button goes to their numbers. None of these screens show internal notes. If the buyer is short on time, stop there and agree the next steps.</p></section><section class="sec"><h2>After <span>2 min</span></h2><p>Press Copy recap, paste it into your follow-up email, and set the status to Done. The numbers lock, and your next steps come back next quarter as “What we planned.”</p></section>`;
+  cur = null; app.innerHTML = `<h1>How to run a QBR</h1><section class="sec"><h2>Before <span>5 min</span></h2><p>Open the account. Sales numbers are already filled in. Check the cart goal, type in how many Elite and Cadet strains are on the shelf now, and tap up to five next steps.</p></section><section class="sec"><h2>During <span>25 to 30 min</span></h2><p>Press Present. The opening deck takes about 10 minutes, with questions built in: tap the buyer’s answers as they talk. The last button goes to their numbers. None of these screens show internal notes. If the buyer is short on time, stop there and agree the next steps.</p></section><section class="sec"><h2>After <span>2 min</span></h2><p>Press Copy recap, paste it into your follow-up email, and set the status to Done. The numbers lock, and your next steps come back next quarter as “What we planned.”</p></section>`;
 }
 start();

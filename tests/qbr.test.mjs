@@ -1,7 +1,7 @@
 import {test} from 'node:test'; import assert from 'node:assert/strict'; import {DatabaseSync} from 'node:sqlite'; import {readFile} from 'node:fs/promises';
 import {handle as returns} from '../returns/core.mjs'; import {handle as crm} from '../crm/core.mjs'; import {adapter} from '../returns/dev.mjs';
 import {handle, combine, refresh, cleanFocus, cleanDoc, accounts} from '../qbr/core.mjs';
-import {planQuarter, quartersFor, review, suggestGoal, standards, recap, shelfPoints, strainCounts, DEFAULT_FOCUS} from '../public/qbr/model.js';
+import {planQuarter, quartersFor, review, suggestGoal, standards, recap, shelfPoints, strainCounts, dialogue, DEFAULT_FOCUS} from '../public/qbr/model.js';
 // Fictional stores only.
 async function setup() {
   const db = new DatabaseSync(':memory:'); for (const f of ['0001_returns', '0002_delivery_receipts', '0003_launch_policy_proposal', '0004_confirm_monthly_cap_and_manual_exceptions', '0005_catalog_trust_credits', '0012_crm', '0015_crm_history', '0016_qbr']) db.exec(await readFile(`migrations/${f}.sql`, 'utf8'));
@@ -61,7 +61,12 @@ test('deck pictures: stored apart, staff only, images only', async () => {
 });
 test('opening deck: pictures only by name, notes never reach a finished QBR’s copy, saved with the focus', async () => {
   const story = {name: 'Demo', slides: [{kind: 'cover', title: 'Hello', note: 'REPONLY'}], questions: [{t: 'What do you think?'}]};
-  assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {...story, slides: [{title: 'x', img: 'https://evil.example/a.png'}]}}), /Picture names/); assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {slides: []}}), /1 to 12/);
+  assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {...story, slides: [{title: 'x', img: 'https://evil.example/a.png'}]}}), /Picture names/); assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {slides: []}}), /1 to 18/);
   const {call} = await setup(), q = '2027Q1'; assert.equal((await call('lead', 'focus', {q, focus: {...DEFAULT_FOCUS, story}})).focus.story.slides[0].note, 'REPONLY'); await call('rep', 'state');
   const d = await call('rep', 'save', {q, id: 'WA - 901', doc: {status: 'done', steps: [step], feedback: 'More Cadet'}, base: null}); assert.equal(d.doc.kept.focus.story, null); assert.equal((await call('rep', 'state')).focus.story.questions.length, 1);
+});
+test('deck answers: saved with the QBR, tidied, and shown beside their questions', () => {
+  const d = cleanDoc({status: 'todo', answers: {excited: ['Galaxy', '', 'x'.repeat(200)], 'shelf-0': ' About half ', 'Bad Key': 'no', empty: []}}); assert.deepEqual(Object.keys(d.answers), ['excited', 'shelf-0']); assert.equal(d.answers.excited[1].length, 80); assert.equal(d.answers['shelf-0'], 'About half'); assert.deepEqual(cleanDoc({status: 'todo'}).answers, {});
+  const story = {slides: [{kind: 'cover', title: 'x'}, {kind: 'poll', id: 'excited', title: 'Which?', ask: 'Why?', items: [{t: 'Galaxy'}]}, {kind: 'open', id: 'shelf', items: [{t: 'How many?'}]}]};
+  assert.deepEqual(dialogue(story, d.answers).map(x => x.q + x.a.slice(0, 6)), ['Which?Galaxy', 'Why?', 'How many?About ']);
 });
