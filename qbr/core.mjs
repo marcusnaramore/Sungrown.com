@@ -132,8 +132,10 @@ export async function handle(req, env) {
     if (path === 'shared-pic' && G) { const x = await sharedBy(env, url.searchParams.get('k')), n = url.searchParams.get('n'), d = await sharedDeck(env, x); if (!d.slides.some(s => [s, ...s.items, ...s.groups].some(i => i.img === n || i.still === n))) fail('Not found.', 404); return picture(env, x.q, n); }
     const s = await staffSession(req, env), roles = rolesOf(s), has = l => roles.some(r => l.includes(r)), who = s.name || s.email;
     // Buyer names and call notes: the same people who can see them in the CRM.
-    if (!has(CONTACT_ROLES)) fail('QBRs are for Sales, Managers, Admins and VMI specialists.', 403);
-    const can = {edit: has(WORK_ROLES), admin: has(ADMIN_ROLES)}, need = k => { if (!can[k]) fail(k === 'admin' ? 'Only Managers and Admins can do this.' : 'View only: ask an Admin to add you to the Sales Team.', 403); };
+    // Marketing sees the QBRs, the deck and the buyer's feedback, but not buyer names or internal notes, as in the CRM.
+    const contacts = has(CONTACT_ROLES); if (!contacts && !roles.includes('marketing')) fail('QBRs are for Sales, Marketing, Managers, Admins and VMI specialists.', 403);
+    const open = ({notes, buyer, ...d}) => contacts ? {...d, notes, buyer} : d;
+    const can = {contacts, edit: has(WORK_ROLES), admin: has(ADMIN_ROLES)}, need = k => { if (!can[k]) fail(k === 'admin' ? 'Only Managers and Admins can do this.' : 'View only: ask an Admin to add you to the Sales Team.', 403); };
     const quarterIn = v => { if (!isQuarter(v)) fail('Unknown quarter.'); return v; }, now = planQuarter(today(env));
 
     if (path === 'state' && G) {
@@ -144,8 +146,8 @@ export async function handle(req, env) {
       const first = (await q(env, "SELECT MIN(k) k FROM qbr_docs WHERE k>='qbr/' AND k<'qbr0'").first())?.k?.split('/')[1] || now, quarters = []; for (let x = first < now ? first : now; x <= shiftQuarter(now, 1); x = shiftQuarter(x, 1)) quarters.push(x);
       const shares = can.edit ? Object.fromEntries(((await q(env, 'SELECT k,v FROM qbr_docs WHERE k>=? AND k<?', `sharekey/${quarter}/`, `sharekey/${quarter}0`).all()).results || []).map(x => [x.k.split('/')[2], JSON.parse(x.v)]).filter(x => x[1].until >= today(env))) : {};
       return json({me: {name: who, csrf: s.csrf, can}, today: today(env), quarter, quarters, focus: focus?.v || DEFAULT_FOCUS, focusSet: !!focus, focusVer: focus?.at || null, shares,
-        accounts: list.map(({names, own, ...a}) => ({...a, numbers: nums?.v.by[a.id] || {}})),
-        docs: Object.fromEntries(docs.map(d => [d.id, d.v])), vers: Object.fromEntries(docs.map(d => [d.id, d.at])), prev: Object.fromEntries(before.map(d => [d.id, {goal: d.v.goal, steps: d.v.steps}])), asOf: nums?.v.asOf || '', pulled: nums?.at || ''});
+        accounts: list.map(({names, own, ...a}) => ({...open(a), numbers: nums?.v.by[a.id] || {}})),
+        docs: Object.fromEntries(docs.map(d => [d.id, open(d.v)])), vers: Object.fromEntries(docs.map(d => [d.id, d.at])), prev: Object.fromEntries(before.map(d => [d.id, {goal: d.v.goal, steps: d.v.steps}])), asOf: nums?.v.asOf || '', pulled: nums?.at || ''});
     }
     if (path === 'find' && G) { const t = norm(url.searchParams.get('s')); return json({found: t.length < 2 ? [] : (await accounts(env)).filter(a => norm(a.name).includes(t)).slice(0, 8).map(a => ({id: a.id, name: a.name, rep: a.rep}))}); }
     if (path === 'save' && P) {

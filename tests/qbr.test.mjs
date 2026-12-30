@@ -30,7 +30,7 @@ test('review, goal, standards and recap', () => {
   const t = recap({name: 'Shop'}, {goal: 230, steps: [step], notes: 'SECRET', feedback: 'PRIVATE'}, '2027Q1', r, {...DEFAULT_FOCUS, note: 'INTERNAL'}); assert.match(t, /Add shelf space \(Sam, by Jan 20\)/); assert.doesNotMatch(t, /SECRET|INTERNAL|PRIVATE/);
 });
 test('access: signed-in sales and VMI only; VMI is view only; only managers set the focus', async () => {
-  const {call} = await setup(); assert.equal((await call(null, 'state')).status, 401); assert.equal((await call('marketing', 'state')).status, 403); assert.equal((await call('vmi', 'state')).status, 200);
+  const {call} = await setup(); assert.equal((await call(null, 'state')).status, 401); assert.equal((await call('marketing', 'state')).status, 200); assert.equal((await call('fulfillment', 'state')).status, 403); assert.equal((await call('vmi', 'state')).status, 200);
   assert.equal((await call('vmi', 'save', {})).status, 403); assert.equal((await call('rep', 'focus', {q: '2027Q1', focus: DEFAULT_FOCUS})).status, 403); assert.equal((await call('lead', 'focus', {q: '2027Q1', focus: DEFAULT_FOCUS})).status, 200);
   assert.equal((await call('rep', 'save', {}, {origin: 'http://evil'})).status, 403); assert.equal((await call('rep', 'save', {}, {'x-csrf-token': 'no'})).status, 403);
 });
@@ -81,4 +81,10 @@ test('buyer link: no sign-in, only what the slides show, and it can be turned of
   const pic = async n => (await handle(new Request(`http://t/api/qbr/shared-pic?k=${share.t}&n=${n}`), env)).status; assert.equal(await pic('logo'), 200); assert.equal(await pic('hidden'), 404); assert.equal((await call(null, 'state')).status, 401);
   assert.equal((await call(null, 'shared?k=' + 'a'.repeat(48))).status, 404); env.QBR_TODAY = '2027-03-01'; assert.equal((await call(null, 'shared?k=' + share.t)).status, 404); env.QBR_TODAY = '2026-12-29';
   await call('rep', 'share', {q, id, off: true}); assert.equal((await call(null, 'shared?k=' + share.t)).status, 404);
+});
+test('marketing: sees QBRs and buyer feedback, never buyer names or internal notes, and can’t change anything', async () => {
+  const {call} = await setup(), q = '2027Q1', id = 'WA - 901'; await call('rep', 'state'); await call('rep', 'save', {q, id, doc: {status: 'booked', buyer: 'BUYERNAME', notes: 'SECRET', feedback: 'Loves Galaxy', answers: {x: ['A']}, steps: [step]}, base: null});
+  const s = await call('marketing', 'state'), raw = JSON.stringify(s); assert.deepEqual(s.me.can, {contacts: false, edit: false, admin: false}); assert.equal(s.docs[id].feedback, 'Loves Galaxy'); assert.deepEqual(s.docs[id].answers, {x: ['A']}); assert.doesNotMatch(raw, /SECRET|BUYERNAME/); assert.ok(s.accounts.every(a => !('buyer' in a)));
+  assert.equal((await call('rep', 'state')).docs[id].notes, 'SECRET');
+  for (const p of ['save', 'share', 'focus', 'refresh']) assert.equal((await call('marketing', p, {q, id})).status, 403);
 });

@@ -23,7 +23,7 @@ Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list
 **Show partner** leaves out internal notes, buyer feedback and the internal reminder. **Copy recap** makes the follow-up email text.
 
 ## Who can do what
-Sales, Managers and Admins edit. VMI specialists view. Managers and Admins set the quarter focus. Everyone else is refused, because pages hold buyer names and call notes.
+Sales, Managers and Admins edit. VMI specialists view. The Marketing Team views too, including the deck and buyer feedback, but the server leaves out buyer names and internal notes, as in the CRM. Managers and Admins set the quarter focus. Everyone else is refused.
 
 ## Data
 - **Accounts:** the CRM store list. Stores marked as parent-company members roll into their group. Preferred accounts are listed automatically; others can be added.
