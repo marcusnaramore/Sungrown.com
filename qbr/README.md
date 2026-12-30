@@ -12,7 +12,7 @@ If the quarter focus has a `story`, the rep's **Present** button opens a full-sc
 
 The look follows marketing's Q1 Promotional Roadmap: textured charcoal, orange dates, white capitals. A slide's `tag` is its orange date.
 
-Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `web` (wide screenshot), `roadmap` (dotted timeline, one stop per item), `duo` (two items side by side), `tease` (a picture fills the slide), `poll` (tap answers; `one` for a single choice, an item's `step` becomes a next step, `ask` adds a text box), `open` (questions with text boxes), `lineup` (named strains by line), `numbers` (this store's strain counts; an item with `when` set to `enough` or `short` shows only to stores that do or don't already order about 75% of the shelf target).
+Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `web` (wide screenshot), `roadmap` (dotted timeline, one stop per item), `duo` (two items side by side), `tease` (a picture fills the slide), `poll` (tap answers; `one` for a single choice, an item's `step` becomes a next step, an item with `after` stays hidden until that answer is picked, `ask` adds a text box), `open` (questions with text boxes), `lineup` (named strains by line), `numbers` (this store's strain counts; an item with `when` set to `enough` or `short` shows only to stores that do or don't already order about 75% of the shelf target).
 
 ## The page
 1. How we did: purchases, Full Spec carts and edibles, plus last quarter's steps.
