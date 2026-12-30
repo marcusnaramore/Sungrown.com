@@ -35,7 +35,7 @@ details.more{border-top:1px solid var(--line);margin-top:34px}details.more>summa
 body.decking{overflow:hidden}
 .deck{--sp:linear-gradient(90deg,#5ECBEE,#BFE6DF 30%,#F7F3B8 52%,#F6E44C 70%,#F2A33C 86%,#E8382F);position:fixed;inset:0;z-index:30;background:radial-gradient(1.5px 1.5px at 12% 22%,#fff,transparent),radial-gradient(1px 1px at 78% 14%,#fff,transparent),radial-gradient(1.5px 1.5px at 91% 41%,#cfe4ff,transparent),radial-gradient(1px 1px at 34% 9%,#fff,transparent),radial-gradient(1px 1px at 58% 31%,#cfe4ff,transparent),radial-gradient(1px 1px at 6% 58%,#fff,transparent),radial-gradient(1.5px 1.5px at 66% 63%,#fff,transparent),#02040D;color:#fff;display:grid;grid-template-rows:minmax(0,1fr) auto}
 .deck h1,.deck h2{font-family:Archivo,'Space Grotesk',sans-serif;font-stretch:125%;font-weight:800;letter-spacing:-.02em;line-height:1.04;text-wrap:balance;color:#fff}
-.deck h1{font-size:clamp(34px,6.4vw,84px);max-width:15ch}.deck h2{font-size:clamp(28px,4.4vw,56px);max-width:20ch}
+.deck h1{font-size:clamp(32px,min(5.2vw,9vh),76px);max-width:16ch}.deck h2{font-size:clamp(26px,min(3.9vw,7vh),52px);max-width:20ch}
 .deck p{font-size:clamp(17px,1.9vw,24px);line-height:1.45;color:#D3DDEE;max-width:46ch;margin:16px 0 0}
 .deck::before{content:'';position:absolute;left:50%;bottom:0;width:max(150vw,1100px);aspect-ratio:1;border-radius:50%;transform:translate(-50%,calc(100% - 14vh));background:radial-gradient(circle at 50% 0,#2F6CC4,#12336D 16%,#071533 34%);box-shadow:0 -2px 10px #9CCBFF,0 -10px 60px 6px #2F6CC4aa;pointer-events:none}.deck>*{position:relative}
 .track{display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;outline:0}.track::-webkit-scrollbar{display:none}
