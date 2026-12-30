@@ -135,8 +135,8 @@ function opener() {
   ${s.questions.length ? `<h3>Ask, then let them talk</h3><ul class="pts">${s.questions.map(x => `<li><b>${esc(x.t)}</b>${x.note ? `<br>${esc(x.note)}` : ''}</li>`).join('')}</ul>` : ''}<label class="f" for="d-feedback">What the buyer said</label><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea></section>`;
 }
 const hex = 'M50 3 91 26.5V73.5L50 97 9 73.5V26.5Z';
-// One line's shelf: spots that stay all year are filled, spots that change each quarter are outlined.
-const shelfRow = (name, n) => `<div class="hx"><b>${esc(name)}</b><div role="img" aria-label="${esc(name)}: 8 strains that stay all year and ${n - 8} that change every quarter">${Array.from({length: n}, (_, i) => `<svg viewBox="0 0 100 100" class="${i < 8 ? 'in' : 'out'}" style="--i:${i}"><path d="${hex}"/></svg>`).join('')}</div></div>`;
+// One line's shelf: spots that stay all year are filled, spots that change each quarter are holographic foil.
+const shelfRow = (name, n) => `<div class="hx"><b>${esc(name)}</b><div role="img" aria-label="${esc(name)}: 8 strains that stay all year and ${n - 8} that change every quarter">${Array.from({length: n}, (_, i) => i < 8 ? `<svg viewBox="0 0 100 100" class="in" style="--i:${i}"><path d="${hex}"/></svg>` : `<span class="foil" style="--i:${i - 8}"><i></i></span>`).join('')}</div></div>`;
 const pic = n => window.QBR_PIC?.(n) || `/api/qbr/pic?q=${quarter}&n=${encodeURIComponent(n)}`;
 const TINT = {Sativa: ['#F0463C', '#F0463C'], 'Hybrid-Sativa': ['#F4CF35', '#F0463C'], Hybrid: ['#F4CF35', '#F4CF35'], 'Hybrid-Indica': ['#8A46E8', '#F4CF35'], Indica: ['#8A46E8', '#8A46E8']};
 const strain = ([n, k]) => `<li><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 3 9 26.5V73.5L50 97Z" fill="${(TINT[k] || TINT.Hybrid)[0]}"/><path d="M50 3 91 26.5V73.5L50 97Z" fill="${(TINT[k] || TINT.Hybrid)[1]}"/><path d="M50 22 74 36V64L50 78 26 64V36Z" fill="#000" fill-opacity=".72"/></svg><b>${esc(n)}</b><em>${esc(k)}</em></li>`;
