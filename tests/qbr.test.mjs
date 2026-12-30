@@ -1,7 +1,7 @@
 import {test} from 'node:test'; import assert from 'node:assert/strict'; import {DatabaseSync} from 'node:sqlite'; import {readFile} from 'node:fs/promises';
 import {handle as returns} from '../returns/core.mjs'; import {handle as crm} from '../crm/core.mjs'; import {adapter} from '../returns/dev.mjs';
 import {handle, combine, refresh, cleanFocus, cleanDoc, accounts} from '../qbr/core.mjs';
-import {planQuarter, quartersFor, review, suggestGoal, standards, recap, shelfPoints, DEFAULT_FOCUS} from '../public/qbr/model.js';
+import {planQuarter, quartersFor, review, suggestGoal, standards, recap, shelfPoints, strainCounts, DEFAULT_FOCUS} from '../public/qbr/model.js';
 // Fictional stores only.
 async function setup() {
   const db = new DatabaseSync(':memory:'); for (const f of ['0001_returns', '0002_delivery_receipts', '0003_launch_policy_proposal', '0004_confirm_monthly_cap_and_manual_exceptions', '0005_catalog_trust_credits', '0012_crm', '0015_crm_history', '0016_qbr']) db.exec(await readFile(`migrations/${f}.sql`, 'utf8'));
@@ -26,6 +26,7 @@ test('review, goal, standards and recap', () => {
   assert.deepEqual([r.grow.now, r.grow.vsPrior, r.grow.vsYear, r.fix.now], [200, 0.25, null, 7]); assert.equal(suggestGoal(r), 230);
   assert.deepEqual(standards(r, {status: 'done', vmi: 'on'}).map(s => s.ok), [true, true, true, true, false]);
   assert.match(shelfPoints(r, {...DEFAULT_FOCUS, grow: {...DEFAULT_FOCUS.grow, shelf: 12}}).join(), /Elite: 14 strains ordered.*Cadet: 6 strains ordered/);
+  assert.equal(strainCounts(r, {...DEFAULT_FOCUS, grow: {...DEFAULT_FOCUS.grow, shelf: 12}}).enough, true); assert.equal(strainCounts(r, {...DEFAULT_FOCUS, grow: {...DEFAULT_FOCUS.grow, shelf: 14}}).enough, false);
   const t = recap({name: 'Shop'}, {goal: 230, steps: [step], notes: 'SECRET', feedback: 'PRIVATE'}, '2027Q1', r, {...DEFAULT_FOCUS, note: 'INTERNAL'}); assert.match(t, /Add shelf space \(Sam, by Jan 20\)/); assert.doesNotMatch(t, /SECRET|INTERNAL|PRIVATE/);
 });
 test('access: signed-in sales and VMI only; VMI is view only; only managers set the focus', async () => {

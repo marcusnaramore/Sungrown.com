@@ -42,7 +42,8 @@ export function shelfPoints(r, focus) {
 // The strain counts for the deck's "you already order this many" slide. Null when there were no orders.
 export function strainCounts(r, focus) {
   const l = focus.grow.lines.map(x => ({name: x.replace(/ Cartridge$/, ''), n: r.last?.lines?.[x]?.[2] || 0})).filter(x => x.n);
-  return l.length ? {lines: l, per: r.last.stores > 1} : null;
+  // enough: they already order about three quarters of the shelf target, so "you already manage this" is true.
+  return l.length ? {lines: l, per: r.last.stores > 1, enough: l.reduce((a, x) => a + x.n, 0) >= (focus.grow.shelf || 0) * focus.grow.lines.length * 0.75} : null;
 }
 // The five Preferred Partner standards on the partner page.
 export function standards(r, doc, onVmi) {
