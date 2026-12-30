@@ -1,6 +1,6 @@
 // Sungrown QBR API (/api/qbr/*). One short quarterly business review per Preferred Partner.
 // Sign-in is the shared staff session. This repository is public: accounts, sales, notes and the quarter's focus live only in D1.
-// qbr_docs keys: focus/<quarter>   numbers/<quarter>   qbr/<quarter>/<Sungrown ID>
+// qbr_docs keys: focus/<quarter>   pic/<quarter>/<name>   numbers/<quarter>   qbr/<quarter>/<Sungrown ID>
 import {staffSession, rolesOf} from '../returns/core.mjs';
 import {bigQuery, norm} from '../performance/auto.mjs';
 import {WORK_ROLES, ADMIN_ROLES, CONTACT_ROLES} from '../crm/core.mjs';
@@ -73,12 +73,16 @@ export function cleanDoc(d) {
   if (d.status === 'done' && !steps.length) fail('Add at least one next step before marking this QBR done.');
   return {status: d.status, date: d.date || '', buyer: clean(d.buyer, 120), vmi: d.vmi || '', goal: n(d.goal, 'the goal'), shelf, steps, last, feedback: clean(d.feedback, 1000), notes: clean(d.notes, 2000)};
 }
+const PIC = /^[a-z0-9-]{1,40}$/, PIC_DATA = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+=*)$/;
 // The opening deck: slides the buyer sees, a rep-only note per slide, and the questions to ask afterwards.
-const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers'];
+const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web'];
+const TYPES = ['Sativa', 'Hybrid-Sativa', 'Hybrid', 'Hybrid-Indica', 'Indica'];
 export function cleanStory(s) {
   if (!s) return null; if (!Array.isArray(s.slides) || !s.slides.length || s.slides.length > 12) fail('The opening deck needs 1 to 12 slides.');
-  const img = v => { if (!v) return ''; if (!/^\/qbr\/img\/[\w.-]+$/.test(v)) fail('Deck pictures need to be in /qbr/img/.'); return v; };
-  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({t: clean(i.t, 80), d: clean(i.d, 240)})).filter(i => i.t), img: img(x.img), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
+  // A picture is a name. The picture itself is stored apart from the focus and only signed-in staff can load it.
+  const img = v => { if (!v) return ''; if (!PIC.test(v)) fail('Picture names can use lowercase letters, numbers and dashes.'); return v; };
+  const strains = l => (Array.isArray(l) ? l : []).slice(0, 12).map(x => [clean(x?.[0], 60), TYPES.includes(x?.[1]) ? x[1] : '']).filter(x => x[0]);
+  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({t: clean(i.t, 80), d: clean(i.d, 240)})).filter(i => i.t), img: img(x.img), groups: (Array.isArray(x.groups) ? x.groups : []).slice(0, 2).map(g => ({name: clean(g.name, 40), when: clean(g.when, 60), core: strains(g.core), rot: strains(g.rot)})), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
     questions: (Array.isArray(s.questions) ? s.questions : []).slice(0, 4).map(x => ({t: clean(x.t, 240), note: clean(x.note, 400)})).filter(x => x.t)};
 }
 export function cleanFocus(f) {
@@ -99,8 +103,9 @@ export async function handle(req, env) {
   try {
     const url = new URL(req.url), path = url.pathname.replace(/^\/api\/qbr\/?/, '').replace(/\/$/, ''), G = req.method === 'GET', P = req.method === 'POST', preview = env.RETURNS_MODE === 'preview';
     if (!env.RETURNS_DB) fail('QBR storage is not configured.', 503);
-    if (!['GET', 'HEAD'].includes(req.method)) { if (req.headers.get('origin') !== url.origin) fail('Request origin is not allowed.', 403); if (Number(req.headers.get('content-length') || 0) > 100000) fail('Too large.', 413); }
-    const body = async () => { const raw = await req.text(); if (raw.length > 100000) fail('Too large.', 413); try { return JSON.parse(raw || '{}'); } catch { fail('Invalid request.'); } };
+    if (!['GET', 'HEAD'].includes(req.method)) { if (req.headers.get('origin') !== url.origin) fail('Request origin is not allowed.', 403); if (Number(req.headers.get('content-length') || 0) > (path === 'focus' ? 3000000 : 100000)) fail('Too large.', 413); }
+    const max = path === 'focus' ? 3000000 : 100000;
+    const body = async () => { const raw = await req.text(); if (raw.length > max) fail('Too large.', 413); try { return JSON.parse(raw || '{}'); } catch { fail('Invalid request.'); } };
     if (path === 'config' && G) return json({mode: preview ? 'preview' : 'live', google: !!env.GOOGLE_CLIENT_ID});
     await ensure(env);
     const s = await staffSession(req, env), roles = rolesOf(s), has = l => roles.some(r => l.includes(r)), who = s.name || s.email;
@@ -130,7 +135,13 @@ export async function handle(req, env) {
       if (!r.meta.changes) fail('Someone else just changed this QBR. Reload to see their version.', 409);
       return json({ver: at, doc: v});
     }
-    if (path === 'focus' && P) { need('admin'); const b = await body(), v = cleanFocus(b.focus); await put(env, 'focus/' + quarterIn(b.q), v, who); return json({focus: v}); }
+    if (path === 'focus' && P) { need('admin'); const b = await body(), v = cleanFocus(b.focus), quarter = quarterIn(b.q), pics = Object.entries(b.focus.images || {});
+      if (pics.length > 12) fail('Use up to 12 pictures.'); for (const [n, d] of pics) if (!PIC.test(n) || typeof d !== 'string' || d.length > 700000 || !PIC_DATA.test(d)) fail(`The picture “${clean(n, 40)}” can’t be used. Use a PNG, JPEG or WebP under 500 KB.`);
+      for (const [n, d] of pics) await put(env, `pic/${quarter}/${n}`, d, who); await put(env, 'focus/' + quarter, v, who); return json({focus: v}); }
+    if (path === 'pic' && G) {
+      const n = url.searchParams.get('n') || ''; if (!PIC.test(n)) fail('Not found.', 404); const r = await get(env, `pic/${quarterIn(url.searchParams.get('q'))}/${n}`), m = r && r.v.match(PIC_DATA); if (!m) fail('Not found.', 404);
+      return new Response(Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), {headers: {'content-type': 'image/' + m[1], 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'content-security-policy': "default-src 'none'"}});
+    }
     if (path === 'refresh' && P) { need('edit'); const b = await body(); return json(preview ? {skipped: 'preview'} : await refresh(env, quarterIn(b.q), who, !!b.force)); }
     return fail('Not found.', 404);
   } catch (e) {

@@ -8,9 +8,9 @@ This repository is public. Accounts, sales, notes and the quarter's focus live o
 - **API:** `qbr/core.mjs` at `/api/qbr/*`. **Table:** `qbr_docs` (`migrations/0016_qbr.sql`, also created on first request). **Tests:** `tests/qbr.test.mjs`.
 
 ## The opening deck
-If the quarter focus has a `story`, the rep's **Present** button opens a full-screen deck (5 minutes), then a feedback page (5 minutes), then the store's numbers. The product talk drops from 15 to 10 minutes so the meeting stays at 30. Slides, questions and rep-only notes are in the focus file, so change them by loading a new one. Notes and competitor names show only on the prep page. Pictures live in `public/qbr/img/`, which is public: approved marketing art only.
+If the quarter focus has a `story`, the rep's **Present** button opens a full-screen deck (5 minutes), then a feedback page (5 minutes), then the store's numbers. The product talk drops from 15 to 10 minutes so the meeting stays at 30. Slides, questions and rep-only notes are in the focus file, so change them by loading a new one. Notes and competitor names show only on the prep page. Pictures ride along in the focus file (`images`, name to data URI, up to 12, 500 KB each), are stored in the database and are served only to signed-in staff.
 
-Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `numbers` (this store's strain counts).
+Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `web` (wide screenshot), `lineup` (named strains by line), `numbers` (this store's strain counts).
 
 ## The page
 1. How we did: purchases, Full Spec carts and edibles, plus last quarter's steps.

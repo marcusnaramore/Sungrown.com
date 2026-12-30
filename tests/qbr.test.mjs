@@ -50,9 +50,17 @@ test('refresh reads the right dates, rolls up groups and keeps the last numbers 
   assert.ok((await refresh(env, '2027Q1', 'x', true, fake([['Cascade North - Fictional', '2026Q4', '10', '1', '2026-12-28']]))).ok); assert.deepEqual(seen, {a: '2026-07-01', b: '2026-12-31', c: '2025-10-01', d: '2025-12-31'});
 });
 test('focus shares add up to 100', () => { assert.throws(() => cleanFocus({...DEFAULT_FOCUS, fix: {...DEFAULT_FOCUS.fix, share: 30}}), /100%/); assert.equal(cleanDoc({status: 'todo'}).goal, null); });
-test('opening deck: pictures only from the site, notes never reach a finished QBR’s copy, saved with the focus', async () => {
+test('deck pictures: stored apart, staff only, images only', async () => {
+  const {call, env} = await setup(), q = '2027Q1', png = 'data:image/png;base64,iVBORw0KGgo=', story = {slides: [{kind: 'lineup', title: 'x', img: 'site', groups: [{name: 'Elite', core: [['Made Up', 'Indica'], ['Other', '<b>']]}]}]};
+  assert.equal((await call('lead', 'focus', {q, focus: {...DEFAULT_FOCUS, story, images: {site: 'data:text/html;base64,AAAA'}}})).status, 400);
+  assert.equal((await call('lead', 'focus', {q, focus: {...DEFAULT_FOCUS, story, images: {site: png}}})).status, 200); assert.equal((await call('lead', 'focus', {q, focus: {...DEFAULT_FOCUS, story}})).status, 200);
+  const s = await call('rep', 'state'); assert.ok(!JSON.stringify(s).includes('base64')); assert.deepEqual(s.focus.story.slides[0].groups[0].core, [['Made Up', 'Indica'], ['Other', '']]);
+  const get = async cookie => handle(new Request(`http://t/api/qbr/pic?q=${q}&n=site`, {headers: {cookie}}), env); assert.equal((await get('')).status, 401);
+  const r = await returns(new Request('http://t/api/returns/demo-login', {method: 'POST', headers: {origin: 'http://t', 'content-type': 'application/json'}, body: JSON.stringify({email: 'rep@demo.example'})}), env), ok = await get(r.headers.get('set-cookie').split(';')[0]); assert.equal(ok.headers.get('content-type'), 'image/png'); assert.equal((await ok.arrayBuffer()).byteLength, 8);
+});
+test('opening deck: pictures only by name, notes never reach a finished QBR’s copy, saved with the focus', async () => {
   const story = {name: 'Demo', slides: [{kind: 'cover', title: 'Hello', note: 'REPONLY'}], questions: [{t: 'What do you think?'}]};
-  assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {...story, slides: [{title: 'x', img: 'https://evil.example/a.png'}]}}), /qbr\/img/); assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {slides: []}}), /1 to 12/);
+  assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {...story, slides: [{title: 'x', img: 'https://evil.example/a.png'}]}}), /Picture names/); assert.throws(() => cleanFocus({...DEFAULT_FOCUS, story: {slides: []}}), /1 to 12/);
   const {call} = await setup(), q = '2027Q1'; assert.equal((await call('lead', 'focus', {q, focus: {...DEFAULT_FOCUS, story}})).focus.story.slides[0].note, 'REPONLY'); await call('rep', 'state');
   const d = await call('rep', 'save', {q, id: 'WA - 901', doc: {status: 'done', steps: [step], feedback: 'More Cadet'}, base: null}); assert.equal(d.doc.kept.focus.story, null); assert.equal((await call('rep', 'state')).focus.story.questions.length, 1);
 });
