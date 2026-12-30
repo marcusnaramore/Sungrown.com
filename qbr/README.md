@@ -12,7 +12,7 @@ If the quarter focus has a `story`, the rep's **Present** button opens a full-sc
 
 The look follows marketing's Q1 Promotional Roadmap: textured charcoal, orange dates, white capitals. A slide's `tag` is its orange date.
 
-Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `web` (wide screenshot), `roadmap` (dotted timeline, one stop per item), `duo` (two items side by side), `tease` (a picture fills the slide), `poll` (tap answers; `one` for a single choice, an item's `step` becomes a next step, a slide or item with `still` shows that picture to people who prefer less motion (an animated WebP works as a picture), an item with `after` stays hidden until that answer is picked, `ask` adds a text box), `open` (questions with text boxes), `lineup` (named strains by line), `numbers` (this store's strain counts; an item with `when` set to `enough` or `short` shows only to stores that do or don't already order about 75% of the shelf target).
+Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list`, `web` (wide screenshot), `roadmap` (dotted timeline, one stop per item), `duo` (two items side by side), `tease` (a picture fills the slide), `poll` (tap answers; `one` for a single choice, an item's `step` becomes a next step, a slide or item with `still` shows that picture to people who prefer less motion (an animated WebP works as a picture), `pair` slides group items by `tag` into two sides, an item with `after` stays hidden until that answer is picked, `ask` adds a text box), `open` (questions with text boxes), `lineup` (named strains by line), `numbers` (this store's strain counts; an item with `when` set to `enough` or `short` shows only to stores that do or don't already order about 75% of the shelf target).
 
 ## The page
 1. How we did: purchases, Full Spec carts and edibles, plus last quarter's steps.
@@ -32,3 +32,6 @@ Sales, Managers and Admins edit. VMI specialists view. Managers and Admins set t
 - **The quarter** is the one being planned. It switches to the next quarter two weeks before the current one ends.
 - **Cart goal** starts at last quarter plus 15% (`GROWTH` in `model.js`), and the rep can change it.
 - **Done** needs at least one next step, and keeps the numbers and focus the QBR was run with. The steps come back next quarter as "What we planned last quarter".
+
+## The buyer's copy
+`POST share` makes a view-only link (`/qbr/#view-<token>`, 60 days, one per account and quarter; `off: true` deletes it). `GET shared` and `shared-pic` need no sign-in, so they return only what the slides show: no rep notes, question slides, answers, dollars or units. Anyone with the link can open it. Save as PDF uses the browser's print, one slide per page.

@@ -1,8 +1,9 @@
 // Sungrown QBRs (/qbr/): the quarter's list, one short page per account, and a clean view to show the partner.
-import {STATUS, VMI, RESULT, MAX_STEPS, STORY_MINUTES, FEEDBACK_MINUTES, productMinutes, strainCounts, dialogue, PARTS, review, suggestGoal, shelfPoints, standards, recap, quarterName, bounds, num, usd, pct, day} from './model.js';
+import {STATUS, VMI, RESULT, MAX_STEPS, STORY_MINUTES, FEEDBACK_MINUTES, productMinutes, strainCounts, dialogue, PARTS, review, suggestGoal, shelfPoints, standards, recap, quarterName, quartersFor, bounds, num, usd, pct, day} from './model.js';
 const $ = s => document.querySelector(s), app = $('#app'), nav = $('#nav'), whoEl = $('#who'), notice = $('#notice');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const TOOLS = [['/crm/', 'CRM'], ['/performance/', 'Performance'], ['/vmi/team/', 'VMI'], ['/support/team/', 'Customer service'], ['/academy/', 'Academy']];
+let shared = '';
 let D = null, rep = 'all', quarter = '', cur = null, doc = null, timer = 0, saving = null, dirty = false, extra = false;
 try { rep = sessionStorage.getItem('qbr-rep') || 'all'; } catch {}
 
@@ -19,7 +20,16 @@ const focusOf = d => d?.kept?.focus || D.focus, numbersOf = (a, d) => d?.kept?.n
 
 /* ---------- start ---------- */
 async function load(q) { D = await api('state' + (q ? '?q=' + q : '')); quarter = D.quarter; }
+// The buyer's copy of the deck: no sign-in, no notes, no questions.
+async function view(t) {
+  try {
+    const d = await api('shared?k=' + t); shared = t; quarter = d.quarter; doc = {answers: {}}; cur = {id: '', name: d.name};
+    D = {me: {can: {}}, focus: {story: {slides: d.slides, questions: []}, grow: d.grow}, last: d.last}; document.title = 'Full Spec · Sungrown'; deck(cur);
+  } catch (e) { whoEl.innerHTML = nav.innerHTML = ''; app.innerHTML = `<h1>Presentation unavailable</h1><p>${esc(e.message)}</p>`; }
+}
+const viewing = () => location.hash.match(/^#view-([0-9a-f]{48})$/)?.[1];
 async function start() {
+  if (viewing()) return view(viewing());
   const cfg = await api('config').catch(() => ({mode: 'live', google: true}));
   try { await load(quarter); } catch (e) { D = null; return signin(cfg, e.status === 401 ? '' : e.message); }
   whoEl.innerHTML = `<details class="tools"><summary>Tools</summary><div>${TOOLS.map(([h, l]) => `<a href="${h}">${l}</a>`).join('')}</div></details><button id="out">Sign out</button>`;
@@ -34,6 +44,7 @@ function signin(cfg, msg) {
   app.querySelectorAll('[data-demo]').forEach(b => b.onclick = async () => { const o = {method: 'POST', credentials: 'same-origin', headers: {'content-type': 'application/json'}}; const r = await fetch('/api/returns/demo-login', {...o, body: JSON.stringify({email: b.dataset.demo})}), d = await r.json(); await fetch('/api/crm/demo-seed', {...o, headers: {...o.headers, 'x-csrf-token': d.staff.csrf}, body: '{}'}); start(); });
 }
 async function route() {
+  if (shared) return location.reload(); if (viewing()) { await flushSave(); return view(viewing()); }
   if (!D) return; await flushSave(); document.body.classList.remove('decking');
   const [v, id] = decodeURIComponent(location.hash.slice(1)).split('-'), a = id && D.accounts.find(x => x.id.replace(/\W/g, '') === id);
   nav.querySelectorAll('a').forEach(x => x.classList.toggle('on', x.getAttribute('href') === '#' + (v || 'list')));
@@ -93,9 +104,11 @@ function open(a) {
   <section class="sec"><h2>Next steps <span>5 min, up to ${MAX_STEPS}</span></h2>${doc.steps.map((s, i) => `<div class="stepr"><div><label class="f" for="s-t${i}">Step</label><input type="text" id="s-t${i}" value="${esc(s.t)}" ${ro}></div><div><label class="f" for="s-w${i}">Who</label><input type="text" id="s-w${i}" value="${esc(s.who)}" ${ro}></div><div><label class="f" for="s-d${i}">By</label><input type="date" id="s-d${i}" value="${esc(s.due)}" ${ro}></div><button class="x" data-ds="${i}" aria-label="Remove step" ${ro}>×</button></div>`).join('') || '<p class="meta">Tap a suggestion above, or write your own.</p>'}
   ${doc.steps.length && !doc.steps.some(s => s.k === 'grow') ? '<p class="meta">None of these grow Full Spec carts yet.</p>' : ''}${ro || doc.steps.length >= MAX_STEPS ? '' : '<button class="link" data-as>+ Write your own</button>'}</section>
 
-  <details class="more" ${extra ? 'open' : ''}><summary>If there’s time <span>VMI and partner standards</span></summary>
-  <h3>VMI</h3>${f.vmi.say ? `<p>${esc(f.vmi.say)}</p>` : ''}<select id="d-vmi" aria-label="VMI" ${ro}><option value="">Not discussed</option>${options(VMI, doc.vmi)}</select>
-  <h3>Preferred Partner standards</h3><ul class="std">${standards(r, doc, a.vmi).map(s => `<li><span class="${s.ok ? 'y' : 'z'}" aria-label="${s.ok ? 'Met' : 'Not met'}">${s.ok ? '✓' : '–'}</span><span>${s.name}</span><em>${esc(s.text)}</em></li>`).join('')}</ul>
+  <section class="sec"><h2>Preferred Partner standards</h2><p>Every partner is measured on the same list, every quarter.</p><ul class="std">${standards(r, doc, a.vmi, f).map(s => `<li><span class="${s.ok ? 'y' : 'z'}" aria-label="${s.ok ? 'Met' : 'Not met'}">${s.ok ? '✓' : '–'}</span><span>${s.name}</span><em>${esc(s.text)}</em></li>`).join('')}</ul>
+  <label class="f" for="d-vmi">VMI</label>${f.vmi.say ? `<p>${esc(f.vmi.say)}</p>` : ''}<select id="d-vmi" ${ro}><option value="">Not discussed</option>${options(VMI, doc.vmi)}</select></section>
+  ${D.focus.story && !ro ? `<section class="sec"><h2>Send the presentation</h2><p>A view-only copy of the slides for the buyer to review and share with their team. It leaves out your notes, their answers and all dollar figures.</p><p class="actions"><button class="btn" data-link>Copy link</button>${D.shares?.[a.id] ? `<a class="btn" href="#view-${D.shares[a.id].t}">See their copy</a><button class="link" data-unlink>Turn off link</button>` : ''}</p><p class="meta">${D.shares?.[a.id] ? `Works until ${day(D.shares[a.id].until)}. ` : ''}Anyone with the link can open it.</p></section>` : ''}
+
+  <details class="more" ${extra ? 'open' : ''}><summary>Notes <span>only our team sees these</span></summary>
   ${D.focus.story ? '' : `<h3><label for="d-feedback">What the buyer said</label></h3><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea>`}<h3><label for="d-notes">Internal notes</label></h3><textarea id="d-notes" ${ro}>${esc(doc.notes)}</textarea></details>
   <div class="foot">${D.focus.story ? '<button class="btn pri" data-deck>Present</button><button class="btn" data-show>Numbers only</button>' : '<button class="btn pri" data-show>Show partner</button>'}<button class="btn" data-copy>Copy recap</button><span class="meta" id="saved"></span></div>`;
   bind(a);
@@ -104,6 +117,8 @@ function bind(a) {
   const on = (s, fn) => app.querySelectorAll(s).forEach(b => b.onclick = () => fn(b)), redraw = () => { touch(); const y = scrollY; open(a); scrollTo(0, y); };
   on('[data-back]', () => { location.hash = 'list'; }); on('[data-show]', () => { location.hash = link('show', a); }); on('[data-deck]', () => { location.hash = link('deck', a); });
   on('[data-copy]', async () => { try { await navigator.clipboard.writeText(recap(a, doc, quarter, review(numbersOf(a, doc), quarter, focusOf(doc)), focusOf(doc))); flash('Recap copied. Paste it into your follow-up email.'); } catch { flash('Copying isn’t allowed here.', true); } });
+  const share = async off => { try { const r = await api('share', {q: quarter, id: a.id, off}); D.shares ||= {}; if (r.share) D.shares[a.id] = r.share; else delete D.shares[a.id]; const y = scrollY; open(a); scrollTo(0, y); return r.share; } catch (e) { flash(e.message, true); } };
+  on('[data-link]', async () => { const s = await share(); if (!s) return; const u = `${location.origin}/qbr/#view-${s.t}`; try { await navigator.clipboard.writeText(u); flash('Link copied. Paste it into your follow-up email.'); } catch { prompt('Copy this link:', u); } }); on('[data-unlink]', async () => { await share(true); flash('Link turned off.'); });
   on('[data-ask]', b => { const [k, i] = b.dataset.ask.split('|'), t = focusOf(doc)[k].asks[i], at = doc.steps.findIndex(s => s.t === t); if (at >= 0) doc.steps.splice(at, 1); else { if (doc.steps.length >= MAX_STEPS) return flash(`Keep it to ${MAX_STEPS}. Remove a step first.`, true); doc.steps.push({k, t, who: a.rep || D.me.name, due: ''}); } redraw(); });
   on('[data-ds]', b => { doc.steps.splice(+b.dataset.ds, 1); redraw(); }); on('[data-dl]', b => { doc.last.splice(+b.dataset.dl, 1); redraw(); });
   on('[data-as]', () => { doc.steps.push({k: '', t: '', who: a.rep || D.me.name, due: ''}); redraw(); $('#s-t' + (doc.steps.length - 1)).focus(); }); on('[data-al]', () => { doc.last.push({t: '', r: ''}); redraw(); $('#l-t' + (doc.last.length - 1)).focus(); });
@@ -139,7 +154,7 @@ const hex = 'M50 3 91 26.5V73.5L50 97 9 73.5V26.5Z';
 const shelfRow = (name, n) => `<div class="hx"><b>${esc(name)}</b><div role="img" aria-label="${esc(name)}: 8 strains that stay all year and ${n - 8} that change every quarter">${Array.from({length: n}, (_, i) => i < 8 ? `<svg viewBox="0 0 100 100" class="in" style="--i:${i}"><path d="${hex}"/></svg>` : `<span class="foil" style="--i:${i - 8}"><i></i></span>`).join('')}</div></div>`;
 // A moving picture can name a still one for people who ask their device for less motion.
 const still = x => x.still ? `<picture><source media="(prefers-reduced-motion:reduce)" srcset="${esc(pic(x.still))}">` : '';
-const pic = n => window.QBR_PIC?.(n) || `/api/qbr/pic?q=${quarter}&n=${encodeURIComponent(n)}`;
+const pic = n => window.QBR_PIC?.(n) || `/api/qbr/${shared ? 'shared-pic?k=' + shared : 'pic?q=' + quarter}&n=${encodeURIComponent(n)}`;
 const TINT = {Sativa: ['#F0463C', '#F0463C'], 'Hybrid-Sativa': ['#F4CF35', '#F0463C'], Hybrid: ['#F4CF35', '#F4CF35'], 'Hybrid-Indica': ['#8A46E8', '#F4CF35'], Indica: ['#8A46E8', '#8A46E8']};
 const strain = ([n, k]) => `<li><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 3 9 26.5V73.5L50 97Z" fill="${(TINT[k] || TINT.Hybrid)[0]}"/><path d="M50 3 91 26.5V73.5L50 97Z" fill="${(TINT[k] || TINT.Hybrid)[1]}"/><path d="M50 22 74 36V64L50 78 26 64V36Z" fill="#000" fill-opacity=".72"/></svg><b>${esc(n)}</b><em>${esc(k)}</em></li>`;
 // A fallback choice stays out of sight until the answer it follows is picked.
@@ -147,12 +162,14 @@ const tucked = (i, picked = []) => !!i.after && !picked.includes(i.after) && !pi
 function slide(s0, a, r) {
   // An item can be meant only for stores that already order enough strains, or only for those that don't.
   const f = focusOf(doc), have = strainCounts(r, f)?.enough ? 'enough' : 'short', s = {...s0, items: (s0.items || []).filter(i => !i.when || i.when === have)}, tag = t => t ? `<span class="tag2">${esc(t)}</span>` : '', head = `${tag(s.tag)}<h2>${esc(s.title)}</h2>${s.body ? `<p>${esc(s.body)}</p>` : ''}`, items = s.items?.length ? `<dl>${s.items.map(i => `<div><dt>${esc(i.t)}</dt>${i.d ? `<dd>${esc(i.d)}</dd>` : ''}</div>`).join('')}</dl>` : '', fine = s.fine ? `<small>${esc(s.fine)}</small>` : '', img = s.img ? `<figure>${still(s)}<img src="${esc(pic(s.img))}" alt="${esc(s.alt)}">${s.still ? '</picture>' : ''}</figure>` : '';
-  if (s.kind === 'cover') return `<div class="cv">${img}${tag(s.tag)}<h1>${esc(s.title)}</h1>${s.body ? `<p>${esc(s.body)}</p>` : ''}<span>${esc(a.name)} · ${quarterName(quarter)}</span></div>`;
+  if (s.kind === 'cover') return `<div class="cv">${img}${tag(s.tag)}<h1>${esc(s.title)}</h1>${s.body ? `<p>${esc(s.body)}</p>` : ''}<span>${esc([a.name, quarterName(quarter)].filter(Boolean).join(' · '))}</span></div>`;
   if (s.kind === 'lineup') return `<div class="lu">${head}<div class="halves">${(s.groups || []).map(g => `<div><h3>${esc(g.name)}<span>${esc(g.when)}</span></h3>${g.img ? `<div class="vs"><img src="${esc(pic(g.img))}" alt="${esc(g.alt)}"><ul>${g.core.map(x => `<li>${esc(x[0])}</li>`).join('')}</ul></div>` : `<h4>Icons, here all year</h4><ul>${g.core.map(strain).join('')}</ul><div class="rtp"><h4>First quarterly strains</h4><ul>${g.rot.map(strain).join('')}</ul></div>`}</div>`).join('')}</div></div>`;
   if (s.kind === 'roadmap' || s.kind === 'duo') return `<div class="${s.kind === 'duo' ? 'du' : 'rm'}">${head}<ol>${s.items.map(i => `<li>${i.img ? `<figure>${still(i)}<img src="${esc(pic(i.img))}" alt="${esc(i.alt)}">${i.still ? '</picture>' : ''}</figure>` : ''}<div>${tag(i.tag)}<h3>${esc(i.t)}</h3><p>${esc(i.d)}</p></div></li>`).join('')}</ol></div>`;
   const ro = D.me.can.edit ? '' : 'disabled', box = (k, label) => `<div class="say"><label for="a-${k}">${esc(label)}</label><textarea id="a-${k}" ${ro}>${esc(doc.answers[k] || '')}</textarea></div>`;
   if (s.kind === 'poll') return `<div class="po">${head}<div class="opts ${s.items.some(i => i.img) ? 'pics' : ''}" role="group" aria-label="${esc(s.title)}">${s.items.map((i, n) => { const on = (doc.answers[s.id] || []).includes(i.t); return `<button data-opt="${esc(s.id)}|${n}" class="${i.after ? 'after' : ''} ${tucked(i, doc.answers[s.id]) ? 'hidden' : ''}" aria-pressed="${on}" ${ro}>${i.img ? `${still(i)}<img src="${esc(pic(i.img))}" alt="">${i.still ? '</picture>' : ''}` : ''}<b>${esc(i.t)}</b>${i.d ? `<span>${esc(i.d)}</span>` : ''}</button>`; }).join('')}</div>${s.ask ? box(s.id + '-ask', s.ask) : ''}</div>`;
   if (s.kind === 'open') return `<div class="po">${head}<div class="opens">${s.items.map((i, n) => box(`${s.id}-${n}`, i.t)).join('')}</div></div>`;
+  // Two sides of a promise: items are grouped by their label.
+  if (s.kind === 'pair') return `<div class="pa">${head}<div class="sides">${[...new Set(s.items.map(i => i.tag))].map(g => `<div><h3>${esc(g)}</h3><ul>${s.items.filter(i => i.tag === g).map(i => `<li><b>${esc(i.t)}</b>${i.d ? `<span>${esc(i.d)}</span>` : ''}</li>`).join('')}</ul></div>`).join('')}</div>${fine}</div>`;
   if (s.kind === 'tease') return `<div class="tz">${img}<div>${head}</div></div>`;
   if (s.kind === 'web') return `<div class="wb"><div>${head}${items}</div>${img}</div>`;
   if (s.kind === 'gap') return `<div class="gp"><div class="hx" aria-hidden="true"><div>${[0, 1, 2, 3, 4, 5].map(i => `<svg viewBox="0 0 100 100" class="${i === 3 ? 'gone' : 'in'}" style="--i:${i * 1.4}"><path d="${hex}"/></svg>`).join('')}</div></div>${head}</div>`;
@@ -162,17 +179,17 @@ function slide(s0, a, r) {
 }
 function deck(a) {
   if (cur?.id !== a.id) { cur = a; doc = fresh(a); extra = false; }
-  const s = D.focus.story, r = review(numbersOf(a, doc), quarter, focusOf(doc)), ro = D.me.can.edit ? '' : 'disabled';
+  const s = D.focus.story, r = shared ? {k: quartersFor(quarter), last: D.last} : review(numbersOf(a, doc), quarter, focusOf(doc)), ro = D.me.can.edit ? '' : 'disabled';
   document.body.classList.add('decking');
-  app.innerHTML = `<div class="deck"><div class="track" id="track" tabindex="0" aria-label="Presentation">${s.slides.map(x => `<section class="k-${x.kind}">${slide(x, a, r)}</section>`).join('')}
+  app.innerHTML = `<style>@page{size:13.333in 7.5in;margin:0}</style><div class="deck"><div class="track" id="track" tabindex="0" aria-label="Presentation">${s.slides.map(x => `<section class="k-${x.kind}">${slide(x, a, r)}</section>`).join('')}
   ${s.questions.length ? `<section class="k-ask"><div class="ak"><h2>We’d love your take</h2><ol>${s.questions.map(x => `<li>${esc(x.t)}</li>`).join('')}</ol><label for="d-feedback">Notes from today</label><textarea id="d-feedback" ${ro}>${esc(doc.feedback)}</textarea></div></section>` : ''}</div>
-  <nav aria-label="Slides"><button data-x aria-label="Close the presentation">Close</button><div class="dots" aria-hidden="true"></div><button data-p aria-label="Previous slide">Back</button><button data-n class="go">Next</button></nav></div>`;
+  <nav aria-label="Slides">${shared ? '' : '<button data-x aria-label="Close the presentation">Close</button>'}<button data-pdf>${shared ? 'Save as PDF' : 'PDF'}</button><div class="dots" aria-hidden="true"></div><button data-p aria-label="Previous slide">Back</button><button data-n class="go">Next</button></nav></div>`;
   const track = $('#track'), all = [...track.children], dots = $('.dots'), nx = $('[data-n]'), pv = $('[data-p]'); let at = 0;
   dots.innerHTML = all.map(() => '<i></i>').join('');
-  const mark = () => { [...dots.children].forEach((d, i) => d.classList.toggle('on', i <= at)); pv.disabled = !at; nx.textContent = at === all.length - 1 ? 'Your numbers' : 'Next'; };
-  const go = i => { if (i >= all.length) { location.hash = link('show', a); return; } at = Math.max(0, i); track.scrollTo({left: at * track.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); mark(); };
+  const mark = () => { [...dots.children].forEach((d, i) => d.classList.toggle('on', i <= at)); pv.disabled = !at; nx.textContent = !shared && at === all.length - 1 ? 'Your numbers' : 'Next'; nx.disabled = !!shared && at === all.length - 1; };
+  const go = i => { if (i >= all.length) { if (shared) return; location.hash = link('show', a); return; } at = Math.max(0, i); track.scrollTo({left: at * track.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); mark(); };
   let idle = 0; track.onscroll = () => { clearTimeout(idle); idle = setTimeout(() => { at = Math.round(track.scrollLeft / track.clientWidth); mark(); }, 90); };
-  nx.onclick = () => go(at + 1); pv.onclick = () => go(at - 1); $('[data-x]').onclick = () => { location.hash = link('q', a); };
+  nx.onclick = () => go(at + 1); pv.onclick = () => go(at - 1); $('[data-pdf]').onclick = () => print(); if (!shared) $('[data-x]').onclick = () => { location.hash = link('q', a); };
   app.querySelectorAll('.deck textarea').forEach(e => { e.oninput = () => { read(e); touch(); }; });
   app.querySelectorAll('[data-opt]').forEach(b => b.onclick = () => {
     const [id, n] = b.dataset.opt.split('|'), q = s.slides.find(x => x.id === id), it = q.items[n], had = doc.answers[id] || [], on = !had.includes(it.t);
@@ -181,7 +198,7 @@ function deck(a) {
     for (const i of q.items) if (i.step) { const at = doc.steps.findIndex(x => x.t === i.step), want = doc.answers[id].includes(i.t); if (want && at < 0) { if (doc.steps.length < MAX_STEPS) doc.steps.unshift({k: 'grow', t: i.step, who: a.rep || D.me.name, due: ''}); else flash(`There are already ${MAX_STEPS} next steps, so this one wasn’t added.`, true); } else if (!want && at >= 0) doc.steps.splice(at, 1); }
     app.querySelectorAll(`[data-opt^="${id}|"]`).forEach((x, i) => { x.setAttribute('aria-pressed', doc.answers[id].includes(q.items[i].t)); x.classList.toggle('hidden', tucked(q.items[i], doc.answers[id])); }); touch();
   });
-  deck.keys = e => { if (!document.body.classList.contains('decking') || e.target.tagName === 'TEXTAREA') return; const k = {ArrowRight: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, PageUp: -1}[e.key]; if (e.key === 'Escape') location.hash = link('q', a); else if (k && !(e.key === ' ' && e.target.tagName === 'BUTTON')) { e.preventDefault(); go(at + k); } };
+  deck.keys = e => { if (!document.body.classList.contains('decking') || e.target.tagName === 'TEXTAREA') return; const k = {ArrowRight: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, PageUp: -1}[e.key]; if (e.key === 'Escape' && !shared) location.hash = link('q', a); else if (k && !(e.key === ' ' && e.target.tagName === 'BUTTON')) { e.preventDefault(); go(at + k); } };
   mark(); track.focus({preventScroll: true});
 }
 addEventListener('keydown', e => deck.keys?.(e));

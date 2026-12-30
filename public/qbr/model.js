@@ -49,10 +49,12 @@ export function strainCounts(r, focus) {
 export const dialogue = (story, answers = {}) => (story?.slides || []).filter(s => s.id).flatMap(s => [
   ...(s.kind === 'poll' ? [{q: s.title, a: (answers[s.id] || []).join(', '), note: s.note}] : (s.items || []).map((i, n) => ({q: i.t, a: answers[`${s.id}-${n}`] || '', note: i.d}))),
   ...(s.kind === 'poll' && s.ask ? [{q: s.ask, a: answers[`${s.id}-ask`] || ''}] : [])]);
-// The five Preferred Partner standards on the partner page.
-export function standards(r, doc, onVmi) {
+// The five Preferred Partner standards on the partner page, plus the shelf commitment for the quarter's focus lines.
+export function standards(r, doc, onVmi, focus) {
   const n = r.last, per = n ? n.orders / Math.max(1, n.stores) : 0, many = n?.stores > 1 ? ' per store' : '', vmi = doc.vmi || (onVmi ? 'on' : '');
+  const want = focus?.grow.shelf || 0, have = want ? focus.grow.lines.map(l => ({l: l.replace(/ Cartridge$/, ''), n: n?.lines?.[l]?.[2] || 0})) : [];
   return [
+    ...(want ? [{name: have.map(x => `${want} ${x.l}`).join(' and ') + ' strains', ok: have.every(x => x.n >= want), text: n ? `${have.map(x => `${x.n} ${x.l}`).join(', ')} ordered${many}` : 'No orders'}] : []),
     {name: 'QBR this quarter', ok: doc.status === 'done', text: STATUS[doc.status || 'todo']},
     {name: `${ORDERS_MIN}+ orders a quarter`, ok: per >= ORDERS_MIN, text: n ? `${Math.round(per * 10) / 10}${many}` : 'No orders'},
     {name: `${SKUS_MIN}+ SKUs`, ok: (n?.skus || 0) >= SKUS_MIN, text: n ? `${n.skus} ordered${many}` : 'No orders'},

@@ -70,3 +70,15 @@ test('deck answers: saved with the QBR, tidied, and shown beside their questions
   const story = {slides: [{kind: 'cover', title: 'x'}, {kind: 'poll', id: 'excited', title: 'Which?', ask: 'Why?', items: [{t: 'Galaxy'}]}, {kind: 'open', id: 'shelf', items: [{t: 'How many?'}]}]};
   assert.deepEqual(dialogue(story, d.answers).map(x => x.q + x.a.slice(0, 6)), ['Which?Galaxy', 'Why?', 'How many?About ']);
 });
+test('buyer link: no sign-in, only what the slides show, and it can be turned off', async () => {
+  const {call, env} = await setup(), q = '2027Q1', png = 'data:image/png;base64,iVBORw0KGgo=', id = 'WA - 901';
+  const story = {slides: [{kind: 'cover', title: 'Hello', img: 'logo', note: 'REPONLY'}, {kind: 'poll', id: 'x', title: 'QUESTION', ask: 'WHY', items: [{t: 'A', img: 'hidden'}]}]};
+  await call('lead', 'focus', {q, focus: {...DEFAULT_FOCUS, note: 'INTERNAL', story, images: {logo: png, hidden: png}}}); await call('rep', 'state'); await call('rep', 'save', {q, id, doc: {status: 'booked', notes: 'SECRET', feedback: 'PRIVATE', answers: {x: ['A']}}, base: null});
+  assert.equal((await call('vmi', 'share', {q, id})).status, 403); assert.equal((await call('rep', 'share', {q, id: 'NOPE'})).status, 404);
+  const {share} = await call('rep', 'share', {q, id}); assert.match(share.t, /^[0-9a-f]{48}$/); assert.equal(share.until, '2027-02-27'); assert.equal((await call('rep', 'share', {q, id})).share.t, share.t); assert.equal((await call('rep', 'state')).shares[id].t, share.t); assert.deepEqual((await call('vmi', 'state')).shares, {});
+  const d = await call(null, 'shared?k=' + share.t), raw = JSON.stringify(d); assert.equal(d.status, 200); assert.equal(d.slides.length, 1); assert.doesNotMatch(raw, /REPONLY|QUESTION|WHY|INTERNAL|SECRET|PRIVATE|"rev"|"orders"/);
+  for (const l of Object.values(d.last.lines)) assert.deepEqual(l.slice(0, 2), [0, 0]);
+  const pic = async n => (await handle(new Request(`http://t/api/qbr/shared-pic?k=${share.t}&n=${n}`), env)).status; assert.equal(await pic('logo'), 200); assert.equal(await pic('hidden'), 404); assert.equal((await call(null, 'state')).status, 401);
+  assert.equal((await call(null, 'shared?k=' + 'a'.repeat(48))).status, 404); env.QBR_TODAY = '2027-03-01'; assert.equal((await call(null, 'shared?k=' + share.t)).status, 404); env.QBR_TODAY = '2026-12-29';
+  await call('rep', 'share', {q, id, off: true}); assert.equal((await call(null, 'shared?k=' + share.t)).status, 404);
+});

@@ -1,6 +1,6 @@
 // Sungrown QBR API (/api/qbr/*). One short quarterly business review per Preferred Partner.
 // Sign-in is the shared staff session. This repository is public: accounts, sales, notes and the quarter's focus live only in D1.
-// qbr_docs keys: focus/<quarter>   pic/<quarter>/<name>   numbers/<quarter>   qbr/<quarter>/<Sungrown ID>
+// qbr_docs keys: share/<token> and sharekey/<quarter>/<Sungrown ID> (the buyer's view-only copy); focus/<quarter>   pic/<quarter>/<name>   numbers/<quarter>   qbr/<quarter>/<Sungrown ID>
 import {staffSession, rolesOf} from '../returns/core.mjs';
 import {bigQuery, norm} from '../performance/auto.mjs';
 import {WORK_ROLES, ADMIN_ROLES, CONTACT_ROLES} from '../crm/core.mjs';
@@ -84,7 +84,7 @@ export function cleanStory(s) {
   // A picture is a name. The picture itself is stored apart from the focus and only signed-in staff can load it.
   const img = v => { if (!v) return ''; if (!PIC.test(v)) fail('Picture names can use lowercase letters, numbers and dashes.'); return v; };
   const strains = l => (Array.isArray(l) ? l : []).slice(0, 12).map(x => [clean(x?.[0], 60), TYPES.includes(x?.[1]) ? x[1] : '']).filter(x => x[0]);
-  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', id: PIC.test(x.id || '') ? x.id : '', one: !!x.one, ask: clean(x.ask, 160), tag: clean(x.tag, 60), title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({...(['enough', 'short'].includes(i.when) ? {when: i.when} : {}), tag: clean(i.tag, 60), t: clean(i.t, 80), d: clean(i.d, 240), step: clean(i.step, 200), after: clean(i.after, 80), img: img(i.img), still: img(i.still), alt: clean(i.alt, 160)})).filter(i => i.t), img: img(x.img), still: img(x.still), groups: (Array.isArray(x.groups) ? x.groups : []).slice(0, 2).map(g => ({name: clean(g.name, 40), when: clean(g.when, 60), img: img(g.img), alt: clean(g.alt, 160), core: strains(g.core), rot: strains(g.rot)})), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
+  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', id: PIC.test(x.id || '') ? x.id : '', one: !!x.one, ask: clean(x.ask, 160), tag: clean(x.tag, 60), title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({...(['enough', 'short'].includes(i.when) ? {when: i.when} : {}), tag: clean(i.tag, 60), t: clean(i.t, 160), d: clean(i.d, 240), step: clean(i.step, 200), after: clean(i.after, 80), img: img(i.img), still: img(i.still), alt: clean(i.alt, 160)})).filter(i => i.t), img: img(x.img), still: img(x.still), groups: (Array.isArray(x.groups) ? x.groups : []).slice(0, 2).map(g => ({name: clean(g.name, 40), when: clean(g.when, 60), img: img(g.img), alt: clean(g.alt, 160), core: strains(g.core), rot: strains(g.rot)})), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
     questions: (Array.isArray(s.questions) ? s.questions : []).slice(0, 4).map(x => ({t: clean(x.t, 240), note: clean(x.note, 400)})).filter(x => x.t)};
 }
 export function cleanFocus(f) {
@@ -101,6 +101,21 @@ async function demoNumbers(env, quarter) {
   await put(env, 'numbers/' + quarter, {asOf: today(env), by}, 'demo');
 }
 
+/* ---------- the buyer's copy: anyone with the link can view, so it holds only what the slides show ---------- */
+const SHARE_DAYS = 60, TOKEN = /^[0-9a-f]{48}$/;
+async function sharedBy(env, t) { const r = TOKEN.test(t || '') ? await get(env, 'share/' + t) : null; if (!r || r.v.until < today(env)) fail('This link has expired. Ask your Sungrown rep for a new one.', 404); return r.v; }
+async function sharedDeck(env, {q: quarter, id, name}) {
+  const f = (await get(env, 'focus/' + quarter))?.v; if (!f?.story) fail('This presentation isn’t available right now.', 404);
+  const kept = (await get(env, `qbr/${quarter}/${id}`))?.v.kept, n = (kept?.numbers || (await get(env, 'numbers/' + quarter))?.v.by[id])?.[quartersFor(quarter).last];
+  // Strain counts only: no dollars, units, answers, rep notes or question slides.
+  return {quarter, name, grow: {lines: f.grow.lines, shelf: f.grow.shelf}, last: n ? {stores: n.stores, lines: Object.fromEntries(f.grow.lines.map(l => [l, [0, 0, n.lines?.[l]?.[2] || 0]]))} : null,
+    slides: f.story.slides.filter(s => !['poll', 'open'].includes(s.kind)).map(({note, ask, ...s}) => s)};
+}
+async function picture(env, quarter, n) {
+  if (!PIC.test(n || '')) fail('Not found.', 404); const r = await get(env, `pic/${quarter}/${n}`), m = r && r.v.match(PIC_DATA); if (!m) fail('Not found.', 404);
+  return new Response(Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), {headers: {'content-type': 'image/' + m[1], 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'content-security-policy': "default-src 'none'"}});
+}
+
 export async function handle(req, env) {
   try {
     const url = new URL(req.url), path = url.pathname.replace(/^\/api\/qbr\/?/, '').replace(/\/$/, ''), G = req.method === 'GET', P = req.method === 'POST', preview = env.RETURNS_MODE === 'preview';
@@ -110,6 +125,8 @@ export async function handle(req, env) {
     const body = async () => { const raw = await req.text(); if (raw.length > max) fail('Too large.', 413); try { return JSON.parse(raw || '{}'); } catch { fail('Invalid request.'); } };
     if (path === 'config' && G) return json({mode: preview ? 'preview' : 'live', google: !!env.GOOGLE_CLIENT_ID});
     await ensure(env);
+    if (path === 'shared' && G) return json(await sharedDeck(env, await sharedBy(env, url.searchParams.get('k'))));
+    if (path === 'shared-pic' && G) { const x = await sharedBy(env, url.searchParams.get('k')), n = url.searchParams.get('n'), d = await sharedDeck(env, x); if (!d.slides.some(s => [s, ...s.items, ...s.groups].some(i => i.img === n || i.still === n))) fail('Not found.', 404); return picture(env, x.q, n); }
     const s = await staffSession(req, env), roles = rolesOf(s), has = l => roles.some(r => l.includes(r)), who = s.name || s.email;
     // Buyer names and call notes: the same people who can see them in the CRM.
     if (!has(CONTACT_ROLES)) fail('QBRs are for Sales, Managers, Admins and VMI specialists.', 403);
@@ -122,7 +139,8 @@ export async function handle(req, env) {
       const docs = await docsOf(env, quarter), before = await docsOf(env, shiftQuarter(quarter, -1)), nums = await get(env, 'numbers/' + quarter), focus = await get(env, 'focus/' + quarter);
       const mine = new Set(docs.map(d => d.id)), list = (await accounts(env)).filter(a => a.preferred || mine.has(a.id));
       const first = (await q(env, "SELECT MIN(k) k FROM qbr_docs WHERE k>='qbr/' AND k<'qbr0'").first())?.k?.split('/')[1] || now, quarters = []; for (let x = first < now ? first : now; x <= shiftQuarter(now, 1); x = shiftQuarter(x, 1)) quarters.push(x);
-      return json({me: {name: who, csrf: s.csrf, can}, today: today(env), quarter, quarters, focus: focus?.v || DEFAULT_FOCUS, focusSet: !!focus, focusVer: focus?.at || null,
+      const shares = can.edit ? Object.fromEntries(((await q(env, 'SELECT k,v FROM qbr_docs WHERE k>=? AND k<?', `sharekey/${quarter}/`, `sharekey/${quarter}0`).all()).results || []).map(x => [x.k.split('/')[2], JSON.parse(x.v)]).filter(x => x[1].until >= today(env))) : {};
+      return json({me: {name: who, csrf: s.csrf, can}, today: today(env), quarter, quarters, focus: focus?.v || DEFAULT_FOCUS, focusSet: !!focus, focusVer: focus?.at || null, shares,
         accounts: list.map(({names, own, ...a}) => ({...a, numbers: nums?.v.by[a.id] || {}})),
         docs: Object.fromEntries(docs.map(d => [d.id, d.v])), vers: Object.fromEntries(docs.map(d => [d.id, d.at])), prev: Object.fromEntries(before.map(d => [d.id, {goal: d.v.goal, steps: d.v.steps}])), asOf: nums?.v.asOf || '', pulled: nums?.at || ''});
     }
@@ -137,13 +155,18 @@ export async function handle(req, env) {
       if (!r.meta.changes) fail('Someone else just changed this QBR. Reload to see their version.', 409);
       return json({ver: at, doc: v});
     }
+    if (path === 'share' && P) {
+      need('edit'); const b = await body(), quarter = quarterIn(b.q), a = (await accounts(env)).find(x => x.id === b.id), k = a && `sharekey/${quarter}/${a.id}`; if (!a) fail('That account isn’t on the store list.', 404);
+      const old = (await get(env, k))?.v; if (old) for (const x of ['share/' + old.t, k]) await q(env, 'DELETE FROM qbr_docs WHERE k=?', x).run();
+      if (b.off) return json({share: null});
+      if (!(await get(env, 'focus/' + quarter))?.v.story) fail('Load this quarter’s deck first.');
+      const t = old && old.until > today(env) ? old.t : [...crypto.getRandomValues(new Uint8Array(24))].map(x => x.toString(16).padStart(2, '0')).join(''), until = new Date(Date.parse(today(env)) + SHARE_DAYS * 864e5).toISOString().slice(0, 10);
+      await put(env, 'share/' + t, {q: quarter, id: a.id, name: a.name, until}, who); await put(env, k, {t, until}, who); return json({share: {t, until}});
+    }
     if (path === 'focus' && P) { need('admin'); const b = await body(), v = cleanFocus(b.focus), quarter = quarterIn(b.q), pics = Object.entries(b.focus.images || {});
       if (pics.length > 12) fail('Use up to 12 pictures.'); for (const [n, d] of pics) if (!PIC.test(n) || typeof d !== 'string' || d.length > 700000 || !PIC_DATA.test(d)) fail(`The picture “${clean(n, 40)}” can’t be used. Use a PNG, JPEG or WebP under 500 KB.`);
       for (const [n, d] of pics) await put(env, `pic/${quarter}/${n}`, d, who); await put(env, 'focus/' + quarter, v, who); return json({focus: v}); }
-    if (path === 'pic' && G) {
-      const n = url.searchParams.get('n') || ''; if (!PIC.test(n)) fail('Not found.', 404); const r = await get(env, `pic/${quarterIn(url.searchParams.get('q'))}/${n}`), m = r && r.v.match(PIC_DATA); if (!m) fail('Not found.', 404);
-      return new Response(Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), {headers: {'content-type': 'image/' + m[1], 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'content-security-policy': "default-src 'none'"}});
-    }
+    if (path === 'pic' && G) return picture(env, quarterIn(url.searchParams.get('q')), url.searchParams.get('n'));
     if (path === 'refresh' && P) { need('edit'); const b = await body(); return json(preview ? {skipped: 'preview'} : await refresh(env, quarterIn(b.q), who, !!b.force)); }
     return fail('Not found.', 404);
   } catch (e) {
