@@ -38,4 +38,4 @@ export const standing = p => { const n = Math.round(p * 100); return n >= 100 ? 
 export const STANDING = {on: 'On track', close: 'Close', off: 'Off track'};
 
 // The other staff tools, for the Tools menu. Each tool still checks what you may do there.
-export const toolsFor = me => [['/crm/', 'CRM'], ['/vmi/team/', 'VMI'], ['/support/team/', 'Customer service'], ['/academy/', 'Academy'], ...(me.admin ? [['/admin/users/', 'Users']] : [])];
+export const toolsFor = me => [['/crm/', 'CRM'], ['/qbr/', 'QBRs'], ['/vmi/team/', 'VMI'], ['/support/team/', 'Customer service'], ['/academy/', 'Academy'], ...(me.admin ? [['/admin/users/', 'Users']] : [])];
