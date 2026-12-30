@@ -75,14 +75,14 @@ export function cleanDoc(d) {
 }
 const PIC = /^[a-z0-9-]{1,40}$/, PIC_DATA = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+=*)$/;
 // The opening deck: slides the buyer sees, a rep-only note per slide, and the questions to ask afterwards.
-const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web'];
+const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web', 'roadmap', 'duo', 'tease'];
 const TYPES = ['Sativa', 'Hybrid-Sativa', 'Hybrid', 'Hybrid-Indica', 'Indica'];
 export function cleanStory(s) {
   if (!s) return null; if (!Array.isArray(s.slides) || !s.slides.length || s.slides.length > 12) fail('The opening deck needs 1 to 12 slides.');
   // A picture is a name. The picture itself is stored apart from the focus and only signed-in staff can load it.
   const img = v => { if (!v) return ''; if (!PIC.test(v)) fail('Picture names can use lowercase letters, numbers and dashes.'); return v; };
   const strains = l => (Array.isArray(l) ? l : []).slice(0, 12).map(x => [clean(x?.[0], 60), TYPES.includes(x?.[1]) ? x[1] : '']).filter(x => x[0]);
-  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({t: clean(i.t, 80), d: clean(i.d, 240)})).filter(i => i.t), img: img(x.img), groups: (Array.isArray(x.groups) ? x.groups : []).slice(0, 2).map(g => ({name: clean(g.name, 40), when: clean(g.when, 60), core: strains(g.core), rot: strains(g.rot)})), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
+  return {name: clean(s.name, 80), slides: s.slides.map(x => ({kind: KINDS.includes(x.kind) ? x.kind : 'text', tag: clean(x.tag, 60), title: clean(x.title, 160), body: clean(x.body, 500), items: (Array.isArray(x.items) ? x.items : []).slice(0, 6).map(i => ({tag: clean(i.tag, 60), t: clean(i.t, 80), d: clean(i.d, 240), img: img(i.img), alt: clean(i.alt, 160)})).filter(i => i.t), img: img(x.img), groups: (Array.isArray(x.groups) ? x.groups : []).slice(0, 2).map(g => ({name: clean(g.name, 40), when: clean(g.when, 60), img: img(g.img), alt: clean(g.alt, 160), core: strains(g.core), rot: strains(g.rot)})), alt: clean(x.alt, 160), fine: clean(x.fine, 240), note: clean(x.note, 900)})),
     questions: (Array.isArray(s.questions) ? s.questions : []).slice(0, 4).map(x => ({t: clean(x.t, 240), note: clean(x.note, 400)})).filter(x => x.t)};
 }
 export function cleanFocus(f) {
