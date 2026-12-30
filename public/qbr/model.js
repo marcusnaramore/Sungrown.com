@@ -32,10 +32,10 @@ export function review(numbers, q, focus) {
 const nice = n => n >= 1000 ? Math.round(n / 50) * 50 : n >= 100 ? Math.round(n / 10) * 10 : Math.round(n);
 export const suggestGoal = r => r.grow.now ? nice(r.grow.now * (1 + GROWTH)) : null;
 
-// What the order history says about shelf space, for the rep only.
+// What the order history says about shelf space. Worded so a buyer can read it over the rep's shoulder.
 export function shelfPoints(r, focus) {
   if (!focus.grow.shelf) return [];
-  return focus.grow.lines.map(l => { const s = r.last?.lines?.[l]?.[2] || 0, name = l.replace(/ Cartridge$/, ''), per = r.last?.stores > 1 ? ' per store' : ''; return !s ? `No ${name} ordered last quarter.` : s >= focus.grow.shelf ? `${name}: they already ordered ${s} strains${per} last quarter. ${focus.grow.shelf} on the shelf makes that permanent.` : `${name}: they ordered ${s} strains${per} last quarter, so ${focus.grow.shelf} is a step up.`; });
+  return focus.grow.lines.map(l => { const s = r.last?.lines?.[l]?.[2] || 0, name = l.replace(/ Cartridge$/, ''), per = r.last?.stores > 1 ? ' per store' : ''; return !s ? `No ${name} ordered last quarter.` : s >= focus.grow.shelf ? `${name}: ${s} strains ordered${per} last quarter. Keeping ${focus.grow.shelf} on the shelf makes that variety permanent.` : `${name}: ${s} strains ordered${per} last quarter. Moving to ${focus.grow.shelf} adds more choice.`; });
 }
 // The five Preferred Partner standards on the partner page.
 export function standards(r, doc, onVmi) {

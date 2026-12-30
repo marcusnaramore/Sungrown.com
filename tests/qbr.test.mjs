@@ -25,7 +25,7 @@ test('review, goal, standards and recap', () => {
   const n = (u, rev) => ({rev, orders: 5, stores: 1, skus: 60, lines: {'Elite Cartridge': [u, 0, 14], 'Cadet Cartridge': [u, 0, 6], Drops: [7, 0, 2]}}), r = review({'2026Q4': n(100, 900), '2026Q3': n(80, 1000)}, '2027Q1', DEFAULT_FOCUS);
   assert.deepEqual([r.grow.now, r.grow.vsPrior, r.grow.vsYear, r.fix.now], [200, 0.25, null, 7]); assert.equal(suggestGoal(r), 230);
   assert.deepEqual(standards(r, {status: 'done', vmi: 'on'}).map(s => s.ok), [true, true, true, true, false]);
-  assert.match(shelfPoints(r, {...DEFAULT_FOCUS, grow: {...DEFAULT_FOCUS.grow, shelf: 12}}).join(), /Elite: they already ordered 14.*Cadet: they ordered 6/);
+  assert.match(shelfPoints(r, {...DEFAULT_FOCUS, grow: {...DEFAULT_FOCUS.grow, shelf: 12}}).join(), /Elite: 14 strains ordered.*Cadet: 6 strains ordered/);
   const t = recap({name: 'Shop'}, {goal: 230, steps: [step], notes: 'SECRET', feedback: 'PRIVATE'}, '2027Q1', r, {...DEFAULT_FOCUS, note: 'INTERNAL'}); assert.match(t, /Add shelf space \(Sam, by Jan 20\)/); assert.doesNotMatch(t, /SECRET|INTERNAL|PRIVATE/);
 });
 test('access: signed-in sales and VMI only; VMI is view only; only managers set the focus', async () => {
