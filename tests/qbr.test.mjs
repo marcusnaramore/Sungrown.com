@@ -33,9 +33,9 @@ test('access: signed-in sales and VMI only; VMI is view only; only managers set 
   assert.equal((await call('vmi', 'save', {})).status, 403); assert.equal((await call('rep', 'focus', {q: '2027Q1', focus: DEFAULT_FOCUS})).status, 403); assert.equal((await call('lead', 'focus', {q: '2027Q1', focus: DEFAULT_FOCUS})).status, 200);
   assert.equal((await call('rep', 'save', {}, {origin: 'http://evil'})).status, 403); assert.equal((await call('rep', 'save', {}, {'x-csrf-token': 'no'})).status, 403);
 });
-test('save: three steps at most, done needs a step, edits don’t overwrite each other, finished QBRs keep their numbers', async () => {
+test('save: five steps at most, done needs a step, edits don’t overwrite each other, finished QBRs keep their numbers', async () => {
   const {call, env} = await setup(), id = 'WA - 901', q = '2027Q1', go = (doc, base = null) => call('rep', 'save', {q, id, doc, base}); await call('rep', 'state');
-  assert.equal((await go({status: 'done'})).status, 400); assert.equal((await go({status: 'todo', steps: [step, step, step, step]})).status, 400); assert.equal((await go({status: 'todo', goal: 'x'})).status, 400);
+  assert.equal((await go({status: 'done'})).status, 400); assert.equal((await go({status: 'todo', steps: Array(6).fill(step)})).status, 400); assert.equal((await go({status: 'todo', goal: 'x'})).status, 400);
   const a = await go({status: 'booked', steps: [step]}); assert.equal(a.status, 200); assert.equal((await go({status: 'todo'})).status, 409);
   const b = await go({status: 'done', steps: [step], goal: 500}, a.ver); assert.ok(b.doc.kept.numbers['2026Q4']);
   env.RETURNS_DB.prepare("UPDATE qbr_docs SET v='{\"asOf\":\"\",\"by\":{}}' WHERE k='numbers/2027Q1'").runSync?.();

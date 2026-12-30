@@ -6,7 +6,7 @@ export {bounds, shiftQuarter, quarterOf, quarterName, addDays, isQuarter};
 export const STATUS = {todo: 'Not started', invited: 'Invited', booked: 'Booked', done: 'Done'};
 export const VMI = {on: 'On VMI', trial: 'Will trial VMI', later: 'Not now', exception: 'Exception agreed'};
 export const RESULT = {'': 'Not marked', yes: 'Done', part: 'Partly', no: 'Not done'};
-export const MAX_STEPS = 3, GROWTH = 0.15, ORDERS_MIN = 5, SKUS_MIN = 50, PRODUCT_MINUTES = 15, STORY_MINUTES = 5, FEEDBACK_MINUTES = 5;
+export const MAX_STEPS = 5, GROWTH = 0.15, ORDERS_MIN = 5, SKUS_MIN = 50, PRODUCT_MINUTES = 15, STORY_MINUTES = 5, FEEDBACK_MINUTES = 5;
 // With an opening deck the product talk gets 10 minutes instead of 15, so the meeting still fits in 30.
 export const productMinutes = focus => focus.story?.slides?.length ? 10 : PRODUCT_MINUTES;
 

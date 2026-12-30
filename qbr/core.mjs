@@ -87,7 +87,7 @@ export function cleanStory(s) {
 }
 export function cleanFocus(f) {
   if (!f || typeof f !== 'object') fail('This isn’t a quarter focus.'); const out = {};
-  for (const p of PARTS) { const x = f[p]; if (!x || !clean(x.title, 80)) fail('Each of the three focus areas needs a title.'); const list = (v, m, len) => (Array.isArray(v) ? v : []).map(s => clean(s, len)).filter(Boolean).slice(0, m); out[p] = {title: clean(x.title, 80), lines: list(x.lines, 8, 80), share: Math.max(0, Math.min(100, Number(x.share) || 0)), say: clean(x.say, 400), asks: list(x.asks, 4, 120), ...(p === 'grow' ? {shelf: Math.max(0, Math.min(99, Math.round(Number(x.shelf) || 0)))} : {})}; }
+  for (const p of PARTS) { const x = f[p]; if (!x || !clean(x.title, 80)) fail('Each of the three focus areas needs a title.'); const list = (v, m, len) => (Array.isArray(v) ? v : []).map(s => clean(s, len)).filter(Boolean).slice(0, m); out[p] = {title: clean(x.title, 80), lines: list(x.lines, 8, 80), share: Math.max(0, Math.min(100, Number(x.share) || 0)), say: clean(x.say, 400), asks: list(x.asks, 5, 120), ...(p === 'grow' ? {shelf: Math.max(0, Math.min(99, Math.round(Number(x.shelf) || 0)))} : {})}; }
   if (PARTS.reduce((a, p) => a + out[p].share, 0) !== 100) fail('The three shares need to add up to 100%.');
   return {...out, vmi: {say: clean(f.vmi?.say, 400)}, note: clean(f.note, 600), story: cleanStory(f.story)};
 }

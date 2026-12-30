@@ -15,7 +15,7 @@ Slide kinds: `cover`, `text`, `gap`, `shelf` (the 8 + 4 hexagons), `pair`, `list
 ## The page
 1. How we did: purchases, Full Spec carts and edibles, plus last quarter's steps.
 2. Grow, Fix, Introduce, with the time split by the focus shares.
-3. Next steps, three at most.
+3. Next steps, five at most.
 4. If there's time (folded): VMI and the five Preferred Partner standards.
 
 **Show partner** leaves out internal notes, buyer feedback and the internal reminder. **Copy recap** makes the follow-up email text.
