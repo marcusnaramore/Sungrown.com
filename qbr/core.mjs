@@ -75,7 +75,9 @@ export function cleanDoc(d) {
   if (d.status === 'done' && !steps.length) fail('Add at least one next step before marking this QBR done.');
   return {status: d.status, date: d.date || '', buyer: clean(d.buyer, 120), vmi: d.vmi || '', goal: n(d.goal, 'the goal'), shelf, steps, last, answers, feedback: clean(d.feedback, 1000), notes: clean(d.notes, 2000)};
 }
-const PIC = /^[a-z0-9-]{1,40}$/, PIC_DATA = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+=*)$/;
+const PIC = /^[a-z0-9-]{1,40}$/, PIC_HEAD = /^data:image\/(png|jpeg|webp);base64,/;
+// Pictures run to 700 KB of text, so these avoid slow whole-string matching: the site has a small time budget per request.
+const isPic = d => typeof d === 'string' && d.length <= 700000 && PIC_HEAD.test(d) && !/[^A-Za-z0-9+/=]/.test(d.slice(d.indexOf(',') + 1));
 // The opening deck: slides the buyer sees, a rep-only note per slide, and the questions to ask afterwards.
 const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web', 'roadmap', 'duo', 'tease', 'poll', 'open', 'heroes'];
 const TYPES = ['Sativa', 'Hybrid-Sativa', 'Hybrid', 'Hybrid-Indica', 'Indica'];
@@ -112,8 +114,9 @@ async function sharedDeck(env, {q: quarter, id, name}) {
     slides: f.story.slides.filter(s => !['poll', 'open'].includes(s.kind)).map(({note, ask, ...s}) => s)};
 }
 async function picture(env, quarter, n) {
-  if (!PIC.test(n || '')) fail('Not found.', 404); const r = await get(env, `pic/${quarter}/${n}`), m = r && r.v.match(PIC_DATA); if (!m) fail('Not found.', 404);
-  return new Response(Uint8Array.from(atob(m[2]), c => c.charCodeAt(0)), {headers: {'content-type': 'image/' + m[1], 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'content-security-policy': "default-src 'none'"}});
+  if (!PIC.test(n || '')) fail('Not found.', 404); const r = await get(env, `pic/${quarter}/${n}`), m = r && r.v.match(PIC_HEAD); if (!m) fail('Not found.', 404);
+  const s = atob(r.v.slice(r.v.indexOf(',') + 1)), bytes = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  return new Response(bytes, {headers: {'content-type': 'image/' + m[1], 'cache-control': 'private, max-age=600', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex', 'content-security-policy': "default-src 'none'"}});
 }
 
 export async function handle(req, env) {
@@ -164,7 +167,7 @@ export async function handle(req, env) {
       await put(env, 'share/' + t, {q: quarter, id: a.id, name: a.name, until}, who); await put(env, k, {t, until}, who); return json({share: {t, until}});
     }
     if (path === 'focus' && P) { need('admin'); const b = await body(), v = cleanFocus(b.focus), quarter = quarterIn(b.q), pics = Object.entries(b.focus.images || {});
-      if (pics.length > 20) fail('Use up to 20 pictures.'); for (const [n, d] of pics) if (!PIC.test(n) || typeof d !== 'string' || d.length > 700000 || !PIC_DATA.test(d)) fail(`The picture “${clean(n, 40)}” can’t be used. Use a PNG, JPEG or WebP under 500 KB.`);
+      if (pics.length > 20) fail('Use up to 20 pictures.'); for (const [n, d] of pics) if (!PIC.test(n) || !isPic(d)) fail(`The picture “${clean(n, 40)}” can’t be used. Use a PNG, JPEG or WebP under 500 KB.`);
       for (const [n, d] of pics) await put(env, `pic/${quarter}/${n}`, d, who); await put(env, 'focus/' + quarter, v, who); return json({focus: v}); }
     if (path === 'pic' && G) return picture(env, quarterIn(url.searchParams.get('q')), url.searchParams.get('n'));
     if (path === 'refresh' && P) { need('edit'); const b = await body(); return json(preview ? {skipped: 'preview'} : await refresh(env, quarterIn(b.q), who, !!b.force)); }
