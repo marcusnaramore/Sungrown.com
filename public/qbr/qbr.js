@@ -168,6 +168,11 @@ function slide(s0, a, r) {
   const ro = D.me.can.edit ? '' : 'disabled', box = (k, label) => `<div class="say"><label for="a-${k}">${esc(label)}</label><textarea id="a-${k}" ${ro}>${esc(doc.answers[k] || '')}</textarea></div>`;
   if (s.kind === 'poll') return `<div class="po">${head}<div class="opts ${s.items.some(i => i.img) ? 'pics' : ''}" role="group" aria-label="${esc(s.title)}">${s.items.map((i, n) => { const on = (doc.answers[s.id] || []).includes(i.t); return `<button data-opt="${esc(s.id)}|${n}" class="${i.after ? 'after' : ''} ${tucked(i, doc.answers[s.id]) ? 'hidden' : ''}" aria-pressed="${on}" ${ro}>${i.img ? `${still(i)}<img src="${esc(pic(i.img))}" alt="">${i.still ? '</picture>' : ''}` : ''}<b>${esc(i.t)}</b>${i.d ? `<span>${esc(i.d)}</span>` : ''}</button>`; }).join('')}</div>${s.ask ? box(s.id + '-ask', s.ask) : ''}</div>`;
   if (s.kind === 'open') return `<div class="po">${head}<div class="opens">${s.items.map((i, n) => box(`${s.id}-${n}`, i.t)).join('')}</div></div>`;
+  // Strains worth naming: the 12 + 12 hexagons with a name on each, or art in a hexagon, with a foil edge on the ones that change each quarter (tagged "New").
+  if (s.kind === 'heroes') return `<div class="he">${head}<ul>${s.items.map((i, n) => {
+    const fresh = /^new/i.test(i.tag); if (i.img) return `<li class="${fresh ? 'new' : ''}" style="--i:${n}"><figure><img src="${esc(pic(i.img))}" alt="${esc(i.alt)}"></figure>${tag(i.tag)}<h3>${esc(i.t)}</h3><p>${esc(i.d)}</p></li>`;
+    return `<li class="gem hx">${fresh ? `<span class="foil" style="--i:${n}"><i></i></span>` : `<svg viewBox="0 0 100 100" class="in" style="--i:${n * 6}" aria-hidden="true"><path d="${hex}"/></svg>`}<h3>${esc(i.t)}</h3>${tag(i.tag)}<p>${esc(i.d)}</p></li>`;
+  }).join('')}</ul></div>`;
   // Two sides of a promise: items are grouped by their label.
   if (s.kind === 'pair') return `<div class="pa">${head}<div class="sides">${[...new Set(s.items.map(i => i.tag))].map(g => `<div><h3>${esc(g)}</h3><ul>${s.items.filter(i => i.tag === g).map(i => `<li><b>${esc(i.t)}</b>${i.d ? `<span>${esc(i.d)}</span>` : ''}</li>`).join('')}</ul></div>`).join('')}</div>${fine}</div>`;
   if (s.kind === 'tease') return `<div class="tz">${img}<div>${head}</div></div>`;

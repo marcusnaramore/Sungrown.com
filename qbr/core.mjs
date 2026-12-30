@@ -77,7 +77,7 @@ export function cleanDoc(d) {
 }
 const PIC = /^[a-z0-9-]{1,40}$/, PIC_DATA = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+=*)$/;
 // The opening deck: slides the buyer sees, a rep-only note per slide, and the questions to ask afterwards.
-const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web', 'roadmap', 'duo', 'tease', 'poll', 'open'];
+const KINDS = ['cover', 'text', 'gap', 'shelf', 'pair', 'list', 'numbers', 'lineup', 'web', 'roadmap', 'duo', 'tease', 'poll', 'open', 'heroes'];
 const TYPES = ['Sativa', 'Hybrid-Sativa', 'Hybrid', 'Hybrid-Indica', 'Indica'];
 export function cleanStory(s) {
   if (!s) return null; if (!Array.isArray(s.slides) || !s.slides.length || s.slides.length > 18) fail('The opening deck needs 1 to 18 slides.');
@@ -164,7 +164,7 @@ export async function handle(req, env) {
       await put(env, 'share/' + t, {q: quarter, id: a.id, name: a.name, until}, who); await put(env, k, {t, until}, who); return json({share: {t, until}});
     }
     if (path === 'focus' && P) { need('admin'); const b = await body(), v = cleanFocus(b.focus), quarter = quarterIn(b.q), pics = Object.entries(b.focus.images || {});
-      if (pics.length > 12) fail('Use up to 12 pictures.'); for (const [n, d] of pics) if (!PIC.test(n) || typeof d !== 'string' || d.length > 700000 || !PIC_DATA.test(d)) fail(`The picture “${clean(n, 40)}” can’t be used. Use a PNG, JPEG or WebP under 500 KB.`);
+      if (pics.length > 20) fail('Use up to 20 pictures.'); for (const [n, d] of pics) if (!PIC.test(n) || typeof d !== 'string' || d.length > 700000 || !PIC_DATA.test(d)) fail(`The picture “${clean(n, 40)}” can’t be used. Use a PNG, JPEG or WebP under 500 KB.`);
       for (const [n, d] of pics) await put(env, `pic/${quarter}/${n}`, d, who); await put(env, 'focus/' + quarter, v, who); return json({focus: v}); }
     if (path === 'pic' && G) return picture(env, quarterIn(url.searchParams.get('q')), url.searchParams.get('n'));
     if (path === 'refresh' && P) { need('edit'); const b = await body(); return json(preview ? {skipped: 'preview'} : await refresh(env, quarterIn(b.q), who, !!b.force)); }
