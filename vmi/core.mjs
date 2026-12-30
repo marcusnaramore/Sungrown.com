@@ -114,15 +114,16 @@ export function proposalEmail(o, link, specialist) {
 }
 export function reminderEmail(o, link, kind) {
   const first = (o.buyerName || '').split(' ')[0] || 'there'; const total = o.po ? ' (' + money(o.po.total) + ')' : '';
-  return reminderBody(first, kind, link, `Your approval is still pending for ${o.store}${total}. Could you please approve or adjust it today?`, `Today at 2:00 PM PT is last call for ${o.store}${total}. After that, the order moves to the next cycle.`, 'order',
-    kind === 'wed' ? `Friendly reminder: your Sungrown VMI order for ${o.store}` : `Last call: approve your Sungrown VMI order by 2 PM today`);
+  return reminderBody(first, kind, link, `Your approval is still pending for ${o.store}${total}. Could you please approve or adjust it today?`, `Just a heads-up: today at 2:00 PM PT is last call for ${o.store}${total}. Could you please approve or adjust it before then? After 2 PM, we'll roll it into next week's cycle.`, 'order',
+    kind === 'wed' ? `Friendly reminder: your Sungrown VMI order for ${o.store}` : `Last call today at 2 PM: your Sungrown VMI order for ${o.store}`);
 }
-// Wednesday is a friendly nudge (ask, button, the Tuesday best-case note, thanks); Thursday is last call.
+// Wednesday is a friendly nudge (ask, button, the Tuesday best-case note, thanks); Thursday is a friendly last call before 2 PM.
 function reminderBody(first, kind, link, wedAsk, thuLine, what, subject) {
   const wed = kind === 'wed', ask = wed ? wedAsk : thuLine, label = wed ? 'Review and approve' : 'Approve before 2 PM';
-  const note = `A quick note for future weeks: Tuesday afternoon is our best-case approval time. It gives our team the most room to build and deliver your ${what} on schedule. Changes are still open until Thursday at 2:00 PM PT.`, close = wed ? 'Thanks for helping our team stay ahead!' : 'Thanks,';
-  const text = `Hi ${first},\n\n${ask}\n\n${label}: ${link}\n\n${wed ? note + '\n\n' : ''}${close}\nSungrown VMI Team`;
-  const html = shell(`<p>Hi ${esc(first)},</p><p>${esc(ask)}</p>${button(link, label)}${wed ? `<p>${esc(note)}</p>` : ''}<p>${esc(close)}<br>Sungrown VMI Team</p>`);
+  const thuNote = 'For future weeks, Tuesday afternoon is our best-case approval time. It gives our team the most room to build and deliver on schedule.';
+  const note = `A quick note for future weeks: Tuesday afternoon is our best-case approval time. It gives our team the most room to build and deliver your ${what} on schedule. Changes are still open until Thursday at 2:00 PM PT.`, close = wed ? 'Thanks for helping our team stay ahead!' : 'Thank you, we appreciate you!';
+  const text = `Hi ${first},\n\n${ask}\n\n${label}: ${link}\n\n${wed ? note : thuNote}\n\n${close}\nSungrown VMI Team`;
+  const html = shell(`<p>Hi ${esc(first)},</p><p>${esc(ask)}</p>${button(link, label)}<p>${esc(wed ? note : thuNote)}</p><p>${esc(close)}<br>Sungrown VMI Team</p>`);
   return {subject, text, html};
 }
 
@@ -250,8 +251,8 @@ export function groupEmail(g, orders, link, specialist) {
 }
 function groupReminderEmail(g, orders, link, kind) {
   const first = (g.buyerName || '').split(' ')[0] || 'there', names = orders.map(o => o.store).join(', '), n = orders.length;
-  return reminderBody(first, kind, link, `Your approval is still pending for ${n} location${n === 1 ? '' : 's'} (${names}). Could you please approve or adjust ${n === 1 ? 'it' : 'them'} today?`, `Today at 2:00 PM PT is last call for ${names}. After that, these orders move to the next cycle.`, n === 1 ? 'order' : 'orders',
-    kind === 'wed' ? `Friendly reminder: your Sungrown VMI orders for ${g.name}` : `Last call: approve your Sungrown VMI orders by 2 PM today`);
+  return reminderBody(first, kind, link, `Your approval is still pending for ${n} location${n === 1 ? '' : 's'} (${names}). Could you please approve or adjust ${n === 1 ? 'it' : 'them'} today?`, `Just a heads-up: today at 2:00 PM PT is last call for ${names}. Could you please approve or adjust ${n === 1 ? 'it' : 'them'} before then? After 2 PM, we'll roll ${n === 1 ? 'it' : 'them'} into next week's cycle.`, n === 1 ? 'order' : 'orders',
+    kind === 'wed' ? `Friendly reminder: your Sungrown VMI orders for ${g.name}` : `Last call today at 2 PM: your Sungrown VMI orders for ${g.name}`);
 }
 const addLink = async (env, kind, ref, tok) => q(env, 'INSERT OR REPLACE INTO vmi_links(hash,kind,ref,created) VALUES(?,?,?,?)', await sha(tok), kind, ref, now()).run();
 const dropLinks = (env, kind, ref) => q(env, 'DELETE FROM vmi_links WHERE kind=? AND ref=?', kind, ref).run();
