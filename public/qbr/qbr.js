@@ -171,7 +171,7 @@ function slide(s0, a, r) {
   // Strains worth naming: the 12 + 12 hexagons with a name on each, or art in a hexagon, with a foil edge on the ones that change each quarter (tagged "New").
   if (s.kind === 'heroes') return `<div class="he">${head}<ul>${s.items.map((i, n) => {
     const fresh = /^new/i.test(i.tag); if (i.img) return `<li class="${fresh ? 'new' : ''}" style="--i:${n}"><figure><img src="${esc(pic(i.img))}" alt="${esc(i.alt)}"></figure>${tag(i.tag)}<h3>${esc(i.t)}</h3><p>${esc(i.d)}</p></li>`;
-    return `<li class="gem hx">${fresh ? `<span class="foil" style="--i:${n}"><i></i></span>` : `<svg viewBox="0 0 100 100" class="in" style="--i:${n * 6}" aria-hidden="true"><path d="${hex}"/></svg>`}<h3>${esc(i.t)}</h3>${tag(i.tag)}<p>${esc(i.d)}</p></li>`;
+    return `<li class="gem hx">${fresh ? `<span class="foil" style="--i:${n}"><i></i></span>` : `<svg viewBox="0 0 100 100" class="in" style="--i:${n * 3.2}" aria-hidden="true"><path d="${hex}"/></svg>`}<h3>${esc(i.t)}</h3>${tag(i.tag)}<p>${esc(i.d)}</p></li>`;
   }).join('')}</ul></div>`;
   // Two sides of a promise: items are grouped by their label.
   if (s.kind === 'pair') return `<div class="pa">${head}<div class="sides">${[...new Set(s.items.map(i => i.tag))].map(g => `<div><h3>${esc(g)}</h3><ul>${s.items.filter(i => i.tag === g).map(i => `<li><b>${esc(i.t)}</b>${i.d ? `<span>${esc(i.d)}</span>` : ''}</li>`).join('')}</ul></div>`).join('')}</div>${fine}</div>`;
